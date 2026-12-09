@@ -1,0 +1,423 @@
+{
+  "entities": {
+    "AllowedUser": {
+      "title": "AllowedUser",
+      "description": "Admin-managed private access allowlist entry authorizing a specific verified Google account to use ToneCraft.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 200,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["creator", "viewer"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "email",
+        "displayName",
+        "role",
+        "active",
+        "addedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CharacterProfile": {
+      "title": "CharacterProfile",
+      "description": "Character reference profile stored either in the Global Character Vault (projectId == null) or scoped to a specific project (projectId set).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "projectId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Null for Global Vault characters; set to a StudioProject ID for project-specific characters."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Lead Singer", "Co-Star", "Narrator", "Sidekick"]
+        },
+        "source": {
+          "type": "string",
+          "enum": ["uploaded", "ai_generated", "starter_vault", "google_flow"]
+        },
+        "styleDna": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "lipSyncStyle": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "accentColor": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "referenceImages": {
+          "type": "array",
+          "description": "Up to 4 image URLs pointing to uploaded or starter studio portraits."
+        },
+        "usedInProjects": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "role",
+        "source",
+        "styleDna",
+        "lipSyncStyle",
+        "accentColor",
+        "referenceImages",
+        "usedInProjects",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudioProject": {
+      "title": "StudioProject",
+      "description": "Project-wise ToneCraft production metadata including audio reference, concept, visual style, cast, per-project credit budget, deliverables, and exported outputs.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "concept": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "visualStyle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "targetAge": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "castCharacterIds": {
+          "type": "array",
+          "description": "Up to 20 character IDs cast in this nursery rhyme video."
+        },
+        "creditBudget": {
+          "type": "number",
+          "description": "Per-project credit budget limit (0 means no cap)."
+        },
+        "audio": {
+          "type": "object",
+          "description": "Master nursery rhyme audio asset metadata or null."
+        },
+        "deliverables": {
+          "type": "object",
+          "description": "16:9 Long, 9:16 Shorts mode, resolution, upscale, subtitles, and chorus reuse preferences."
+        },
+        "approvedForGeneration": {
+          "type": "boolean"
+        },
+        "approvedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "outputs": {
+          "type": "object",
+          "description": "Rendered 16:9 and 9:16 MP4 output metadata."
+        },
+        "sceneCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "concept",
+        "visualStyle",
+        "targetAge",
+        "castCharacterIds",
+        "deliverables",
+        "approvedForGeneration",
+        "outputs",
+        "sceneCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ScenePlan": {
+      "title": "ScenePlan",
+      "description": "Individual audio-synced timeline scene belonging to a StudioProject.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "index": {
+          "type": "number"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "startSec": {
+          "type": "number"
+        },
+        "endSec": {
+          "type": "number"
+        },
+        "durationSec": {
+          "type": "number"
+        },
+        "lyrics": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "sectionType": {
+          "type": "string",
+          "enum": ["Opening Music", "Hook", "Intro", "Verse", "Chorus", "Bridge", "Outro"]
+        },
+        "characterIds": {
+          "type": "array",
+          "description": "Up to 10 character IDs appearing in this scene."
+        },
+        "singingCharacterId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "lipSyncIntensity": {
+          "type": "string",
+          "enum": ["full_singing", "gentle_hum", "reaction_only"]
+        },
+        "visualPrompt": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "cameraMotion": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "isRecommendedShort": {
+          "type": "boolean"
+        },
+        "shortReason": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "includeInShort": {
+          "type": "boolean"
+        },
+        "reuseSourceSceneId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "clip16x9Url": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "clip9x16Url": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "status16x9": {
+          "type": "string",
+          "enum": ["pending", "generating", "ready", "reused", "error"]
+        },
+        "status9x16": {
+          "type": "string",
+          "enum": ["pending", "generating", "ready", "reused", "error"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "ownerId",
+        "index",
+        "title",
+        "startSec",
+        "endSec",
+        "durationSec",
+        "lyrics",
+        "sectionType",
+        "characterIds",
+        "lipSyncIntensity",
+        "visualPrompt",
+        "cameraMotion",
+        "isRecommendedShort",
+        "shortReason",
+        "includeInShort",
+        "status16x9",
+        "status9x16",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CreditLedgerEntry": {
+      "title": "CreditLedgerEntry",
+      "description": "Immutable record of AI credit consumption for a studio action.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "projectId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "projectTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "action": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "credits": {
+          "type": "number"
+        },
+        "estimatedUsd": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "projectId",
+        "projectTitle",
+        "action",
+        "model",
+        "credits",
+        "estimatedUsd",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/allowedUsers/{email}": {
+      "schema": { "$ref": "#/entities/AllowedUser" },
+      "description": "Admin-managed private allowlist of approved Google email addresses."
+    },
+    "/characters/{characterId}": {
+      "schema": { "$ref": "#/entities/CharacterProfile" },
+      "description": "User-owned Global Vault (projectId == null) or project-specific Character profiles."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/StudioProject" },
+      "description": "Project-wise ToneCraft workspace metadata (audio, concept, cast, creditBudget, deliverables, approval state, outputs)."
+    },
+    "/projects/{projectId}/scenes/{sceneId}": {
+      "schema": { "$ref": "#/entities/ScenePlan" },
+      "description": "Audio-synced timeline scenes belonging to a parent StudioProject."
+    },
+    "/creditLedger/{entryId}": {
+      "schema": { "$ref": "#/entities/CreditLedgerEntry" },
+      "description": "Append-only credit usage ledger entries scoped to the authenticated studio owner."
+    }
+  }
+}

@@ -1,0 +1,21 @@
+# Firebase App Hosting configuration for ToneCraft
+# Deploy directly from Firebase Console -> "Host a web app" (App Hosting) linked to your GitHub repo.
+# Before first rollout, store your Gemini API key in Cloud Secret Manager:
+#   firebase apphosting:secrets:set GEMINI_API_KEY
+
+runConfig:
+  cpu: 2
+  memoryMiB: 2048
+  concurrency: 20
+  minInstances: 0
+  maxInstances: 3
+
+env:
+  - variable: NODE_ENV
+    value: production
+    availability:
+      - RUNTIME
+  - variable: GEMINI_API_KEY
+    secret: GEMINI_API_KEY
+    availability:
+      - RUNTIME

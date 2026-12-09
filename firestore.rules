@@ -1,0 +1,424 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function hasAuthEmail() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 5
+        && request.auth.token.email.size() <= 200;
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    // Bootstrapped Studio Admin (requires verified email token)
+    function isAdmin() {
+      return hasAuthEmail() && authEmailLower() == 'vamshidude77@gmail.com';
+    }
+
+    // Private Invite-Only Allowlist Gate
+    function isApprovedUser() {
+      return isAdmin() || (
+        hasAuthEmail()
+        && exists(/databases/$(database)/documents/allowedUsers/$(authEmailLower()))
+        && get(/databases/$(database)/documents/allowedUsers/$(authEmailLower())).data.active == true
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailDocId(emailId) {
+      return emailId is string
+        && emailId.size() >= 5
+        && emailId.size() <= 200
+        && emailId.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(ownerId) {
+      return isSignedIn() && ownerId == request.auth.uid;
+    }
+
+    function isValidStringList(listVal, maxLen) {
+      return listVal is list
+        && listVal.size() <= maxLen
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 500));
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNumberRange(data, key, minVal, maxVal) {
+      return !(key in data)
+        || data[key] == null
+        || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    // --- Entity Validation Blueprints (Anti-Update-Gap) ---
+    function isValidAllowedUser(data, emailId) {
+      return data.keys().hasAll([
+          'email', 'displayName', 'role', 'active', 'addedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'email', 'displayName', 'role', 'active', 'addedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.email == emailId
+        && isValidEmailDocId(data.email)
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.role in ['creator', 'viewer']
+        && data.active is bool
+        && data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCharacter(data, charId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'role', 'source',
+          'styleDna', 'lipSyncStyle', 'accentColor',
+          'referenceImages', 'usedInProjects', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'projectId', 'name', 'role', 'source',
+          'styleDna', 'lipSyncStyle', 'accentColor',
+          'referenceImages', 'usedInProjects', 'createdAt', 'updatedAt'
+        ])
+        && data.id == charId
+        && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && isOptionalString(data, 'projectId', 128)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.role in ['Lead Singer', 'Co-Star', 'Narrator', 'Sidekick']
+        && data.source in ['uploaded', 'ai_generated', 'starter_vault', 'google_flow']
+        && data.styleDna is string && data.styleDna.size() <= 2000
+        && data.lipSyncStyle is string && data.lipSyncStyle.size() <= 600
+        && data.accentColor is string && data.accentColor.size() <= 24
+        && isValidStringList(data.referenceImages, 4)
+        && data.usedInProjects is number && data.usedInProjects >= 0 && data.usedInProjects <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDeliverables(d) {
+      return d is map
+        && d.keys().hasAll([
+          'generate16x9', 'generate9x16', 'shortsMode', 'resolution',
+          'upscaleTo1080pWithFfmpeg', 'burnSubtitles', 'enableChorusReuse'
+        ])
+        && d.keys().hasOnly([
+          'generate16x9', 'generate9x16', 'shortsMode', 'resolution',
+          'upscaleTo1080pWithFfmpeg', 'burnSubtitles', 'enableChorusReuse'
+        ])
+        && d.generate16x9 is bool
+        && d.generate9x16 is bool
+        && d.shortsMode in ['reframe_highlights', 'native_highlights', 'native_full']
+        && d.resolution in ['720p', '1080p']
+        && d.upscaleTo1080pWithFfmpeg is bool
+        && d.burnSubtitles is bool
+        && d.enableChorusReuse is bool;
+    }
+
+    function isValidAudio(a) {
+      return a == null || (
+        a is map
+        && a.keys().hasAll(['id', 'filename', 'originalName', 'url', 'durationSec', 'mimeType'])
+        && a.keys().hasOnly(['id', 'filename', 'originalName', 'url', 'durationSec', 'sampleRate', 'channels', 'mimeType', 'isSample'])
+        && a.id is string && a.id.size() >= 1 && a.id.size() <= 128
+        && a.filename is string && a.filename.size() >= 1 && a.filename.size() <= 255
+        && a.originalName is string && a.originalName.size() >= 1 && a.originalName.size() <= 255
+        && a.url is string && a.url.size() >= 1 && a.url.size() <= 500
+        && a.durationSec is number && a.durationSec >= 0 && a.durationSec <= 7200
+        && a.mimeType is string && a.mimeType.size() <= 100
+      );
+    }
+
+    function isValidProject(data, projectId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'concept', 'visualStyle', 'targetAge',
+          'castCharacterIds', 'audio', 'deliverables', 'approvedForGeneration',
+          'approvedAt', 'outputs', 'sceneCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'concept', 'visualStyle', 'targetAge',
+          'castCharacterIds', 'creditBudget', 'audio', 'deliverables', 'approvedForGeneration',
+          'approvedAt', 'outputs', 'sceneCount', 'createdAt', 'updatedAt'
+        ])
+        && data.id == projectId
+        && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.concept is string && data.concept.size() <= 4000
+        && data.visualStyle is string && data.visualStyle.size() >= 1 && data.visualStyle.size() <= 160
+        && data.targetAge is string && data.targetAge.size() <= 80
+        && isValidStringList(data.castCharacterIds, 20)
+        && isOptionalNumberRange(data, 'creditBudget', 0, 1000000)
+        && isValidAudio(data.audio)
+        && isValidDeliverables(data.deliverables)
+        && data.approvedForGeneration is bool
+        && isOptionalString(data, 'approvedAt', 64)
+        && data.outputs is map && data.outputs.keys().hasOnly(['long16x9', 'short9x16'])
+        && data.sceneCount is number && data.sceneCount >= 0 && data.sceneCount <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScene(data, projectId, sceneId) {
+      return data.keys().hasAll([
+          'id', 'projectId', 'ownerId', 'index', 'title',
+          'startSec', 'endSec', 'durationSec', 'lyrics', 'sectionType',
+          'characterIds', 'singingCharacterId', 'lipSyncIntensity',
+          'visualPrompt', 'cameraMotion', 'isRecommendedShort', 'shortReason',
+          'includeInShort', 'reuseSourceSceneId', 'clip16x9Url', 'clip9x16Url',
+          'status16x9', 'status9x16', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'projectId', 'ownerId', 'index', 'title',
+          'startSec', 'endSec', 'durationSec', 'lyrics', 'sectionType',
+          'characterIds', 'singingCharacterId', 'lipSyncIntensity',
+          'visualPrompt', 'cameraMotion', 'isRecommendedShort', 'shortReason',
+          'includeInShort', 'reuseSourceSceneId', 'clip16x9Url', 'clip9x16Url',
+          'status16x9', 'status9x16', 'errorMessage', 'createdAt', 'updatedAt'
+        ])
+        && data.id == sceneId
+        && isValidId(data.id)
+        && data.projectId == projectId
+        && isValidId(data.projectId)
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.index is number && data.index >= 1 && data.index <= 200
+        && data.title is string && data.title.size() <= 200
+        && data.startSec is number && data.startSec >= 0 && data.startSec <= 7200
+        && data.endSec is number && data.endSec >= 0 && data.endSec <= 7200
+        && data.durationSec is number && data.durationSec >= 1 && data.durationSec <= 600
+        && data.lyrics is string && data.lyrics.size() <= 2000
+        && data.sectionType in ['Opening Music', 'Hook', 'Intro', 'Verse', 'Chorus', 'Bridge', 'Outro']
+        && isValidStringList(data.characterIds, 10)
+        && isOptionalString(data, 'singingCharacterId', 128)
+        && data.lipSyncIntensity in ['full_singing', 'gentle_hum', 'reaction_only']
+        && data.visualPrompt is string && data.visualPrompt.size() <= 2000
+        && data.cameraMotion is string && data.cameraMotion.size() <= 400
+        && data.isRecommendedShort is bool
+        && data.shortReason is string && data.shortReason.size() <= 400
+        && data.includeInShort is bool
+        && isOptionalString(data, 'reuseSourceSceneId', 128)
+        && isOptionalString(data, 'clip16x9Url', 500)
+        && isOptionalString(data, 'clip9x16Url', 500)
+        && data.status16x9 in ['pending', 'generating', 'ready', 'reused', 'error']
+        && data.status9x16 in ['pending', 'generating', 'ready', 'reused', 'error']
+        && isOptionalString(data, 'errorMessage', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCreditLedgerEntry(data, entryId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'projectId', 'projectTitle',
+          'action', 'model', 'credits', 'estimatedUsd', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'projectId', 'projectTitle',
+          'action', 'model', 'credits', 'estimatedUsd', 'createdAt'
+        ])
+        && data.id == entryId
+        && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.projectId is string && data.projectId.size() <= 128
+        && data.projectTitle is string && data.projectTitle.size() <= 200
+        && data.action is string && data.action.size() <= 300
+        && data.model is string && data.model.size() <= 160
+        && data.credits is number && data.credits >= 0 && data.credits <= 100000
+        && data.estimatedUsd is number && data.estimatedUsd >= 0 && data.estimatedUsd <= 10000
+        && data.createdAt is timestamp;
+    }
+
+    function ownsProjectAfter(projectId) {
+      return existsAfter(/databases/$(database)/documents/projects/$(projectId))
+        && getAfter(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+    }
+
+    function ownsExistingProject(projectId) {
+      return exists(/databases/$(database)/documents/projects/$(projectId))
+        && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+    }
+
+    // --- Collection: /allowedUsers/{email} (Admin-Managed Private Access Allowlist) ---
+    match /allowedUsers/{email} {
+      // Admin can read any allowlist entry; any verified user can check ONLY their own email doc
+      allow get: if isValidEmailDocId(email)
+        && (isAdmin() || (hasAuthEmail() && authEmailLower() == email));
+
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidEmailDocId(email)
+        && isValidAllowedUser(incoming(), email)
+        && incoming().addedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidEmailDocId(email)
+        && isValidAllowedUser(incoming(), email)
+        && incoming().email == existing().email
+        && incoming().addedBy == existing().addedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'role', 'active', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidEmailDocId(email);
+    }
+
+    // --- Collection: /characters/{characterId} ---
+    match /characters/{characterId} {
+      allow get: if isApprovedUser()
+        && isValidId(characterId)
+        && (resource == null || isOwner(existing().ownerId));
+      allow list: if isApprovedUser() && existing().ownerId == request.auth.uid;
+
+      allow create: if isApprovedUser()
+        && isValidId(characterId)
+        && isValidCharacter(incoming(), characterId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isApprovedUser()
+        && isValidId(characterId)
+        && isValidCharacter(incoming(), characterId)
+        && isOwner(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'projectId', 'name', 'role', 'styleDna', 'lipSyncStyle',
+          'accentColor', 'referenceImages', 'usedInProjects', 'updatedAt'
+        ]);
+
+      allow delete: if isApprovedUser()
+        && isValidId(characterId)
+        && resource != null
+        && isOwner(existing().ownerId);
+    }
+
+    // --- Collection: /projects/{projectId} ---
+    match /projects/{projectId} {
+      allow get: if isApprovedUser()
+        && isValidId(projectId)
+        && (resource == null || isOwner(existing().ownerId));
+      allow list: if isApprovedUser() && existing().ownerId == request.auth.uid;
+
+      allow create: if isApprovedUser()
+        && isValidId(projectId)
+        && isValidProject(incoming(), projectId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isApprovedUser()
+        && isValidId(projectId)
+        && isValidProject(incoming(), projectId)
+        && isOwner(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'concept', 'visualStyle', 'targetAge',
+          'castCharacterIds', 'creditBudget', 'audio', 'deliverables',
+          'approvedForGeneration', 'approvedAt', 'outputs',
+          'sceneCount', 'updatedAt'
+        ]);
+
+      allow delete: if isApprovedUser()
+        && isValidId(projectId)
+        && resource != null
+        && isOwner(existing().ownerId);
+
+      // --- Subcollection: /projects/{projectId}/scenes/{sceneId} (Master Gate) ---
+      match /scenes/{sceneId} {
+        allow get: if isApprovedUser()
+          && isValidId(projectId)
+          && isValidId(sceneId)
+          && (resource == null || isOwner(existing().ownerId))
+          && ownsExistingProject(projectId);
+
+        allow list: if isApprovedUser()
+          && isValidId(projectId)
+          && existing().ownerId == request.auth.uid
+          && ownsExistingProject(projectId);
+
+        allow create: if isApprovedUser()
+          && isValidId(projectId)
+          && isValidId(sceneId)
+          && isValidScene(incoming(), projectId, sceneId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && ownsProjectAfter(projectId);
+
+        allow update: if isApprovedUser()
+          && isValidId(projectId)
+          && isValidId(sceneId)
+          && isValidScene(incoming(), projectId, sceneId)
+          && isOwner(existing().ownerId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().projectId == existing().projectId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'index', 'title', 'startSec', 'endSec', 'durationSec',
+            'lyrics', 'sectionType', 'characterIds', 'singingCharacterId',
+            'lipSyncIntensity', 'visualPrompt', 'cameraMotion',
+            'isRecommendedShort', 'shortReason', 'includeInShort',
+            'reuseSourceSceneId', 'clip16x9Url', 'clip9x16Url',
+            'status16x9', 'status9x16', 'errorMessage', 'updatedAt'
+          ])
+          && ownsProjectAfter(projectId);
+
+        allow delete: if isApprovedUser()
+          && isValidId(projectId)
+          && isValidId(sceneId)
+          && resource != null
+          && isOwner(existing().ownerId)
+          && ownsExistingProject(projectId);
+      }
+    }
+
+    // --- Collection: /creditLedger/{entryId} ---
+    match /creditLedger/{entryId} {
+      allow get: if isApprovedUser()
+        && isValidId(entryId)
+        && (resource == null || isOwner(existing().ownerId));
+      allow list: if isApprovedUser() && existing().ownerId == request.auth.uid;
+
+      allow create: if isApprovedUser()
+        && isValidId(entryId)
+        && isValidCreditLedgerEntry(incoming(), entryId)
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+  }
+}
