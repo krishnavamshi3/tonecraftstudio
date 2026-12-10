@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { CreditLedgerEntry, OutputDeliverables, ShortsMode, VideoResolution } from '../types';
 import { CREDIT_RATES } from '../lib/credits';
+import { getVideoCreditsPerSec, getVideoModelProfile } from '../lib/models';
 
 interface CreditsEconomicsViewProps {
   ledger: CreditLedgerEntry[];
@@ -47,8 +48,7 @@ export const CreditsEconomicsView: React.FC<CreditsEconomicsViewProps> = ({
 
   const calc = useMemo(() => {
     const uniqueSec = Math.max(8, Math.round(songLengthSec * (1 - chorusRepeatPct / 100)));
-    const rate =
-      resolution === '1080p' ? CREDIT_RATES.videoPerSec1080p : CREDIT_RATES.videoPerSec720p;
+    const rate = getVideoCreditsPerSec(resolution);
     const analysis = CREDIT_RATES.audioAnalysisAndPlan;
     const chars = newChars * CREDIT_RATES.characterGenFast;
     const video16 = uniqueSec * rate;
@@ -116,19 +116,19 @@ export const CreditsEconomicsView: React.FC<CreditsEconomicsViewProps> = ({
         <button
           type="button"
           onClick={onApplyLowCostPreset}
-          className="px-4 py-2 text-xs font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          className="min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
         >
           {isAlreadyOptimized ? (
-            <Check className="w-3.5 h-3.5" />
+            <Check className="w-4 h-4" />
           ) : (
-            <TrendingDown className="w-3.5 h-3.5" />
+            <TrendingDown className="w-4 h-4" />
           )}
           {isAlreadyOptimized ? 'Lowest-Cost Preset Active' : 'Apply Lowest-Cost Preset to Project'}
         </button>
       </div>
 
-      {/* Top KPI Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Top KPI Row: 2x2 on 11"/13" portrait & 11" landscape, 4-across on 13" landscape & desktop */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div
           className={`bg-white border rounded-xl p-4 ${
             exceedsProjectBudget ? 'border-red-300 bg-red-50/30' : 'border-slate-200'
@@ -160,12 +160,15 @@ export const CreditsEconomicsView: React.FC<CreditsEconomicsViewProps> = ({
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Video Rate (720p Recommended)</div>
-          <div className="text-2xl font-semibold text-slate-900 font-mono tabular-nums mt-1">
-            {CREDIT_RATES.videoPerSec720p} credits/sec
+          <div className="text-xs text-slate-500">
+            Active Video Model ({activeDeliverables.resolution.toUpperCase()})
           </div>
-          <div className="text-xs text-slate-500 mt-0.5">
-            vs {CREDIT_RATES.videoPerSec1080p} credits/sec native 1080p (save 43%)
+          <div className="text-2xl font-semibold text-slate-900 font-mono tabular-nums mt-1">
+            {getVideoCreditsPerSec(activeDeliverables.resolution)} credits/sec
+          </div>
+          <div className="text-xs text-slate-500 mt-0.5 truncate">
+            {getVideoModelProfile(activeDeliverables.resolution, activeDeliverables.videoModel).modelId} ·{' '}
+            {getVideoModelProfile(activeDeliverables.resolution, activeDeliverables.videoModel).tierLabel}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
@@ -193,19 +196,19 @@ export const CreditsEconomicsView: React.FC<CreditsEconomicsViewProps> = ({
           </p>
         </div>
 
-        <form onSubmit={handleApplyBudget} className="flex flex-wrap items-center gap-2">
+        <form onSubmit={handleApplyBudget} className="flex flex-wrap items-center gap-2.5">
           <input
             type="number"
             min={0}
             max={1000000}
             value={budgetInput}
             onChange={(e) => setBudgetInput(e.target.value)}
-            className="w-28 px-3 py-2 text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#2563EB]"
+            className="w-28 min-h-[44px] px-3 py-2 text-base lg:text-xs font-mono tabular-nums bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#2563EB]"
             aria-label="Project credit budget limit"
           />
           <button
             type="submit"
-            className="px-3.5 py-2 text-xs font-semibold text-white bg-[#0F172A] hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap"
+            className="min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-[#0F172A] hover:bg-slate-800 rounded-xl transition-colors whitespace-nowrap"
           >
             Save Project Limit
           </button>
@@ -215,7 +218,7 @@ export const CreditsEconomicsView: React.FC<CreditsEconomicsViewProps> = ({
               onUpdateProjectCreditBudget(null);
               setBudgetInput('0');
             }}
-            className="px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+            className="min-h-[44px] px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors whitespace-nowrap"
           >
             Remove Cap
           </button>
@@ -270,7 +273,7 @@ export const CreditsEconomicsView: React.FC<CreditsEconomicsViewProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   AI Video Resolution
@@ -278,10 +281,12 @@ export const CreditsEconomicsView: React.FC<CreditsEconomicsViewProps> = ({
                 <select
                   value={resolution}
                   onChange={(e) => setResolution(e.target.value as VideoResolution)}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                  className="w-full min-h-[44px] px-3 py-2 text-base lg:text-xs bg-white border border-slate-300 rounded-xl"
                 >
+                  <option value="360p">Draft 360p Preview (2 credits/sec)</option>
                   <option value="720p">720p + FFmpeg 1080p Upscale (4 credits/sec)</option>
                   <option value="1080p">Native 1080p AI Render (7 credits/sec)</option>
+                  <option value="4k">Cinema 4K Ultra-HD (12 credits/sec)</option>
                 </select>
               </div>
               <div>
@@ -291,7 +296,7 @@ export const CreditsEconomicsView: React.FC<CreditsEconomicsViewProps> = ({
                 <select
                   value={shortsMode}
                   onChange={(e) => setShortsMode(e.target.value as ShortsMode)}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                  className="w-full min-h-[44px] px-3 py-2 text-base lg:text-xs bg-white border border-slate-300 rounded-xl"
                 >
                   <option value="reframe_highlights">Smart Highlight Reframe (0 credits)</option>
                   <option value="native_highlights">

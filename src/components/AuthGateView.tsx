@@ -97,8 +97,8 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   }
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col justify-between p-6">
-      <div className="max-w-5xl w-full mx-auto flex items-center justify-between py-2">
+    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col justify-between px-5 sm:px-8 py-6 pb-safe">
+      <div className="max-w-5xl w-full mx-auto flex flex-wrap items-center justify-between gap-2 py-2">
         <span className="font-display text-xl font-bold tracking-tight text-slate-900">
           ToneCraft
         </span>
@@ -107,8 +107,8 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
         </span>
       </div>
 
-      <main className="flex-1 flex items-center justify-center py-10">
-        <div className="max-w-4xl w-full grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+      <main className="flex-1 flex items-center justify-center py-8 sm:py-12">
+        <div className="max-w-5xl w-full grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
           {/* Left Studio Value Column */}
           <div className="lg:col-span-7 space-y-6">
             <div className="space-y-3">
@@ -119,7 +119,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 leading-tight">
                 Sign in to open your ToneCraft studio
               </h1>
-              <p className="text-sm text-slate-600 leading-relaxed max-w-xl">
+              <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-xl">
                 Manage nursery rhyme video projects in Firebase Firestore, share a global Character
                 Vault alongside project-specific casts, and set per-project credit budgets before
                 rendering.
@@ -130,7 +130,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1.5">
                 <FolderKanban className="w-4 h-4 text-[#2563EB]" />
                 <div className="text-xs font-semibold text-slate-900">Project Dashboard</div>
-                <p className="text-[11px] text-slate-500 leading-relaxed">
+                <p className="text-xs text-slate-500 leading-relaxed">
                   Open any saved video project from Firestore and resume its audio-synced scene
                   timeline.
                 </p>
@@ -138,14 +138,14 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1.5">
                 <Users className="w-4 h-4 text-[#2563EB]" />
                 <div className="text-xs font-semibold text-slate-900">Global + Project Cast</div>
-                <p className="text-[11px] text-slate-500 leading-relaxed">
+                <p className="text-xs text-slate-500 leading-relaxed">
                   Reuse global characters across videos or create dedicated characters per project.
                 </p>
               </div>
               <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1.5">
                 <SlidersHorizontal className="w-4 h-4 text-[#2563EB]" />
                 <div className="text-xs font-semibold text-slate-900">Project Credit Caps</div>
-                <p className="text-[11px] text-slate-500 leading-relaxed">
+                <p className="text-xs text-slate-500 leading-relaxed">
                   Set an exact credit budget limit on every project before AI video generation runs.
                 </p>
               </div>
@@ -154,19 +154,19 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
 
           {/* Right Sign-In Card */}
           <div className="lg:col-span-5">
-            <div className="bg-white border border-slate-200 rounded-2xl p-7 shadow-sm space-y-5">
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-7 shadow-sm space-y-5 max-w-md mx-auto lg:max-w-none">
               <div className="space-y-1.5">
-                <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center mb-3">
+                <div className="w-11 h-11 rounded-xl bg-slate-900 text-white flex items-center justify-center mb-3">
                   <ShieldCheck className="w-5 h-5" />
                 </div>
                 <h2 className="text-lg font-semibold text-slate-900">Sign in to ToneCraft</h2>
-                <p className="text-xs text-slate-500 leading-relaxed">
+                <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
                   Only the studio admin and approved Google accounts can sign in.
                 </p>
               </div>
 
               {errorMessage && (
-                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 leading-relaxed">
+                <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 leading-relaxed">
                   {errorMessage}
                 </div>
               )}
@@ -175,13 +175,13 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                 type="button"
                 disabled={authBusy}
                 onClick={onSignIn}
-                className="w-full px-4 py-3 text-sm font-semibold text-white bg-[#2563EB] hover:bg-blue-700 disabled:opacity-50 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[48px] px-4 py-3 text-sm font-semibold text-white bg-[#2563EB] hover:bg-blue-700 disabled:opacity-50 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 <LogIn className="w-4 h-4" />
                 {authBusy ? 'Opening Google Sign-In...' : 'Continue with Google'}
               </button>
 
-              <p className="text-[11px] text-slate-500 leading-relaxed pt-2 border-t border-slate-100">
+              <p className="text-xs text-slate-500 leading-relaxed pt-2 border-t border-slate-100">
                 Protected by Firebase Authentication and invite-only Firestore Security Rules.
               </p>
             </div>
@@ -189,7 +189,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
         </div>
       </main>
 
-      <footer className="max-w-5xl w-full mx-auto py-2 text-[11px] text-slate-400 flex items-center justify-between">
+      <footer className="max-w-5xl w-full mx-auto py-2 text-xs text-slate-400 flex flex-wrap items-center justify-between gap-2">
         <span>ToneCraft · Private Firebase Studio</span>
         <span>Audio-Synced AI Video Pipeline</span>
       </footer>

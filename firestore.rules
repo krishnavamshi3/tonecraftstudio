@@ -73,6 +73,10 @@ service cloud.firestore {
       return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
     }
 
+    function isOptionalBool(data, key) {
+      return !(key in data) || data[key] == null || data[key] is bool;
+    }
+
     function isOptionalNumberRange(data, key, minVal, maxVal) {
       return !(key in data)
         || data[key] == null
@@ -113,7 +117,7 @@ service cloud.firestore {
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
         && isOptionalString(data, 'projectId', 128)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
-        && data.role in ['Lead Singer', 'Co-Star', 'Narrator', 'Sidekick']
+        && data.role in ['Action Performer', 'Lead Character', 'Lead Singer', 'Co-Star', 'Narrator', 'Sidekick']
         && data.source in ['uploaded', 'ai_generated', 'starter_vault', 'google_flow']
         && data.styleDna is string && data.styleDna.size() <= 2000
         && data.lipSyncStyle is string && data.lipSyncStyle.size() <= 600
@@ -132,15 +136,42 @@ service cloud.firestore {
         ])
         && d.keys().hasOnly([
           'generate16x9', 'generate9x16', 'shortsMode', 'resolution',
-          'upscaleTo1080pWithFfmpeg', 'burnSubtitles', 'enableChorusReuse'
+          'upscaleTo1080pWithFfmpeg', 'burnSubtitles', 'enableChorusReuse',
+          'agentModel', 'draftImageModel', 'imageModel', 'imageSize', 'videoModel'
         ])
         && d.generate16x9 is bool
         && d.generate9x16 is bool
         && d.shortsMode in ['reframe_highlights', 'native_highlights', 'native_full']
-        && d.resolution in ['720p', '1080p']
+        && d.resolution in ['360p', '720p', '1080p', '4k']
         && d.upscaleTo1080pWithFfmpeg is bool
         && d.burnSubtitles is bool
-        && d.enableChorusReuse is bool;
+        && d.enableChorusReuse is bool
+        && (!('agentModel' in d) || d.agentModel in ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-4-neon'])
+        && (!('draftImageModel' in d) || d.draftImageModel in ['gemini-3.1-flash-lite-image', 'gemini-3-pro-image', 'gemini-nano-banana-3'])
+        && (!('imageModel' in d) || d.imageModel in ['gemini-3.1-flash-lite-image', 'gemini-3-pro-image', 'gemini-nano-banana-3'])
+        && (!('imageSize' in d) || d.imageSize in ['1K', '2K', '4K'])
+        && (!('videoModel' in d) || d.videoModel in ['gemini-omni-1.2-flash']);
+    }
+
+    function isValidAgentMemory(m) {
+      return m == null || (
+        m is map
+        && m.keys().hasAll([
+          'worldBible', 'characterContinuity', 'storyArcSummary',
+          'userDirectives', 'sceneContinuityLog', 'updatedAt', 'version'
+        ])
+        && m.keys().hasOnly([
+          'worldBible', 'characterContinuity', 'storyArcSummary',
+          'userDirectives', 'sceneContinuityLog', 'updatedAt', 'version'
+        ])
+        && m.worldBible is string && m.worldBible.size() <= 2000
+        && m.characterContinuity is string && m.characterContinuity.size() <= 2000
+        && m.storyArcSummary is string && m.storyArcSummary.size() <= 2000
+        && m.userDirectives is string && m.userDirectives.size() <= 1500
+        && m.sceneContinuityLog is string && m.sceneContinuityLog.size() <= 4000
+        && m.updatedAt is string && m.updatedAt.size() <= 64
+        && m.version is number && m.version >= 0 && m.version <= 10000
+      );
     }
 
     function isValidAudio(a) {
@@ -164,9 +195,11 @@ service cloud.firestore {
           'approvedAt', 'outputs', 'sceneCount', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerId', 'title', 'concept', 'visualStyle', 'targetAge',
-          'castCharacterIds', 'creditBudget', 'audio', 'deliverables', 'approvedForGeneration',
-          'approvedAt', 'outputs', 'sceneCount', 'createdAt', 'updatedAt'
+          'id', 'ownerId', 'title', 'concept', 'visualStyle', 'targetAge', 'vocalMode',
+          'productionFlow', 'entryMethod',
+          'castCharacterIds', 'creditBudget', 'agentMemory', 'scriptText', 'transcriptText',
+          'audio', 'deliverables',
+          'approvedForGeneration', 'approvedAt', 'outputs', 'sceneCount', 'createdAt', 'updatedAt'
         ])
         && data.id == projectId
         && isValidId(data.id)
@@ -175,8 +208,14 @@ service cloud.firestore {
         && data.concept is string && data.concept.size() <= 4000
         && data.visualStyle is string && data.visualStyle.size() >= 1 && data.visualStyle.size() <= 160
         && data.targetAge is string && data.targetAge.size() <= 80
+        && (!('vocalMode' in data) || data.vocalMode in ['offscreen_singer', 'onscreen_characters', 'mixed'])
+        && (!('productionFlow' in data) || data.productionFlow in ['song_lyrics', 'story_voiceover'])
+        && (!('entryMethod' in data) || data.entryMethod in ['from_script', 'from_song'])
         && isValidStringList(data.castCharacterIds, 20)
         && isOptionalNumberRange(data, 'creditBudget', 0, 1000000)
+        && (!('agentMemory' in data) || isValidAgentMemory(data.agentMemory))
+        && isOptionalString(data, 'scriptText', 12000)
+        && isOptionalString(data, 'transcriptText', 12000)
         && isValidAudio(data.audio)
         && isValidDeliverables(data.deliverables)
         && data.approvedForGeneration is bool
@@ -198,10 +237,14 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'projectId', 'ownerId', 'index', 'title',
-          'startSec', 'endSec', 'durationSec', 'lyrics', 'sectionType',
+          'startSec', 'endSec', 'durationSec', 'lyrics', 'ideationNotes', 'sectionType',
           'characterIds', 'singingCharacterId', 'lipSyncIntensity',
-          'visualPrompt', 'cameraMotion', 'isRecommendedShort', 'shortReason',
-          'includeInShort', 'reuseSourceSceneId', 'clip16x9Url', 'clip9x16Url',
+          'visualPrompt', 'cameraMotion', 'extendPreviousScene',
+          'draftFrameUrl', 'draftFrameStatus', 'draftFrameModel',
+          'finalFrameUrl', 'finalFrameStatus', 'finalFrameModel', 'finalFrameSize',
+          'repromptHistoryCount', 'videoInteractionId16x9', 'videoInteractionId9x16',
+          'isRecommendedShort', 'shortReason',
+          'includeInShort', 'reuseSourceSceneId', 'sceneApproved', 'clip16x9Url', 'clip9x16Url',
           'status16x9', 'status9x16', 'errorMessage', 'createdAt', 'updatedAt'
         ])
         && data.id == sceneId
@@ -215,16 +258,29 @@ service cloud.firestore {
         && data.endSec is number && data.endSec >= 0 && data.endSec <= 7200
         && data.durationSec is number && data.durationSec >= 1 && data.durationSec <= 600
         && data.lyrics is string && data.lyrics.size() <= 2000
+        && isOptionalString(data, 'ideationNotes', 1500)
         && data.sectionType in ['Opening Music', 'Hook', 'Intro', 'Verse', 'Chorus', 'Bridge', 'Outro']
         && isValidStringList(data.characterIds, 10)
         && isOptionalString(data, 'singingCharacterId', 128)
-        && data.lipSyncIntensity in ['full_singing', 'gentle_hum', 'reaction_only']
+        && data.lipSyncIntensity in ['action_response', 'full_singing', 'gentle_hum', 'reaction_only']
         && data.visualPrompt is string && data.visualPrompt.size() <= 2000
         && data.cameraMotion is string && data.cameraMotion.size() <= 400
+        && isOptionalBool(data, 'extendPreviousScene')
+        && isOptionalString(data, 'draftFrameUrl', 500)
+        && (!('draftFrameStatus' in data) || data.draftFrameStatus in ['idle', 'generating', 'ready', 'error'])
+        && isOptionalString(data, 'draftFrameModel', 120)
+        && isOptionalString(data, 'finalFrameUrl', 500)
+        && (!('finalFrameStatus' in data) || data.finalFrameStatus in ['idle', 'generating', 'ready', 'error'])
+        && isOptionalString(data, 'finalFrameModel', 120)
+        && isOptionalString(data, 'finalFrameSize', 16)
+        && isOptionalNumberRange(data, 'repromptHistoryCount', 0, 1000)
+        && isOptionalString(data, 'videoInteractionId16x9', 500)
+        && isOptionalString(data, 'videoInteractionId9x16', 500)
         && data.isRecommendedShort is bool
         && data.shortReason is string && data.shortReason.size() <= 400
         && data.includeInShort is bool
         && isOptionalString(data, 'reuseSourceSceneId', 128)
+        && isOptionalBool(data, 'sceneApproved')
         && isOptionalString(data, 'clip16x9Url', 500)
         && isOptionalString(data, 'clip9x16Url', 500)
         && data.status16x9 in ['pending', 'generating', 'ready', 'reused', 'error']
@@ -255,11 +311,7 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    function ownsProjectAfter(projectId) {
-      return existsAfter(/databases/$(database)/documents/projects/$(projectId))
-        && getAfter(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
-    }
-
+    // Master Gate: verify committed parent project exists and belongs to the authenticated owner
     function ownsExistingProject(projectId) {
       return exists(/databases/$(database)/documents/projects/$(projectId))
         && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
@@ -346,8 +398,10 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'concept', 'visualStyle', 'targetAge',
-          'castCharacterIds', 'creditBudget', 'audio', 'deliverables',
+          'title', 'concept', 'visualStyle', 'targetAge', 'vocalMode',
+          'productionFlow', 'entryMethod',
+          'castCharacterIds', 'creditBudget', 'agentMemory', 'scriptText', 'transcriptText',
+          'audio', 'deliverables',
           'approvedForGeneration', 'approvedAt', 'outputs',
           'sceneCount', 'updatedAt'
         ]);
@@ -376,7 +430,7 @@ service cloud.firestore {
           && isValidScene(incoming(), projectId, sceneId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && ownsProjectAfter(projectId);
+          && ownsExistingProject(projectId);
 
         allow update: if isApprovedUser()
           && isValidId(projectId)
@@ -389,13 +443,16 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'index', 'title', 'startSec', 'endSec', 'durationSec',
-            'lyrics', 'sectionType', 'characterIds', 'singingCharacterId',
-            'lipSyncIntensity', 'visualPrompt', 'cameraMotion',
+            'lyrics', 'ideationNotes', 'sectionType', 'characterIds', 'singingCharacterId',
+            'lipSyncIntensity', 'visualPrompt', 'cameraMotion', 'extendPreviousScene',
+            'draftFrameUrl', 'draftFrameStatus', 'draftFrameModel',
+            'finalFrameUrl', 'finalFrameStatus', 'finalFrameModel', 'finalFrameSize',
+            'repromptHistoryCount', 'videoInteractionId16x9', 'videoInteractionId9x16',
             'isRecommendedShort', 'shortReason', 'includeInShort',
-            'reuseSourceSceneId', 'clip16x9Url', 'clip9x16Url',
+            'reuseSourceSceneId', 'sceneApproved', 'clip16x9Url', 'clip9x16Url',
             'status16x9', 'status9x16', 'errorMessage', 'updatedAt'
           ])
-          && ownsProjectAfter(projectId);
+          && ownsExistingProject(projectId);
 
         allow delete: if isApprovedUser()
           && isValidId(projectId)

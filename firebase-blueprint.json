@@ -75,7 +75,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["Lead Singer", "Co-Star", "Narrator", "Sidekick"]
+          "enum": ["Action Performer", "Lead Character", "Lead Singer", "Co-Star", "Narrator", "Sidekick"]
         },
         "source": {
           "type": "string",
@@ -158,6 +158,21 @@
           "type": "string",
           "maxLength": 80
         },
+        "vocalMode": {
+          "type": "string",
+          "enum": ["offscreen_singer", "onscreen_characters", "mixed"],
+          "description": "Controls whether the singer/narrator is off-screen (characters act & respond), on-screen characters sing/speak, or mixed per scene."
+        },
+        "productionFlow": {
+          "type": "string",
+          "enum": ["song_lyrics", "story_voiceover"],
+          "description": "Active creative flow: Song & Lyrics or Story Script & Voice-Over."
+        },
+        "entryMethod": {
+          "type": "string",
+          "enum": ["from_script", "from_song"],
+          "description": "Whether the project started from uploading/writing lyrics/storyscript or from uploading a song."
+        },
         "castCharacterIds": {
           "type": "array",
           "description": "Up to 20 character IDs cast in this nursery rhyme video."
@@ -166,13 +181,27 @@
           "type": "number",
           "description": "Per-project credit budget limit (0 means no cap)."
         },
+        "agentMemory": {
+          "type": "object",
+          "description": "Persistent project-level director agent memory file (worldBible, characterContinuity, storyArcSummary, userDirectives, sceneContinuityLog, updatedAt, version)."
+        },
+        "scriptText": {
+          "type": "string",
+          "maxLength": 12000,
+          "description": "Uploaded or AI-generated duration-free lyrics or story script text."
+        },
+        "transcriptText": {
+          "type": "string",
+          "maxLength": 12000,
+          "description": "Timestamped audio transcription with durations generated from an uploaded song."
+        },
         "audio": {
           "type": "object",
           "description": "Master nursery rhyme audio asset metadata or null."
         },
         "deliverables": {
           "type": "object",
-          "description": "16:9 Long, 9:16 Shorts mode, resolution, upscale, subtitles, and chorus reuse preferences."
+          "description": "16:9 Long, 9:16 Shorts mode, selected agent/draft/final image/video models (agentModel, draftImageModel, imageModel, imageSize, videoModel), video resolution (360p/720p/1080p/4k), upscale, subtitles, and chorus reuse preferences."
         },
         "approvedForGeneration": {
           "type": "boolean"
@@ -255,6 +284,10 @@
           "type": "string",
           "maxLength": 2000
         },
+        "ideationNotes": {
+          "type": "string",
+          "maxLength": 1500
+        },
         "sectionType": {
           "type": "string",
           "enum": ["Opening Music", "Hook", "Intro", "Verse", "Chorus", "Bridge", "Outro"]
@@ -269,7 +302,7 @@
         },
         "lipSyncIntensity": {
           "type": "string",
-          "enum": ["full_singing", "gentle_hum", "reaction_only"]
+          "enum": ["action_response", "full_singing", "gentle_hum", "reaction_only"]
         },
         "visualPrompt": {
           "type": "string",
@@ -278,6 +311,48 @@
         "cameraMotion": {
           "type": "string",
           "maxLength": 400
+        },
+        "extendPreviousScene": {
+          "type": "boolean"
+        },
+        "draftFrameUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "draftFrameStatus": {
+          "type": "string",
+          "enum": ["idle", "generating", "ready", "error"]
+        },
+        "draftFrameModel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "finalFrameUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "finalFrameStatus": {
+          "type": "string",
+          "enum": ["idle", "generating", "ready", "error"]
+        },
+        "finalFrameModel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "finalFrameSize": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "repromptHistoryCount": {
+          "type": "number"
+        },
+        "videoInteractionId16x9": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "videoInteractionId9x16": {
+          "type": "string",
+          "maxLength": 500
         },
         "isRecommendedShort": {
           "type": "boolean"
@@ -292,6 +367,10 @@
         "reuseSourceSceneId": {
           "type": "string",
           "maxLength": 128
+        },
+        "sceneApproved": {
+          "type": "boolean",
+          "description": "Whether the creator has confirmed and approved this scene before batch starting-frame generation."
         },
         "clip16x9Url": {
           "type": "string",
@@ -308,6 +387,10 @@
         "status9x16": {
           "type": "string",
           "enum": ["pending", "generating", "ready", "reused", "error"]
+        },
+        "errorMessage": {
+          "type": "string",
+          "maxLength": 500
         },
         "createdAt": {
           "type": "string",

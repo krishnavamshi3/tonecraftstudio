@@ -1,6 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Film,
   GripVertical,
+  Image as ImageIcon,
+  Link2,
+  Loader2,
   Pause,
   Play,
   RotateCcw,
@@ -8,17 +16,25 @@ import {
   SplitSquareHorizontal,
   Volume2,
 } from 'lucide-react';
-import type { AudioAsset, CharacterProfile, ScenePlan } from '../types';
+import type { AudioAsset, CharacterProfile, ScenePlan, VocalMode } from '../types';
 import { formatTimecode } from '../lib/credits';
-import { MIN_SCENE_SEC, rippleAdjustSceneEnd } from '../lib/timelineSync';
+import {
+  MIN_SCENE_SEC,
+  readjustPromptsForTimelineChange,
+  rippleAdjustSceneEnd,
+} from '../lib/timelineSync';
 
 interface AudioWaveformTimelineProps {
   audio: AudioAsset;
   scenes: ScenePlan[];
   characters: CharacterProfile[];
+  vocalMode?: VocalMode;
+  enableChorusReuse?: boolean;
   activeSceneId: string | null;
+  generatingFrameSceneId?: string | null;
+  generatingSceneId?: string | null;
   onSelectScene: (sceneId: string) => void;
-  onReplaceScenes: (nextScenes: ScenePlan[]) => void;
+  onReplaceScenes: (nextScenes: ScenePlan[], timelineAdjusted?: boolean) => void;
   onRenameScene: (sceneId: string, title: string) => void;
   seekTrigger?: { timeSec: number; nonce: number } | null;
 }
@@ -27,7 +43,11 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
   audio,
   scenes,
   characters,
+  vocalMode = 'mixed',
+  enableChorusReuse = true,
   activeSceneId,
+  generatingFrameSceneId = null,
+  generatingSceneId = null,
   onSelectScene,
   onReplaceScenes,
   onRenameScene,
@@ -50,6 +70,18 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
   // Drag-and-drop scene reorder state
   const [draggedSceneIdx, setDraggedSceneIdx] = useState<number | null>(null);
   const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
+  const [trackWidth, setTrackWidth] = useState<number>(0);
+
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const nextWidth = Math.round(entries[0]?.contentRect?.width || 0);
+      if (nextWidth > 0) setTrackWidth(nextWidth);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const displayScenes = draftScenes || scenes;
   const totalTimelineSec = useMemo(() => {
@@ -126,14 +158,21 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
       setDraftScenes((prev) => {
         const base = prev || scenes;
         if (draggingBoundaryIdx < 0 || draggingBoundaryIdx >= base.length - 1) return base;
-        return rippleAdjustSceneEnd(base, draggingBoundaryIdx, rawSec, totalTimelineSec, characters);
+        return rippleAdjustSceneEnd(
+          base,
+          draggingBoundaryIdx,
+          rawSec,
+          totalTimelineSec,
+          characters,
+          vocalMode
+        );
       });
     };
 
     const handlePointerUp = () => {
       setDraftScenes((latest) => {
         if (latest) {
-          onReplaceScenes(latest);
+          onReplaceScenes(readjustPromptsForTimelineChange(scenes, latest), true);
         }
         return null;
       });
@@ -142,16 +181,18 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
 
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
 
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
     };
-  }, [draggingBoundaryIdx, scenes, totalTimelineSec, characters, onReplaceScenes]);
+  }, [draggingBoundaryIdx, scenes, totalTimelineSec, characters, vocalMode, onReplaceScenes]);
 
   // Draw waveform + scene regions + playhead
   useEffect(() => {
@@ -171,7 +212,6 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
 
     const safeDur = Math.max(1, totalTimelineSec);
 
-    // Draw scene bands
     displayScenes.forEach((sc, idx) => {
       const x1 = (sc.startSec / safeDur) * width;
       const x2 = (sc.endSec / safeDur) * width;
@@ -180,13 +220,12 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
       ctx.fillStyle = isSelected
         ? 'rgba(37, 99, 235, 0.11)'
         : sc.includeInShort
-          ? 'rgba(217, 119, 6, 0.07)'
+          ? 'rgba(217, 119, 6, 0.06)'
           : idx % 2 === 0
             ? 'rgba(241, 245, 249, 0.6)'
             : 'rgba(255, 255, 255, 0.4)';
       ctx.fillRect(x1, 0, Math.max(1, x2 - x1), height);
 
-      // Vertical scene divider
       if (idx > 0) {
         const isBoundaryActive =
           draggingBoundaryIdx === idx - 1 || hoveredBoundaryIdx === idx - 1;
@@ -198,14 +237,12 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
         ctx.stroke();
       }
 
-      // Top highlight accent bar for 9:16 Shorts selected segments
       if (sc.includeInShort) {
         ctx.fillStyle = '#D97706';
         ctx.fillRect(x1 + 1, 0, Math.max(2, x2 - x1 - 2), 3);
       }
     });
 
-    // Draw waveform bars (offset slightly below top scene label strip)
     const count = peaks.length || 130;
     const barW = width / count;
     const progressX = (currentTime / safeDur) * width;
@@ -221,7 +258,6 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
       ctx.fillRect(x + 1, y, Math.max(2, barW - 2), barH);
     }
 
-    // Draw playhead
     ctx.strokeStyle = '#0F172A';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -236,6 +272,7 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
     totalTimelineSec,
     draggingBoundaryIdx,
     hoveredBoundaryIdx,
+    trackWidth,
   ]);
 
   const togglePlay = () => {
@@ -268,7 +305,6 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
     if (matching) onSelectScene(matching.id);
   };
 
-  // Split current scene right at the playhead (e.g. scrub to 00:05 -> Split into Opening Music & Hook)
   const splitTargetScene = useMemo(() => {
     const cutSec = Math.round(currentTime);
     return displayScenes.find(
@@ -286,6 +322,7 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
       ...splitTargetScene,
       endSec: cutSec,
       durationSec: cutSec - splitTargetScene.startSec,
+      sceneApproved: false,
     };
     const secondHalf: ScenePlan = {
       ...splitTargetScene,
@@ -298,31 +335,39 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
       startSec: cutSec,
       endSec: splitTargetScene.endSec,
       durationSec: splitTargetScene.endSec - cutSec,
+      draftFrameUrl: null,
+      draftFrameStatus: 'idle',
+      finalFrameUrl: null,
+      finalFrameStatus: 'idle',
       clip16x9Url: null,
       clip9x16Url: null,
       status16x9: 'pending',
       status9x16: 'pending',
       reuseSourceSceneId: null,
+      sceneApproved: false,
     };
 
     const next = [...scenes.slice(0, idx), firstHalf, secondHalf, ...scenes.slice(idx + 1)].map(
       (sc, i) => ({ ...sc, index: i + 1 })
     );
-    onReplaceScenes(next);
+    onReplaceScenes(readjustPromptsForTimelineChange(scenes, next), true);
     onSelectScene(secondHalf.id);
   };
 
-  // Drag-and-drop scene reorder (preserves each scene's duration & recalculates contiguous timecodes)
-  const handleDropScene = (targetIndex: number) => {
-    if (draggedSceneIdx === null || draggedSceneIdx === targetIndex) {
-      setDraggedSceneIdx(null);
-      setDropTargetIdx(null);
+  const moveSceneToIndex = (fromIndex: number, toIndex: number) => {
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= scenes.length ||
+      toIndex >= scenes.length
+    ) {
       return;
     }
 
     const reordered = [...scenes];
-    const [moved] = reordered.splice(draggedSceneIdx, 1);
-    reordered.splice(targetIndex, 0, moved);
+    const [moved] = reordered.splice(fromIndex, 1);
+    reordered.splice(toIndex, 0, moved);
 
     let cursor = 0;
     const normalized = reordered.map((sc, i) => {
@@ -339,18 +384,32 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
       };
     });
 
-    onReplaceScenes(normalized);
+    onReplaceScenes(readjustPromptsForTimelineChange(scenes, normalized), true);
+  };
+
+  const handleDropScene = (targetIndex: number) => {
+    if (draggedSceneIdx === null || draggedSceneIdx === targetIndex) {
+      setDraggedSceneIdx(null);
+      setDropTargetIdx(null);
+      return;
+    }
+    moveSceneToIndex(draggedSceneIdx, targetIndex);
     setDraggedSceneIdx(null);
     setDropTargetIdx(null);
   };
 
-  const currentScene =
-    displayScenes.find((s) => currentTime >= s.startSec && currentTime < s.endSec) ||
-    displayScenes[0];
+  const handleSelectAndSeek = (sc: ScenePlan) => {
+    onSelectScene(sc.id);
+    if (audioRef.current) {
+      audioRef.current.currentTime = Math.min(duration, sc.startSec);
+      setCurrentTime(sc.startSec);
+    }
+  };
+
   const charMap = new Map(characters.map((c) => [c.id, c]));
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+    <div>
       <audio
         ref={audioRef}
         src={audio.url}
@@ -372,13 +431,13 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
         }}
       />
 
-      {/* Transport header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3 border-b border-slate-200 bg-slate-50/70">
-        <div className="flex items-center gap-3 min-w-0">
+      {/* Audio Transport Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-b border-slate-200 bg-slate-50/50">
+        <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={togglePlay}
-            className="h-9 w-9 rounded-lg bg-[#0F172A] text-white flex items-center justify-center hover:bg-slate-800 transition-colors shrink-0"
+            className="h-10 w-10 rounded-xl bg-[#0F172A] text-white flex items-center justify-center hover:bg-slate-800 transition-colors shrink-0"
             aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
           >
             {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
@@ -386,7 +445,7 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
           <button
             type="button"
             onClick={resetAudio}
-            className="h-9 w-9 rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center transition-colors shrink-0"
+            className="h-10 w-10 rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center transition-colors shrink-0"
             aria-label="Restart audio"
           >
             <RotateCcw className="w-4 h-4" />
@@ -397,7 +456,7 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
               <span className="truncate">{audio.originalName}</span>
             </div>
             <div className="text-xs text-slate-500 font-mono tabular-nums">
-              {formatTimecode(currentTime)} / {formatTimecode(duration)} · Drag dividers to adjust scene timing
+              {formatTimecode(currentTime)} / {formatTimecode(duration)} · Drag vertical handles to resize scenes
             </div>
           </div>
         </div>
@@ -407,7 +466,7 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
             type="button"
             disabled={!splitTargetScene}
             onClick={handleSplitAtPlayhead}
-            className="px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 hover:border-[#2563EB] hover:text-[#2563EB] disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 hover:border-[#2563EB] hover:text-[#2563EB] disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
             title={
               splitTargetScene
                 ? `Split "${splitTargetScene.title}" at ${formatTimecode(Math.round(currentTime))}`
@@ -418,31 +477,25 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
             Split at {formatTimecode(Math.round(currentTime))}
           </button>
 
-          <span className="hidden sm:flex items-center gap-1.5 whitespace-nowrap">
+          <span className="hidden sm:flex items-center gap-1.5 whitespace-nowrap text-slate-500">
             <span className="inline-block w-3 h-1 bg-[#D97706] rounded-xs" />
-            9:16 Shorts highlight
+            9:16 Short
           </span>
-
-          {currentScene && (
-            <span className="hidden xl:inline-block text-slate-700 font-medium truncate max-w-[200px]">
-              Now: {currentScene.title}
-            </span>
-          )}
         </div>
       </div>
 
-      {/* Interactive waveform + draggable boundary handles */}
-      <div className="px-4 pt-3 pb-3">
+      {/* Waveform + Synchronized 2-Row Aligned Grid (Scenes Row + Starting Frame Cards Row) */}
+      <div className="px-5 py-4 space-y-4">
         <div ref={trackRef} className="relative select-none">
           <canvas
             ref={canvasRef}
             onClick={handleCanvasClick}
-            className="w-full h-[104px] cursor-pointer rounded-lg border border-slate-200/90 block"
-            title="Click to scrub audio · Drag vertical scene dividers to resize scene timings"
+            className="w-full h-[108px] sm:h-[116px] cursor-pointer rounded-xl border border-slate-200/90 block"
+            title="Click to scrub audio · Drag vertical dividers to resize scene timings"
           />
 
           {/* Top scene label strip inside waveform */}
-          <div className="pointer-events-none absolute inset-x-0 top-1 flex h-5 overflow-hidden">
+          <div className="pointer-events-none absolute inset-x-0 top-1.5 flex h-5 overflow-hidden">
             {displayScenes.map((sc) => {
               const leftPct = (sc.startSec / totalTimelineSec) * 100;
               const widthPct = (sc.durationSec / totalTimelineSec) * 100;
@@ -453,7 +506,7 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
                   className="absolute top-0 h-5 px-2 flex items-center gap-1.5 overflow-hidden"
                 >
                   <span className="text-[11px] font-semibold text-slate-700 truncate">
-                    {sc.title}
+                    S{sc.index} {sc.title}
                   </span>
                   <span className="text-[10px] font-mono tabular-nums text-slate-500 shrink-0">
                     {sc.durationSec}s
@@ -463,7 +516,7 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
             })}
           </div>
 
-          {/* Draggable vertical boundary handles on waveform */}
+          {/* Touch-friendly draggable vertical boundary handles */}
           {displayScenes.slice(0, -1).map((sc, idx) => {
             const pct = (sc.endSec / totalTimelineSec) * 100;
             const isDragging = draggingBoundaryIdx === idx;
@@ -482,12 +535,17 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
                 onPointerDown={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // Pointer capture optional on synthetic events
+                  }
                   setDraftScenes(scenes);
                   setDraggingBoundaryIdx(idx);
                 }}
                 onPointerEnter={() => setHoveredBoundaryIdx(idx)}
                 onPointerLeave={() => setHoveredBoundaryIdx((prev) => (prev === idx ? null : prev))}
-                className="absolute top-0 bottom-0 -translate-x-1/2 w-4 cursor-col-resize z-20 flex items-center justify-center group"
+                className="absolute top-0 bottom-0 -translate-x-1/2 w-10 touch-none cursor-col-resize z-20 flex items-center justify-center group"
               >
                 <div
                   className={`h-full transition-all ${
@@ -495,21 +553,20 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
                   }`}
                 />
                 <div
-                  className={`absolute top-1/2 -translate-y-1/2 w-3.5 h-7 rounded-sm border flex items-center justify-center transition-all ${
+                  className={`absolute top-1/2 -translate-y-1/2 w-5 h-8 rounded-md border flex items-center justify-center transition-all ${
                     isDragging
-                      ? 'bg-[#2563EB] border-[#1D4ED8] text-white shadow-sm scale-110'
+                      ? 'bg-[#2563EB] border-[#1D4ED8] text-white scale-110'
                       : isHovered
-                        ? 'bg-white border-[#2563EB] text-[#2563EB] shadow-xs'
+                        ? 'bg-white border-[#2563EB] text-[#2563EB]'
                         : 'bg-white/95 border-slate-300 text-slate-400 group-hover:border-[#2563EB]'
                   }`}
                 >
-                  <span className="w-[1px] h-3 bg-current opacity-80 mr-[2px]" />
-                  <span className="w-[1px] h-3 bg-current opacity-80" />
+                  <span className="w-[1.5px] h-3 bg-current opacity-85 mr-[2px] rounded-full" />
+                  <span className="w-[1.5px] h-3 bg-current opacity-85 rounded-full" />
                 </div>
 
-                {/* Live timecode callout on hover/drag */}
                 {(isDragging || isHovered) && (
-                  <div className="absolute -top-7 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-[#0F172A] text-white text-[10px] font-mono tabular-nums whitespace-nowrap shadow-sm pointer-events-none">
+                  <div className="absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-[#0F172A] text-white text-[11px] font-mono tabular-nums whitespace-nowrap pointer-events-none">
                     {formatTimecode(sc.endSec)}
                   </div>
                 )}
@@ -518,98 +575,273 @@ export const AudioWaveformTimeline: React.FC<AudioWaveformTimelineProps> = ({
           })}
         </div>
 
-        {/* Interactive Proportional Scene Cards Strip (Inline Rename + Drag to Reorder + Edge Resize) */}
+        {/* Synchronized 2-Row Aligned Track: Row 1 = Scenes Cards, Row 2 = Starting Frame Cards */}
         {displayScenes.length > 0 && (
-          <div className="mt-3">
-            <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1.5">
-              <span>
-                Click any scene name to rename · Drag grip to reorder · Drag handles above to adjust start/end times
-              </span>
-              <span className="font-mono tabular-nums">
-                Total {formatTimecode(totalTimelineSec)}
-              </span>
-            </div>
+          <div className="overflow-x-auto pb-1">
+            <div className="min-w-full space-y-2.5">
+              {/* Row 1 Label */}
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span className="font-medium text-slate-700">
+                  Scenes Row — Click any scene (e.g. S1) to open details &amp; confirm
+                </span>
+                <span className="font-mono tabular-nums">
+                  Total {formatTimecode(totalTimelineSec)}
+                </span>
+              </div>
 
-            <div className="flex gap-1.5 overflow-x-auto pb-1">
-              {displayScenes.map((sc, idx) => {
-                const widthPct = Math.max(10, (sc.durationSec / totalTimelineSec) * 100);
-                const isSelected = sc.id === activeSceneId;
-                const isDropTarget = dropTargetIdx === idx && draggedSceneIdx !== idx;
-                const singingChar = sc.singingCharacterId ? charMap.get(sc.singingCharacterId) : null;
+              {/* Row 1: Scenes Cards Row */}
+              <div className="flex gap-2.5">
+                {displayScenes.map((sc, idx) => {
+                  const widthPct = Math.max(14, (sc.durationSec / totalTimelineSec) * 100);
+                  const isSelected = sc.id === activeSceneId;
+                  const isDropTarget = dropTargetIdx === idx && draggedSceneIdx !== idx;
+                  const singingChar = sc.singingCharacterId
+                    ? charMap.get(sc.singingCharacterId)
+                    : null;
 
-                return (
-                  <div
-                    key={sc.id}
-                    draggable
-                    onDragStart={() => setDraggedSceneIdx(idx)}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setDropTargetIdx(idx);
-                    }}
-                    onDragLeave={() => setDropTargetIdx((prev) => (prev === idx ? null : prev))}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      handleDropScene(idx);
-                    }}
-                    onDragEnd={() => {
-                      setDraggedSceneIdx(null);
-                      setDropTargetIdx(null);
-                    }}
-                    onClick={() => {
-                      onSelectScene(sc.id);
-                      if (audioRef.current) {
-                        audioRef.current.currentTime = Math.min(duration, sc.startSec);
-                        setCurrentTime(sc.startSec);
-                      }
-                    }}
-                    style={{ flex: `${widthPct} 1 132px` }}
-                    className={`relative text-left px-2.5 py-2 rounded-lg border transition-colors min-w-[132px] cursor-pointer ${
-                      isDropTarget
-                        ? 'border-[#2563EB] bg-blue-50 ring-2 ring-[#2563EB]/25'
-                        : isSelected
-                          ? 'border-[#2563EB] bg-blue-50/70'
-                          : 'border-slate-200 bg-white hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1 text-[11px] font-mono tabular-nums text-slate-500">
-                      <span className="flex items-center gap-1 font-semibold text-slate-800">
-                        <GripVertical className="w-3 h-3 text-slate-400 cursor-grab shrink-0" />
-                        S{sc.index}
-                      </span>
-                      <span>
-                        {formatTimecode(sc.startSec)}–{formatTimecode(sc.endSec)}
-                      </span>
-                    </div>
-
-                    {/* Direct inline scene naming on the timeline */}
-                    <input
-                      type="text"
-                      value={sc.title}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => onRenameScene(sc.id, e.target.value)}
-                      placeholder="Name scene (e.g. Opening Music)"
-                      className="mt-1 w-full text-xs font-semibold text-slate-900 bg-transparent border-b border-transparent hover:border-slate-300 focus:border-[#2563EB] focus:bg-white focus:outline-none truncate px-0.5 py-0.5 rounded-xs"
-                    />
-
-                    <div className="mt-1 flex items-center justify-between gap-1 text-[11px] text-slate-500">
-                      <span className="truncate">
-                        {sc.durationSec}s ·{' '}
-                        {sc.lipSyncIntensity === 'reaction_only' || !singingChar
-                          ? 'Instrumental'
-                          : sc.characterIds.length > 1
-                            ? `${singingChar.name} +${sc.characterIds.length - 1}`
-                            : singingChar.name}
-                      </span>
-                      {sc.includeInShort && (
-                        <span className="text-[#D97706] font-medium flex items-center gap-0.5 shrink-0">
-                          <Scissors className="w-3 h-3" />
-                          9:16
+                  return (
+                    <div
+                      key={sc.id}
+                      draggable
+                      onDragStart={() => setDraggedSceneIdx(idx)}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDropTargetIdx(idx);
+                      }}
+                      onDragLeave={() => setDropTargetIdx((prev) => (prev === idx ? null : prev))}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        handleDropScene(idx);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedSceneIdx(null);
+                        setDropTargetIdx(null);
+                      }}
+                      onClick={() => handleSelectAndSeek(sc)}
+                      style={{ flex: `${widthPct} 1 186px` }}
+                      className={`relative text-left px-3 py-2.5 rounded-xl border transition-colors min-w-[186px] cursor-pointer ${
+                        isDropTarget
+                          ? 'border-[#2563EB] bg-blue-50 ring-2 ring-[#2563EB]/20'
+                          : isSelected
+                            ? 'border-[#2563EB] bg-blue-50/50 ring-1 ring-[#2563EB]/25'
+                            : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[11px] font-mono tabular-nums text-slate-500">
+                        <span className="flex items-center gap-1 font-semibold text-slate-900">
+                          <GripVertical className="w-3.5 h-3.5 text-slate-300 cursor-grab shrink-0 hidden xl:block" />
+                          S{sc.index}
                         </span>
-                      )}
+                        <span>
+                          {formatTimecode(sc.startSec)}–{formatTimecode(sc.endSec)} · {sc.durationSec}s
+                        </span>
+                      </div>
+
+                      <input
+                        type="text"
+                        value={sc.title}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => onRenameScene(sc.id, e.target.value)}
+                        placeholder={`Scene ${sc.index}`}
+                        className="mt-1 w-full min-h-[28px] text-xs font-semibold text-slate-900 bg-transparent border-b border-transparent hover:border-slate-300 focus:border-[#2563EB] focus:bg-white focus:outline-none truncate px-0.5 py-0.5"
+                      />
+
+                      <div className="mt-1.5 flex items-center justify-between gap-1.5 text-[11px]">
+                        <span className="truncate text-slate-500">
+                          {sc.lipSyncIntensity === 'reaction_only'
+                            ? 'Instrumental'
+                            : singingChar
+                              ? `${singingChar.name} sings`
+                              : (() => {
+                                  const firstChar = sc.characterIds[0]
+                                    ? charMap.get(sc.characterIds[0])
+                                    : null;
+                                  if (!firstChar) return 'Off-screen · Action';
+                                  return sc.characterIds.length > 1
+                                    ? `${firstChar.name} +${sc.characterIds.length - 1}`
+                                    : firstChar.name;
+                                })()}
+                        </span>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          {sc.includeInShort && (
+                            <Scissors className="w-3 h-3 text-[#D97706]" aria-label="Included in 9:16 Short" />
+                          )}
+                          {sc.sceneApproved ? (
+                            <span className="inline-flex items-center gap-0.5 text-emerald-700 font-medium">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              OK
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">Review</span>
+                          )}
+                          {displayScenes.length > 1 && (
+                            <div className="flex items-center gap-0.5 ml-0.5">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  moveSceneToIndex(idx, idx - 1);
+                                }}
+                                className="h-6 w-6 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-30 flex items-center justify-center text-slate-600"
+                                title="Move scene earlier"
+                                aria-label={`Move ${sc.title} earlier`}
+                              >
+                                <ChevronLeft className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === displayScenes.length - 1}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  moveSceneToIndex(idx, idx + 1);
+                                }}
+                                className="h-6 w-6 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-30 flex items-center justify-center text-slate-600"
+                                title="Move scene later"
+                                aria-label={`Move ${sc.title} later`}
+                              >
+                                <ChevronRight className="w-3 h-3" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
+
+              {/* Row 2 Label */}
+              <div className="pt-1 flex items-center justify-between text-xs text-slate-500">
+                <span className="font-medium text-slate-700">
+                  Starting Frames Row — Visual preview of how each scene animation begins
+                </span>
+                <span className="font-mono tabular-nums">
+                  {displayScenes.filter((s) => Boolean(s.finalFrameUrl || s.draftFrameUrl)).length}/
+                  {displayScenes.length} frames ready
+                </span>
+              </div>
+
+              {/* Row 2: Strictly Aligned Generated Starting Frame Cards Row */}
+              <div className="flex gap-2.5">
+                {displayScenes.map((sc) => {
+                  const widthPct = Math.max(14, (sc.durationSec / totalTimelineSec) * 100);
+                  const isSelected = sc.id === activeSceneId;
+                  const frameUrl = sc.finalFrameUrl || sc.draftFrameUrl || null;
+                  const isBusyFrame = generatingFrameSceneId === sc.id;
+                  const isBusyClip = generatingSceneId === sc.id;
+                  const isReused = Boolean(enableChorusReuse && sc.reuseSourceSceneId);
+                  const reusedSource = isReused
+                    ? displayScenes.find((item) => item.id === sc.reuseSourceSceneId)
+                    : null;
+                  const reusedFrameUrl =
+                    reusedSource?.finalFrameUrl || reusedSource?.draftFrameUrl || null;
+
+                  return (
+                    <button
+                      key={`frame_${sc.id}`}
+                      type="button"
+                      onClick={() => handleSelectAndSeek(sc)}
+                      style={{ flex: `${widthPct} 1 186px` }}
+                      className={`text-left rounded-xl border overflow-hidden transition-colors min-w-[186px] bg-white ${
+                        isSelected
+                          ? 'border-[#2563EB] ring-1 ring-[#2563EB]/25'
+                          : 'border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="aspect-video w-full bg-slate-100 relative overflow-hidden flex items-center justify-center">
+                        {isBusyFrame || isBusyClip ? (
+                          <div className="flex flex-col items-center justify-center gap-1.5 text-slate-600 p-2 text-center">
+                            <Loader2 className="w-5 h-5 animate-spin text-[#2563EB]" />
+                            <span className="text-[11px] font-medium">
+                              {isBusyClip ? 'Rendering clip...' : 'Generating frame...'}
+                            </span>
+                          </div>
+                        ) : frameUrl ? (
+                          <>
+                            <img
+                              src={frameUrl}
+                              alt={`Scene ${sc.index} starting frame`}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                            {sc.clip16x9Url && (
+                              <div className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-slate-900/80 text-white text-[10px] font-mono inline-flex items-center gap-1">
+                                <Film className="w-2.5 h-2.5" />
+                                Clip
+                              </div>
+                            )}
+                          </>
+                        ) : sc.extendPreviousScene && sc.index > 1 ? (
+                          <div className="flex flex-col items-center justify-center gap-1 text-slate-600 px-3 text-center bg-blue-50/40 w-full h-full">
+                            <Link2 className="w-4 h-4 text-[#2563EB]" />
+                            <span className="text-[11px] font-medium text-slate-800">
+                              Continues from S{sc.index - 1}
+                            </span>
+                            <span className="text-[10px] text-slate-500">
+                              Seamless video extension
+                            </span>
+                          </div>
+                        ) : isReused && reusedFrameUrl ? (
+                          <>
+                            <img
+                              src={reusedFrameUrl}
+                              alt={`Reused from Scene ${reusedSource?.index}`}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover opacity-80"
+                            />
+                            <div className="absolute inset-0 bg-slate-900/35 flex items-center justify-center">
+                              <span className="px-2 py-0.5 rounded bg-slate-900/80 text-white text-[10px] font-medium">
+                                Reuses S{reusedSource?.index}
+                              </span>
+                            </div>
+                          </>
+                        ) : isReused ? (
+                          <div className="flex flex-col items-center justify-center gap-1 text-slate-500 px-3 text-center">
+                            <Copy className="w-4 h-4 text-slate-400" />
+                            <span className="text-[11px] font-medium text-slate-700">
+                              Reuses S{reusedSource?.index ?? '?'} clip
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="flex flex-col items-center justify-center gap-1 text-slate-400 px-3 text-center">
+                            <ImageIcon className="w-4 h-4" />
+                            <span className="text-[11px] text-slate-500">No frame yet</span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="px-2.5 py-2 flex items-center justify-between gap-2 text-[11px] border-t border-slate-100">
+                        <span className="font-mono font-semibold text-slate-800 shrink-0">
+                          S{sc.index}
+                        </span>
+                        <span
+                          className={`truncate ${
+                            sc.finalFrameUrl
+                              ? 'text-emerald-700 font-medium'
+                              : sc.draftFrameUrl
+                                ? 'text-[#2563EB] font-medium'
+                                : sc.extendPreviousScene
+                                  ? 'text-slate-600'
+                                  : 'text-slate-400'
+                          }`}
+                        >
+                          {sc.finalFrameUrl
+                            ? `Final · ${sc.finalFrameSize || '1K'}`
+                            : sc.draftFrameUrl
+                              ? 'Low-res draft'
+                              : sc.extendPreviousScene && sc.index > 1
+                                ? `Extends S${sc.index - 1}`
+                                : isReused
+                                  ? 'Reused chorus'
+                                  : 'Pending'}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         )}

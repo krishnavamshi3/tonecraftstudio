@@ -2,18 +2,20 @@ import React, { useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   ArrowRight,
+  Check,
   CheckCircle2,
   Clock,
   Cloud,
   Film,
   FolderPlus,
   HardDrive,
-  Music,
+  Pencil,
   RefreshCw,
   Search,
   ShieldCheck,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import type { CharacterProfile, CreditLedgerEntry, StudioProject } from '../types';
 import { formatTimecode } from '../lib/credits';
@@ -23,19 +25,18 @@ interface ProjectsDashboardViewProps {
   isAdmin: boolean;
   projects: StudioProject[];
   cloudProjectIds: Set<string>;
-  activeProjectId: string;
+  activeProjectId: string | null;
   characters: CharacterProfile[];
   ledger: CreditLedgerEntry[];
   cloudLoading: boolean;
   loadingProjectId: string | null;
   onOpenProject: (project: StudioProject) => void;
   onCreateProject: () => void;
-  onLoadSampleProject: () => void;
+  onRenameProject: (project: StudioProject, newTitle: string) => Promise<void>;
   onDeleteProject: (e: React.MouseEvent, project: StudioProject) => void;
   onRefreshCloud: () => void;
   onSyncProjectToCloud: (project: StudioProject) => void;
-  onOpenCharacters: () => void;
-  onOpenCredits: () => void;
+  onOpenGlobalCharacters: () => void;
   onOpenAdmin?: () => void;
 }
 
@@ -64,15 +65,43 @@ export const ProjectsDashboardView: React.FC<ProjectsDashboardViewProps> = ({
   loadingProjectId,
   onOpenProject,
   onCreateProject,
-  onLoadSampleProject,
+  onRenameProject,
   onDeleteProject,
   onRefreshCloud,
   onSyncProjectToCloud,
-  onOpenCharacters,
-  onOpenCredits,
+  onOpenGlobalCharacters,
   onOpenAdmin,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [savingRename, setSavingRename] = useState(false);
+
+  const startRename = (e: React.MouseEvent, target: StudioProject) => {
+    e.stopPropagation();
+    setRenamingId(target.id);
+    setRenameDraft(target.title);
+  };
+
+  const cancelRename = () => {
+    setRenamingId(null);
+    setRenameDraft('');
+  };
+
+  const commitRename = async (target: StudioProject) => {
+    const clean = renameDraft.trim();
+    if (!clean || clean === target.title) {
+      cancelRename();
+      return;
+    }
+    setSavingRename(true);
+    try {
+      await onRenameProject(target, clean);
+      cancelRename();
+    } finally {
+      setSavingRename(false);
+    }
+  };
 
   const charById = useMemo(() => {
     const map = new Map<string, CharacterProfile>();
@@ -119,24 +148,27 @@ export const ProjectsDashboardView: React.FC<ProjectsDashboardViewProps> = ({
   return (
     <div className="space-y-7">
       {/* Workspace Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-5">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 pb-5">
         <div>
-          <div className="flex flex-wrap items-center gap-2 mb-1">
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-2 py-0.5">
-              <Cloud className="w-3 h-3" />
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-1">
+            <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
+              <Cloud className="w-3.5 h-3.5" />
               Firestore Synced
             </span>
             {isAdmin && (
-              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] bg-blue-50 border border-blue-200 rounded-md px-2 py-0.5">
-                <ShieldCheck className="w-3 h-3" />
-                Studio Admin
-              </span>
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 font-semibold text-[#2563EB]">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  Studio Admin
+                </span>
+              </>
             )}
           </div>
-          <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-semibold text-slate-900 tracking-tight">
             Welcome back, {user.displayName?.split(' ')[0] || 'Creator'}
           </h1>
-          <p className="text-sm text-slate-600 mt-1">
+          <p className="text-sm text-slate-600 mt-1 max-w-2xl">
             Manage your ToneCraft projects in Firebase Firestore, configure per-project credit
             budgets, and assign global or project-specific characters.
           </p>
@@ -147,9 +179,9 @@ export const ProjectsDashboardView: React.FC<ProjectsDashboardViewProps> = ({
             <button
               type="button"
               onClick={onOpenAdmin}
-              className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+              className="min-h-[44px] px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap"
             >
-              <ShieldCheck className="w-3.5 h-3.5 text-[#2563EB]" />
+              <ShieldCheck className="w-4 h-4 text-[#2563EB]" />
               Manage Access
             </button>
           )}
@@ -157,24 +189,24 @@ export const ProjectsDashboardView: React.FC<ProjectsDashboardViewProps> = ({
             type="button"
             disabled={cloudLoading}
             onClick={onRefreshCloud}
-            className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+            className="min-h-[44px] px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${cloudLoading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-4 h-4 ${cloudLoading ? 'animate-spin' : ''}`} />
             {cloudLoading ? 'Syncing...' : 'Refresh Firestore'}
           </button>
           <button
             type="button"
             onClick={onCreateProject}
-            className="px-3.5 py-2 text-xs font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+            className="min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap"
           >
-            <FolderPlus className="w-3.5 h-3.5" />
+            <FolderPlus className="w-4 h-4" />
             New Video Project
           </button>
         </div>
       </div>
 
       {/* Workspace KPI Row (3 clean studio metrics — no global available credits) */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="text-xs text-slate-500 flex items-center gap-1.5">
             <Cloud className="w-3.5 h-3.5 text-[#2563EB]" />
@@ -190,24 +222,24 @@ export const ProjectsDashboardView: React.FC<ProjectsDashboardViewProps> = ({
 
         <button
           type="button"
-          onClick={onOpenCharacters}
+          onClick={onOpenGlobalCharacters}
           className="bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-4 text-left transition-colors"
         >
           <div className="text-xs text-slate-500 flex items-center gap-1.5">
             <Users className="w-3.5 h-3.5 text-[#2563EB]" />
-            Character Vault
+            Global Character Vault
           </div>
           <div className="text-2xl font-semibold text-slate-900 font-mono tabular-nums mt-1">
-            {globalCharCount} global · {projectSpecificCharCount} project
+            {globalCharCount} global
           </div>
-          <div className="text-xs text-[#2563EB] mt-0.5">Manage global &amp; project casts →</div>
+          <div className="text-xs text-[#2563EB] mt-0.5">
+            {projectSpecificCharCount > 0
+              ? `${projectSpecificCharCount} project-only · Open Global Vault →`
+              : 'Manage reusable characters →'}
+          </div>
         </button>
 
-        <button
-          type="button"
-          onClick={onOpenCredits}
-          className="bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-4 text-left transition-colors"
-        >
+        <div className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="text-xs text-slate-500 flex items-center gap-1.5">
             <Film className="w-3.5 h-3.5 text-slate-500" />
             Total Logged AI Spend
@@ -216,9 +248,9 @@ export const ProjectsDashboardView: React.FC<ProjectsDashboardViewProps> = ({
             {totalSpentCredits} credits
           </div>
           <div className="text-xs text-slate-500 mt-0.5">
-            Across {ledger.length} completed job{ledger.length === 1 ? '' : 's'} · View history →
+            Across {ledger.length} completed job{ledger.length === 1 ? '' : 's'} · Set budgets inside each project
           </div>
-        </button>
+        </div>
       </div>
 
       {/* Projects Section Header & Search */}
@@ -231,25 +263,17 @@ export const ProjectsDashboardView: React.FC<ProjectsDashboardViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+            <div className="relative flex-1 sm:flex-initial">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search projects..."
-                className="pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#2563EB] w-56"
+                className="w-full sm:w-64 min-h-[42px] pl-9 pr-3 py-2 text-base lg:text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#2563EB]"
               />
             </div>
-            <button
-              type="button"
-              onClick={onLoadSampleProject}
-              className="px-3 py-1.5 text-xs font-medium text-[#2563EB] bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <Music className="w-3.5 h-3.5" />
-              Load Sample Project
-            </button>
           </div>
         </div>
 
@@ -268,7 +292,7 @@ export const ProjectsDashboardView: React.FC<ProjectsDashboardViewProps> = ({
               <p className="text-xs text-slate-500 max-w-md mx-auto">
                 {searchQuery.trim()
                   ? 'Try clearing your search filter or start a new nursery rhyme video project.'
-                  : 'Create your first nursery rhyme project or load the sample project to explore the timeline and per-project budget controls.'}
+                  : 'Create your first nursery rhyme project to upload audio, manage cast, edit timelines, and set per-project credit budgets.'}
               </p>
             </div>
             <div className="flex items-center justify-center gap-2.5 pt-2">
@@ -280,17 +304,10 @@ export const ProjectsDashboardView: React.FC<ProjectsDashboardViewProps> = ({
                 <FolderPlus className="w-3.5 h-3.5" />
                 Create New Project
               </button>
-              <button
-                type="button"
-                onClick={onLoadSampleProject}
-                className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
-              >
-                Load Sample Project
-              </button>
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
             {filteredProjects.map((p) => {
               const isInCloud = cloudProjectIds.has(p.id);
               const isActive = p.id === activeProjectId;
@@ -318,48 +335,98 @@ export const ProjectsDashboardView: React.FC<ProjectsDashboardViewProps> = ({
                     {/* Top Meta Row */}
                     <div className="flex items-center justify-between gap-2">
                       <span
-                        className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md ${
-                          isInCloud
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'
-                            : 'bg-amber-50 text-amber-800 border border-amber-200/80'
+                        className={`inline-flex items-center gap-1.5 text-xs font-medium ${
+                          isInCloud ? 'text-emerald-700' : 'text-amber-700'
                         }`}
                       >
                         {isInCloud ? (
                           <>
-                            <Cloud className="w-3 h-3" />
+                            <Cloud className="w-3.5 h-3.5" />
                             Firestore Cloud
                           </>
                         ) : (
                           <>
-                            <HardDrive className="w-3 h-3" />
+                            <HardDrive className="w-3.5 h-3.5" />
                             Local Draft
                           </>
                         )}
                       </span>
 
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-0.5 -mr-2">
                         {isActive && (
-                          <span className="text-[11px] font-semibold text-[#2563EB] mr-1">
+                          <span className="text-xs font-semibold text-[#2563EB] mr-1">
                             Active
                           </span>
                         )}
                         <button
                           type="button"
+                          onClick={(e) => startRename(e, p)}
+                          className="h-10 w-10 flex items-center justify-center text-slate-400 hover:text-[#2563EB] hover:bg-blue-50 rounded-xl transition-colors"
+                          title={`Rename ${p.title}`}
+                          aria-label={`Rename ${p.title}`}
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={(e) => onDeleteProject(e, p)}
-                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
+                          className="h-10 w-10 flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors"
                           title={`Delete ${p.title}`}
                           aria-label={`Delete ${p.title}`}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     </div>
 
                     {/* Title & Concept */}
                     <div>
-                      <h3 className="text-sm font-semibold text-slate-900 line-clamp-1">
-                        {p.title}
-                      </h3>
+                      {renamingId === p.id ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void commitRename(p);
+                          }}
+                          className="flex items-center gap-1.5"
+                        >
+                          <input
+                            type="text"
+                            autoFocus
+                            maxLength={200}
+                            value={renameDraft}
+                            disabled={savingRename}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') cancelRename();
+                            }}
+                            placeholder="Project name"
+                            className="flex-1 min-w-0 min-h-[40px] px-3 py-1.5 text-sm font-semibold text-slate-900 bg-white border border-[#2563EB] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                          />
+                          <button
+                            type="submit"
+                            disabled={savingRename || !renameDraft.trim()}
+                            className="h-10 w-10 flex items-center justify-center bg-[#2563EB] hover:bg-blue-700 disabled:opacity-40 text-white rounded-lg transition-colors shrink-0"
+                            title="Save project name"
+                            aria-label="Save project name"
+                          >
+                            <Check className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingRename}
+                            onClick={cancelRename}
+                            className="h-10 w-10 flex items-center justify-center bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg transition-colors shrink-0"
+                            title="Cancel rename"
+                            aria-label="Cancel rename"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </form>
+                      ) : (
+                        <h3 className="text-sm font-semibold text-slate-900 line-clamp-1">
+                          {p.title}
+                        </h3>
+                      )}
                       <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">
                         {p.concept || 'No concept description added yet.'}
                       </p>
@@ -438,12 +505,12 @@ export const ProjectsDashboardView: React.FC<ProjectsDashboardViewProps> = ({
                       {formatDateShort(p.updatedAt)}
                     </span>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0">
                       {!isInCloud && (
                         <button
                           type="button"
                           onClick={() => onSyncProjectToCloud(p)}
-                          className="px-2.5 py-1.5 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+                          className="min-h-[42px] px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors whitespace-nowrap"
                         >
                           Save to Cloud
                         </button>
@@ -452,7 +519,7 @@ export const ProjectsDashboardView: React.FC<ProjectsDashboardViewProps> = ({
                         type="button"
                         disabled={isLoadingThis}
                         onClick={() => onOpenProject(p)}
-                        className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0F172A] hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors flex items-center gap-1 whitespace-nowrap"
+                        className="min-h-[42px] px-4 py-2 text-xs font-semibold text-white bg-[#0F172A] hover:bg-slate-800 disabled:opacity-50 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap"
                       >
                         {isLoadingThis ? 'Opening...' : 'Open'}
                         <ArrowRight className="w-3.5 h-3.5" />

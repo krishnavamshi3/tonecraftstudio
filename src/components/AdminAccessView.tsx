@@ -18,6 +18,7 @@ import {
   removeAllowedUserInFirestore,
   upsertAllowedUserInFirestore,
 } from '../lib/firestoreStore';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface AdminAccessViewProps {
   adminUid: string;
@@ -36,6 +37,7 @@ export const AdminAccessView: React.FC<AdminAccessViewProps> = ({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [busyEmail, setBusyEmail] = useState<string | null>(null);
+  const [pendingRevokeEntry, setPendingRevokeEntry] = useState<AllowedUserEntry | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
   const [emailInput, setEmailInput] = useState('');
@@ -112,11 +114,14 @@ export const AdminAccessView: React.FC<AdminAccessViewProps> = ({
     }
   };
 
-  const handleRevoke = async (entry: AllowedUserEntry) => {
+  const confirmRevoke = async () => {
+    if (!pendingRevokeEntry) return;
+    const entry = pendingRevokeEntry;
     setBusyEmail(entry.email);
     try {
       await removeAllowedUserInFirestore(entry.email);
       await loadAllowlist();
+      setPendingRevokeEntry(null);
       onInfo(`Revoked access for ${entry.email}.`);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Could not revoke account.');
@@ -160,9 +165,9 @@ export const AdminAccessView: React.FC<AdminAccessViewProps> = ({
           type="button"
           disabled={loading}
           onClick={loadAllowlist}
-          className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+          className="min-h-[44px] px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           Refresh Allowlist
         </button>
       </div>
@@ -187,21 +192,21 @@ export const AdminAccessView: React.FC<AdminAccessViewProps> = ({
                 type="text"
                 readOnly
                 value={shareUrl}
-                className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg text-slate-600"
+                className="flex-1 min-w-0 min-h-[42px] px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl text-slate-600"
               />
               <button
                 type="button"
                 onClick={handleCopyShareUrl}
-                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors flex items-center gap-1 whitespace-nowrap shrink-0"
+                className="min-h-[42px] px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 {copiedLink ? (
                   <>
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    <Check className="w-4 h-4 text-emerald-600" />
                     Copied
                   </>
                 ) : (
                   <>
-                    <Copy className="w-3.5 h-3.5" />
+                    <Copy className="w-4 h-4" />
                     Copy Link
                   </>
                 )}
@@ -231,7 +236,7 @@ export const AdminAccessView: React.FC<AdminAccessViewProps> = ({
                 value={emailInput}
                 onChange={(e) => setEmailInput(e.target.value)}
                 placeholder="collaborator@gmail.com"
-                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#2563EB]"
+                className="w-full min-h-[44px] px-3.5 py-2 text-base lg:text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#2563EB]"
               />
             </div>
             <div>
@@ -243,7 +248,7 @@ export const AdminAccessView: React.FC<AdminAccessViewProps> = ({
                 value={nameInput}
                 onChange={(e) => setNameInput(e.target.value)}
                 placeholder="e.g., Video Editor"
-                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#2563EB]"
+                className="w-full min-h-[44px] px-3.5 py-2 text-base lg:text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#2563EB]"
               />
             </div>
           </div>
@@ -254,7 +259,7 @@ export const AdminAccessView: React.FC<AdminAccessViewProps> = ({
               <select
                 value={roleInput}
                 onChange={(e) => setRoleInput(e.target.value as 'creator' | 'viewer')}
-                className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#2563EB]"
+                className="min-h-[42px] px-3 py-2 text-base lg:text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#2563EB]"
               >
                 <option value="creator">Creator (Full Studio Access)</option>
                 <option value="viewer">Viewer (Review &amp; Preview)</option>
@@ -264,9 +269,9 @@ export const AdminAccessView: React.FC<AdminAccessViewProps> = ({
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 text-xs font-semibold text-white bg-[#2563EB] hover:bg-blue-700 disabled:opacity-50 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+              className="min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-[#2563EB] hover:bg-blue-700 disabled:opacity-50 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap"
             >
-              <UserCheck className="w-3.5 h-3.5" />
+              <UserCheck className="w-4 h-4" />
               {saving ? 'Authorizing...' : 'Approve Google Account'}
             </button>
           </div>
@@ -330,21 +335,21 @@ export const AdminAccessView: React.FC<AdminAccessViewProps> = ({
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right">
-                        <div className="inline-flex items-center gap-1.5">
+                        <div className="inline-flex items-center gap-2">
                           <button
                             type="button"
                             disabled={busy}
                             onClick={() => handleToggleActive(entry)}
-                            className="px-2.5 py-1.5 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 rounded-md transition-colors inline-flex items-center gap-1"
+                            className="min-h-[40px] px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 rounded-lg transition-colors inline-flex items-center gap-1.5"
                           >
                             {entry.active ? (
                               <>
-                                <PauseCircle className="w-3.5 h-3.5" />
+                                <PauseCircle className="w-4 h-4" />
                                 Pause
                               </>
                             ) : (
                               <>
-                                <PlayCircle className="w-3.5 h-3.5" />
+                                <PlayCircle className="w-4 h-4" />
                                 Resume
                               </>
                             )}
@@ -352,10 +357,10 @@ export const AdminAccessView: React.FC<AdminAccessViewProps> = ({
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={() => handleRevoke(entry)}
-                            className="px-2.5 py-1.5 text-[11px] font-medium text-red-700 bg-red-50 hover:bg-red-100 disabled:opacity-40 rounded-md transition-colors inline-flex items-center gap-1"
+                            onClick={() => setPendingRevokeEntry(entry)}
+                            className="min-h-[40px] px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 disabled:opacity-40 rounded-lg transition-colors inline-flex items-center gap-1.5"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Trash2 className="w-4 h-4" />
                             Revoke
                           </button>
                         </div>
@@ -368,6 +373,16 @@ export const AdminAccessView: React.FC<AdminAccessViewProps> = ({
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingRevokeEntry)}
+        title={`Revoke access for ${pendingRevokeEntry?.email || ''}?`}
+        description="This Google account will immediately lose access to ToneCraft and all Firestore database operations. You can re-approve the email later if needed."
+        confirmLabel="Revoke Access"
+        busy={Boolean(pendingRevokeEntry && busyEmail === pendingRevokeEntry.email)}
+        onConfirm={confirmRevoke}
+        onCancel={() => setPendingRevokeEntry(null)}
+      />
     </div>
   );
 };

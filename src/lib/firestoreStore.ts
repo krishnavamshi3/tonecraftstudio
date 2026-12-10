@@ -20,9 +20,14 @@ import type {
   AudioAsset,
   CharacterProfile,
   CreditLedgerEntry,
+  EntryMethod,
+  FrameStatus,
   OutputDeliverables,
+  ProductionFlow,
+  ProjectMemory,
   ScenePlan,
   StudioProject,
+  VocalMode,
 } from '../types';
 
 export const ADMIN_EMAIL = 'vamshidude77@gmail.com';
@@ -43,9 +48,39 @@ function sanitizeDocId(raw: string, prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}`;
 }
 
+const docWriteLocks = new Map<string, Promise<unknown>>();
+
+function withDocWriteLock<T>(lockKey: string, task: () => Promise<T>): Promise<T> {
+  const prev = docWriteLocks.get(lockKey) || Promise.resolve();
+  const next = prev.catch(() => undefined).then(task);
+  const tracked = next
+    .then(
+      () => undefined,
+      () => undefined
+    )
+    .finally(() => {
+      if (docWriteLocks.get(lockKey) === tracked) {
+        docWriteLocks.delete(lockKey);
+      }
+    });
+  docWriteLocks.set(lockKey, tracked);
+  return next;
+}
+
 function clampStr(val: unknown, maxLen: number, fallback = ''): string {
   const s = typeof val === 'string' ? val : fallback;
   return s.slice(0, maxLen);
+}
+
+function clampNonEmptyStr(val: unknown, maxLen: number, fallback: string): string {
+  const s = typeof val === 'string' ? val.trim() : '';
+  return (s || fallback).slice(0, maxLen);
+}
+
+function safeNumber(val: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
 }
 
 function toIsoString(ts: unknown): string {
@@ -54,22 +89,131 @@ function toIsoString(ts: unknown): string {
   return new Date().toISOString();
 }
 
+function normalizeVocalMode(raw: unknown): VocalMode {
+  if (raw === 'offscreen_singer' || raw === 'onscreen_characters' || raw === 'mixed') {
+    return raw;
+  }
+  return 'mixed';
+}
+
+function normalizeProductionFlow(raw: unknown): ProductionFlow {
+  return raw === 'story_voiceover' ? 'story_voiceover' : 'song_lyrics';
+}
+
+function normalizeEntryMethod(raw: unknown): EntryMethod {
+  return raw === 'from_song' ? 'from_song' : 'from_script';
+}
+
+function normalizeSectionType(raw: unknown): ScenePlan['sectionType'] {
+  if (
+    raw === 'Opening Music' ||
+    raw === 'Hook' ||
+    raw === 'Intro' ||
+    raw === 'Verse' ||
+    raw === 'Chorus' ||
+    raw === 'Bridge' ||
+    raw === 'Outro'
+  ) {
+    return raw;
+  }
+  return 'Verse';
+}
+
+function normalizeClipStatus(raw: unknown): ScenePlan['status16x9'] {
+  if (
+    raw === 'pending' ||
+    raw === 'generating' ||
+    raw === 'ready' ||
+    raw === 'reused' ||
+    raw === 'error'
+  ) {
+    return raw;
+  }
+  return 'pending';
+}
+
+function normalizeLipSyncIntensity(raw: unknown): ScenePlan['lipSyncIntensity'] {
+  if (
+    raw === 'action_response' ||
+    raw === 'full_singing' ||
+    raw === 'gentle_hum' ||
+    raw === 'reaction_only'
+  ) {
+    return raw;
+  }
+  return 'action_response';
+}
+
 function normalizeAudioForFirestore(audio: AudioAsset | null): Record<string, unknown> | null {
   if (!audio) return null;
+  const cleanUrl = clampStr(audio.url, 500, '').trim();
+  if (!cleanUrl) return null;
   return {
-    id: clampStr(audio.id, 128, 'aud_1'),
-    filename: clampStr(audio.filename, 255, 'audio.wav'),
-    originalName: clampStr(audio.originalName, 255, 'audio.wav'),
-    url: clampStr(audio.url, 500, ''),
-    durationSec: Math.max(0, Math.min(7200, Number(audio.durationSec) || 0)),
-    sampleRate: Number(audio.sampleRate) || 44100,
-    channels: Number(audio.channels) || 2,
-    mimeType: clampStr(audio.mimeType, 100, 'audio/mpeg'),
+    id: clampNonEmptyStr(audio.id, 128, 'aud_1'),
+    filename: clampNonEmptyStr(audio.filename, 255, 'audio.wav'),
+    originalName: clampNonEmptyStr(audio.originalName, 255, 'audio.wav'),
+    url: cleanUrl,
+    durationSec: safeNumber(audio.durationSec, 0, 7200, 0),
+    sampleRate: safeNumber(audio.sampleRate, 8000, 192000, 44100),
+    channels: safeNumber(audio.channels, 1, 8, 2),
+    mimeType: clampNonEmptyStr(audio.mimeType, 100, 'audio/mpeg'),
     isSample: Boolean(audio.isSample),
   };
 }
 
+function normalizeFrameStatus(raw: unknown): FrameStatus {
+  if (raw === 'idle' || raw === 'generating' || raw === 'ready' || raw === 'error') {
+    return raw;
+  }
+  return 'idle';
+}
+
+function normalizeAgentMemoryForFirestore(
+  memory: ProjectMemory | null | undefined
+): ProjectMemory | null {
+  if (!memory) return null;
+  return {
+    worldBible: clampStr(memory.worldBible, 2000),
+    characterContinuity: clampStr(memory.characterContinuity, 2000),
+    storyArcSummary: clampStr(memory.storyArcSummary, 2000),
+    userDirectives: clampStr(memory.userDirectives, 1500),
+    sceneContinuityLog: clampStr(memory.sceneContinuityLog, 4000),
+    updatedAt: clampStr(memory.updatedAt || new Date().toISOString(), 64),
+    version: Math.max(0, Math.min(10000, Math.round(Number(memory.version) || 1))),
+  };
+}
+
 function normalizeDeliverablesForFirestore(d: OutputDeliverables): OutputDeliverables {
+  const validRes =
+    d.resolution === '360p' ||
+    d.resolution === '720p' ||
+    d.resolution === '1080p' ||
+    d.resolution === '4k'
+      ? d.resolution
+      : '720p';
+  const validAgentModel =
+    d.agentModel === 'gemini-3.5-flash-lite' ||
+    d.agentModel === 'gemini-4-hydrogen' ||
+    d.agentModel === 'gemini-4-neon'
+      ? d.agentModel
+      : 'gemini-3.5-flash-lite';
+  const validDraftImageModel =
+    d.draftImageModel === 'gemini-3.1-flash-lite-image' ||
+    d.draftImageModel === 'gemini-3-pro-image' ||
+    d.draftImageModel === 'gemini-nano-banana-3'
+      ? d.draftImageModel
+      : 'gemini-3.1-flash-lite-image';
+  const validImageModel =
+    d.imageModel === 'gemini-3.1-flash-lite-image' ||
+    d.imageModel === 'gemini-3-pro-image' ||
+    d.imageModel === 'gemini-nano-banana-3'
+      ? d.imageModel
+      : 'gemini-3.1-flash-lite-image';
+  const validImageSize =
+    d.imageSize === '1K' || d.imageSize === '2K' || d.imageSize === '4K' ? d.imageSize : '1K';
+  const validVideoModel =
+    d.videoModel === 'gemini-omni-1.2-flash' ? d.videoModel : 'gemini-omni-1.2-flash';
+
   return {
     generate16x9: Boolean(d.generate16x9),
     generate9x16: Boolean(d.generate9x16),
@@ -77,10 +221,15 @@ function normalizeDeliverablesForFirestore(d: OutputDeliverables): OutputDeliver
       d.shortsMode === 'native_highlights' || d.shortsMode === 'native_full'
         ? d.shortsMode
         : 'reframe_highlights',
-    resolution: d.resolution === '1080p' ? '1080p' : '720p',
+    resolution: validRes,
     upscaleTo1080pWithFfmpeg: Boolean(d.upscaleTo1080pWithFfmpeg),
     burnSubtitles: Boolean(d.burnSubtitles),
     enableChorusReuse: Boolean(d.enableChorusReuse),
+    agentModel: validAgentModel,
+    draftImageModel: validDraftImageModel,
+    imageModel: validImageModel,
+    imageSize: validImageSize,
+    videoModel: validVideoModel,
   };
 }
 
@@ -309,16 +458,29 @@ export async function fetchProjectScenes(uid: string, projectId: string): Promis
         endSec: Number(data.endSec) || 8,
         durationSec: Number(data.durationSec) || 8,
         lyrics: String(data.lyrics || ''),
+        ideationNotes: typeof data.ideationNotes === 'string' ? data.ideationNotes : '',
         sectionType: (data.sectionType || 'Verse') as ScenePlan['sectionType'],
         characterIds: Array.isArray(data.characterIds) ? (data.characterIds as string[]) : [],
         singingCharacterId: (data.singingCharacterId as string | null) ?? null,
-        lipSyncIntensity: (data.lipSyncIntensity || 'full_singing') as ScenePlan['lipSyncIntensity'],
+        lipSyncIntensity: normalizeLipSyncIntensity(data.lipSyncIntensity),
         visualPrompt: String(data.visualPrompt || ''),
         cameraMotion: String(data.cameraMotion || ''),
+        extendPreviousScene: Boolean(data.extendPreviousScene),
+        draftFrameUrl: (data.draftFrameUrl as string | null) ?? null,
+        draftFrameStatus: normalizeFrameStatus(data.draftFrameStatus),
+        draftFrameModel: (data.draftFrameModel as string | null) ?? null,
+        finalFrameUrl: (data.finalFrameUrl as string | null) ?? null,
+        finalFrameStatus: normalizeFrameStatus(data.finalFrameStatus),
+        finalFrameModel: (data.finalFrameModel as string | null) ?? null,
+        finalFrameSize: (data.finalFrameSize as string | null) ?? null,
+        repromptHistoryCount: Number(data.repromptHistoryCount) || 0,
+        videoInteractionId16x9: (data.videoInteractionId16x9 as string | null) ?? null,
+        videoInteractionId9x16: (data.videoInteractionId9x16 as string | null) ?? null,
         isRecommendedShort: Boolean(data.isRecommendedShort),
         shortReason: String(data.shortReason || ''),
         includeInShort: Boolean(data.includeInShort),
         reuseSourceSceneId: (data.reuseSourceSceneId as string | null) ?? null,
+        sceneApproved: Boolean(data.sceneApproved),
         clip16x9Url: (data.clip16x9Url as string | null) ?? null,
         clip9x16Url: (data.clip9x16Url as string | null) ?? null,
         status16x9: (data.status16x9 || 'pending') as ScenePlan['status16x9'],
@@ -346,6 +508,9 @@ export async function fetchUserProjects(uid: string): Promise<StudioProject[]> {
         concept: String(data.concept || ''),
         visualStyle: String(data.visualStyle || '3D Stop-Motion Felt Storybook'),
         targetAge: String(data.targetAge || 'Toddlers 2–5 yrs'),
+        vocalMode: normalizeVocalMode(data.vocalMode),
+        productionFlow: normalizeProductionFlow(data.productionFlow),
+        entryMethod: normalizeEntryMethod(data.entryMethod),
         audio: (data.audio as AudioAsset | null) ?? null,
         castCharacterIds: Array.isArray(data.castCharacterIds)
           ? (data.castCharacterIds as string[])
@@ -354,6 +519,11 @@ export async function fetchUserProjects(uid: string): Promise<StudioProject[]> {
           typeof data.creditBudget === 'number' && Number.isFinite(data.creditBudget)
             ? Math.max(0, Math.round(data.creditBudget))
             : 300,
+        agentMemory: data.agentMemory
+          ? normalizeAgentMemoryForFirestore(data.agentMemory as ProjectMemory)
+          : null,
+        scriptText: typeof data.scriptText === 'string' ? data.scriptText : '',
+        transcriptText: typeof data.transcriptText === 'string' ? data.transcriptText : '',
         scenes: [],
         sceneCount: Number(data.sceneCount) || 0,
         deliverables: normalizeDeliverablesForFirestore(
@@ -378,136 +548,276 @@ export async function saveProjectToFirestore(
   project: StudioProject
 ): Promise<void> {
   const projectId = sanitizeDocId(project.id, 'proj');
-  const projectPath = `projects/${projectId}`;
-  const projectRef = doc(db, 'projects', projectId);
+  return withDocWriteLock(`project:${projectId}`, async () => {
+    const projectPath = `projects/${projectId}`;
+    const projectRef = doc(db, 'projects', projectId);
 
-  const normalizedBudget =
-    project.creditBudget === null || project.creditBudget === undefined
-      ? null
-      : Math.max(0, Math.min(1000000, Math.round(Number(project.creditBudget) || 0)));
+    const normalizedBudget =
+      project.creditBudget === null || project.creditBudget === undefined
+        ? null
+        : Math.round(safeNumber(project.creditBudget, 0, 1000000, 0));
 
-  const projectMutable = {
-    title: clampStr(project.title, 200, 'Untitled Nursery Rhyme') || 'Untitled Nursery Rhyme',
-    concept: clampStr(project.concept, 4000),
-    visualStyle: clampStr(project.visualStyle, 160, '3D Stop-Motion Felt Storybook'),
-    targetAge: clampStr(project.targetAge, 80, 'Toddlers 2–5 yrs'),
-    castCharacterIds: (project.castCharacterIds || [])
-      .filter((id) => typeof id === 'string' && id.length <= 128)
-      .slice(0, 20),
-    creditBudget: normalizedBudget,
-    audio: normalizeAudioForFirestore(project.audio),
-    deliverables: normalizeDeliverablesForFirestore(project.deliverables),
-    approvedForGeneration: Boolean(project.approvedForGeneration),
-    approvedAt: project.approvedAt ? clampStr(project.approvedAt, 64) : null,
-    outputs: normalizeOutputsForFirestore(project.outputs),
-    sceneCount: Math.max(0, Math.min(100, project.scenes.length)),
-    updatedAt: serverTimestamp(),
-  };
+    const boundedScenes = Array.isArray(project.scenes) ? project.scenes.slice(0, 100) : [];
 
-  try {
-    const existingProjectSnap = await getDoc(projectRef);
-    const existingSceneIds = new Set<string>();
-    if (existingProjectSnap.exists()) {
-      const scenesSnap = await getDocs(
-        query(collection(db, `${projectPath}/scenes`), where('ownerId', '==', uid), limit(100))
-      );
-      scenesSnap.docs.forEach((d) => existingSceneIds.add(d.id));
-    }
+    const projectMutable = {
+      title: clampNonEmptyStr(project.title, 200, 'Untitled Nursery Rhyme'),
+      concept: clampStr(project.concept, 4000),
+      visualStyle: clampNonEmptyStr(project.visualStyle, 160, '3D Stop-Motion Felt Storybook'),
+      targetAge: clampStr(project.targetAge, 80, 'Toddlers 2–5 yrs'),
+      vocalMode: normalizeVocalMode(project.vocalMode),
+      productionFlow: normalizeProductionFlow(project.productionFlow),
+      entryMethod: normalizeEntryMethod(project.entryMethod),
+      castCharacterIds: (project.castCharacterIds || [])
+        .filter((id) => typeof id === 'string' && id.length <= 128)
+        .slice(0, 20),
+      creditBudget: normalizedBudget,
+      agentMemory: normalizeAgentMemoryForFirestore(project.agentMemory),
+      scriptText: clampStr(project.scriptText, 12000),
+      transcriptText: clampStr(project.transcriptText, 12000),
+      audio: normalizeAudioForFirestore(project.audio),
+      deliverables: normalizeDeliverablesForFirestore(project.deliverables),
+      approvedForGeneration: Boolean(project.approvedForGeneration),
+      approvedAt: project.approvedAt ? clampStr(project.approvedAt, 64) : null,
+      outputs: normalizeOutputsForFirestore(project.outputs),
+      sceneCount: boundedScenes.length,
+      updatedAt: serverTimestamp(),
+    };
 
-    const batch = writeBatch(db);
+    let currentOpPath = projectPath;
+    let currentOpType: OperationType = OperationType.WRITE;
+    try {
+      // 1. Write the parent project document first so subcollection rules always see an existing parent
+      currentOpType = OperationType.GET;
+      const existingProjectSnap = await getDoc(projectRef);
+      let projectExisted = existingProjectSnap.exists();
 
-    if (existingProjectSnap.exists()) {
-      batch.update(projectRef, projectMutable);
-    } else {
-      batch.set(projectRef, {
-        id: projectId,
-        ownerId: uid,
-        ...projectMutable,
-        createdAt: serverTimestamp(),
-      });
-    }
-
-    const keptSceneIds = new Set<string>();
-    for (let i = 0; i < project.scenes.length; i++) {
-      const sc = project.scenes[i];
-      const sceneId = sanitizeDocId(sc.id, `scene_${i + 1}`);
-      keptSceneIds.add(sceneId);
-      const sceneRef = doc(db, 'projects', projectId, 'scenes', sceneId);
-
-      const sceneMutable: Record<string, unknown> = {
-        index: Math.max(1, Math.min(200, Math.round(sc.index || i + 1))),
-        title: clampStr(sc.title, 200, `Scene ${i + 1}`),
-        startSec: Math.max(0, Math.min(7200, Number(sc.startSec) || 0)),
-        endSec: Math.max(0, Math.min(7200, Number(sc.endSec) || 8)),
-        durationSec: Math.max(1, Math.min(600, Math.round(sc.durationSec || 8))),
-        lyrics: clampStr(sc.lyrics, 2000),
-        sectionType: sc.sectionType || 'Verse',
-        characterIds: (sc.characterIds || [])
-          .filter((cid) => typeof cid === 'string' && cid.length <= 128)
-          .slice(0, 10),
-        singingCharacterId: sc.singingCharacterId ? clampStr(sc.singingCharacterId, 128) : null,
-        lipSyncIntensity: sc.lipSyncIntensity || 'full_singing',
-        visualPrompt: clampStr(sc.visualPrompt, 2000),
-        cameraMotion: clampStr(sc.cameraMotion, 400),
-        isRecommendedShort: Boolean(sc.isRecommendedShort),
-        shortReason: clampStr(sc.shortReason, 400),
-        includeInShort: Boolean(sc.includeInShort),
-        reuseSourceSceneId: sc.reuseSourceSceneId ? clampStr(sc.reuseSourceSceneId, 128) : null,
-        clip16x9Url: sc.clip16x9Url ? clampStr(sc.clip16x9Url, 500) : null,
-        clip9x16Url: sc.clip9x16Url ? clampStr(sc.clip9x16Url, 500) : null,
-        status16x9: sc.status16x9 || 'pending',
-        status9x16: sc.status9x16 || 'pending',
-        updatedAt: serverTimestamp(),
-      };
-      if (sc.errorMessage) {
-        sceneMutable.errorMessage = clampStr(sc.errorMessage, 500);
+      if (projectExisted) {
+        currentOpType = OperationType.UPDATE;
+        await updateDoc(projectRef, projectMutable);
+      } else {
+        try {
+          currentOpType = OperationType.CREATE;
+          await setDoc(projectRef, {
+            id: projectId,
+            ownerId: uid,
+            ...projectMutable,
+            createdAt: serverTimestamp(),
+          });
+        } catch (createErr) {
+          // Recover cleanly if another tab/request created this project between getDoc and setDoc
+          const retrySnap = await getDoc(projectRef);
+          if (retrySnap.exists()) {
+            projectExisted = true;
+            currentOpType = OperationType.UPDATE;
+            await updateDoc(projectRef, projectMutable);
+          } else {
+            throw createErr;
+          }
+        }
       }
 
-      if (existingSceneIds.has(sceneId)) {
-        batch.update(sceneRef, sceneMutable);
-      } else {
-        batch.set(sceneRef, {
-          id: sceneId,
-          projectId,
-          ownerId: uid,
-          ...sceneMutable,
-          createdAt: serverTimestamp(),
+      // 2. Sync only changed, new, or deleted scenes in small chunked batches (<= 3 ops per batch)
+      // to stay well under Firestore Security Rules per-batch lookup limits and save write quota.
+      const existingScenesById = new Map<string, Record<string, unknown>>();
+      if (projectExisted) {
+        currentOpPath = `${projectPath}/scenes`;
+        currentOpType = OperationType.LIST;
+        const scenesSnap = await getDocs(
+          query(collection(db, `${projectPath}/scenes`), where('ownerId', '==', uid), limit(100))
+        );
+        scenesSnap.docs.forEach((d) => {
+          existingScenesById.set(d.id, d.data() as Record<string, unknown>);
         });
       }
-    }
 
-    // Remove deleted scenes from the subcollection
-    for (const oldId of existingSceneIds) {
-      if (!keptSceneIds.has(oldId)) {
-        batch.delete(doc(db, 'projects', projectId, 'scenes', oldId));
+      const sceneFieldsChanged = (
+        prev: Record<string, unknown>,
+        next: Record<string, unknown>
+      ): boolean => {
+        for (const [k, nextVal] of Object.entries(next)) {
+          if (k === 'updatedAt') continue;
+          const prevVal = prev[k] === undefined ? null : prev[k];
+          const normNext = nextVal === undefined ? null : nextVal;
+          if (Array.isArray(normNext)) {
+            if (!Array.isArray(prevVal) || prevVal.length !== normNext.length) return true;
+            for (let j = 0; j < normNext.length; j++) {
+              if (prevVal[j] !== normNext[j]) return true;
+            }
+          } else if (prevVal !== normNext) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      type SceneBatchOp =
+        | { kind: 'set'; sceneId: string; data: Record<string, unknown> }
+        | { kind: 'update'; sceneId: string; data: Record<string, unknown> }
+        | { kind: 'delete'; sceneId: string };
+
+      const ops: SceneBatchOp[] = [];
+      const keptSceneIds = new Set<string>();
+
+      for (let i = 0; i < boundedScenes.length; i++) {
+        const sc = boundedScenes[i];
+        const sceneId = sanitizeDocId(sc.id, `scene_${i + 1}`);
+        keptSceneIds.add(sceneId);
+
+        const sceneMutable: Record<string, unknown> = {
+          index: Math.round(safeNumber(sc.index, 1, 200, i + 1)),
+          title: clampStr(sc.title, 200, `Scene ${i + 1}`),
+          startSec: safeNumber(sc.startSec, 0, 7200, 0),
+          endSec: safeNumber(sc.endSec, 0, 7200, 8),
+          durationSec: Math.round(safeNumber(sc.durationSec, 1, 600, 8)),
+          lyrics: clampStr(sc.lyrics, 2000),
+          ideationNotes: clampStr(sc.ideationNotes, 1500),
+          sectionType: normalizeSectionType(sc.sectionType),
+          characterIds: (sc.characterIds || [])
+            .filter((cid) => typeof cid === 'string' && cid.length <= 128)
+            .slice(0, 10),
+          singingCharacterId: sc.singingCharacterId ? clampStr(sc.singingCharacterId, 128) : null,
+          lipSyncIntensity: normalizeLipSyncIntensity(sc.lipSyncIntensity),
+          visualPrompt: clampStr(sc.visualPrompt, 2000),
+          cameraMotion: clampStr(sc.cameraMotion, 400),
+          extendPreviousScene: i === 0 ? false : Boolean(sc.extendPreviousScene),
+          draftFrameUrl: sc.draftFrameUrl ? clampStr(sc.draftFrameUrl, 500) : null,
+          draftFrameStatus: normalizeFrameStatus(sc.draftFrameStatus),
+          draftFrameModel: sc.draftFrameModel ? clampStr(sc.draftFrameModel, 120) : null,
+          finalFrameUrl: sc.finalFrameUrl ? clampStr(sc.finalFrameUrl, 500) : null,
+          finalFrameStatus: normalizeFrameStatus(sc.finalFrameStatus),
+          finalFrameModel: sc.finalFrameModel ? clampStr(sc.finalFrameModel, 120) : null,
+          finalFrameSize: sc.finalFrameSize ? clampStr(sc.finalFrameSize, 16) : null,
+          repromptHistoryCount: Math.round(safeNumber(sc.repromptHistoryCount, 0, 1000, 0)),
+          videoInteractionId16x9: sc.videoInteractionId16x9
+            ? clampStr(sc.videoInteractionId16x9, 500)
+            : null,
+          videoInteractionId9x16: sc.videoInteractionId9x16
+            ? clampStr(sc.videoInteractionId9x16, 500)
+            : null,
+          isRecommendedShort: Boolean(sc.isRecommendedShort),
+          shortReason: clampStr(sc.shortReason, 400),
+          includeInShort: Boolean(sc.includeInShort),
+          reuseSourceSceneId: sc.reuseSourceSceneId ? clampStr(sc.reuseSourceSceneId, 128) : null,
+          sceneApproved: Boolean(sc.sceneApproved),
+          clip16x9Url: sc.clip16x9Url ? clampStr(sc.clip16x9Url, 500) : null,
+          clip9x16Url: sc.clip9x16Url ? clampStr(sc.clip9x16Url, 500) : null,
+          status16x9: normalizeClipStatus(sc.status16x9),
+          status9x16: normalizeClipStatus(sc.status9x16),
+          errorMessage: sc.errorMessage ? clampStr(sc.errorMessage, 500) : null,
+          updatedAt: serverTimestamp(),
+        };
+
+        const existingSceneData = existingScenesById.get(sceneId);
+        if (existingSceneData && existingSceneData.createdAt) {
+          if (sceneFieldsChanged(existingSceneData, sceneMutable)) {
+            ops.push({ kind: 'update', sceneId, data: sceneMutable });
+          }
+        } else {
+          ops.push({
+            kind: 'set',
+            sceneId,
+            data: {
+              id: sceneId,
+              projectId,
+              ownerId: uid,
+              ...sceneMutable,
+              createdAt: serverTimestamp(),
+            },
+          });
+        }
       }
-    }
 
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, projectPath);
-  }
+      for (const oldId of existingScenesById.keys()) {
+        if (!keptSceneIds.has(oldId)) {
+          ops.push({ kind: 'delete', sceneId: oldId });
+        }
+      }
+
+      const CHUNK_SIZE = 3;
+      for (let start = 0; start < ops.length; start += CHUNK_SIZE) {
+        const chunk = ops.slice(start, start + CHUNK_SIZE);
+        currentOpPath =
+          chunk.length === 1
+            ? `${projectPath}/scenes/${chunk[0].sceneId}`
+            : `${projectPath}/scenes/${chunk.map((c) => c.sceneId).join(',')}`;
+        currentOpType =
+          chunk.length === 1
+            ? chunk[0].kind === 'set'
+              ? OperationType.CREATE
+              : chunk[0].kind === 'update'
+                ? OperationType.UPDATE
+                : OperationType.DELETE
+            : OperationType.WRITE;
+
+        const batch = writeBatch(db);
+        for (const op of chunk) {
+          const sceneRef = doc(db, 'projects', projectId, 'scenes', op.sceneId);
+          if (op.kind === 'set') {
+            batch.set(sceneRef, op.data);
+          } else if (op.kind === 'update') {
+            batch.update(sceneRef, op.data);
+          } else {
+            batch.delete(sceneRef);
+          }
+        }
+        await batch.commit();
+      }
+    } catch (error) {
+      handleFirestoreError(error, currentOpType, currentOpPath);
+    }
+  });
+}
+
+export async function renameProjectInFirestore(
+  projectId: string,
+  newTitle: string
+): Promise<void> {
+  const safePid = sanitizeDocId(projectId, 'proj');
+  return withDocWriteLock(`project:${safePid}`, async () => {
+    const projectPath = `projects/${safePid}`;
+    const projectRef = doc(db, 'projects', safePid);
+    const cleanTitle = clampStr(newTitle.trim(), 200);
+    if (!cleanTitle) {
+      throw new Error('Project name cannot be empty.');
+    }
+    try {
+      const projectSnap = await getDoc(projectRef);
+      if (!projectSnap.exists()) return;
+      await updateDoc(projectRef, {
+        title: cleanTitle,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, projectPath);
+    }
+  });
 }
 
 export async function deleteProjectFromFirestore(uid: string, projectId: string): Promise<void> {
   const safePid = sanitizeDocId(projectId, 'proj');
-  const projectPath = `projects/${safePid}`;
-  const projectRef = doc(db, 'projects', safePid);
-  try {
-    // Check existence first so deleting a local-only draft never crashes Firestore rules
-    const projectSnap = await getDoc(projectRef);
-    if (!projectSnap.exists()) return;
+  return withDocWriteLock(`project:${safePid}`, async () => {
+    const projectPath = `projects/${safePid}`;
+    const projectRef = doc(db, 'projects', safePid);
+    try {
+      // Check existence first so deleting a local-only draft never crashes Firestore rules
+      const projectSnap = await getDoc(projectRef);
+      if (!projectSnap.exists()) return;
 
-    const scenesSnap = await getDocs(
-      query(collection(db, `${projectPath}/scenes`), where('ownerId', '==', uid), limit(100))
-    );
-    const batch = writeBatch(db);
-    scenesSnap.docs.forEach((d) => batch.delete(d.ref));
-    batch.delete(projectRef);
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, projectPath);
-  }
+      const scenesSnap = await getDocs(
+        query(collection(db, `${projectPath}/scenes`), where('ownerId', '==', uid), limit(100))
+      );
+      const CHUNK_SIZE = 4;
+      for (let i = 0; i < scenesSnap.docs.length; i += CHUNK_SIZE) {
+        const chunk = scenesSnap.docs.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        chunk.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+      await deleteDoc(projectRef);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, projectPath);
+    }
+  });
 }
 
 // --- Credit Ledger ---
