@@ -7,7 +7,11 @@ each adapter's config (see docs/AI_MODEL_ADAPTERS.md). Expanded per phase.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from ...domain.entities.studio_status import StudioModels
+
+DEFAULT_IMAGE_SIZE = "1K"
 
 # Defaults mirror legacy DEFAULT_* constants in models.ts.
 DEFAULT_AGENT_MODEL = "gemini-3.5-flash-lite"
@@ -27,3 +31,55 @@ def default_models() -> StudioModels:
         image=DEFAULT_IMAGE_MODEL,
         video=DEFAULT_VIDEO_MODEL,
     )
+
+
+# --- Credit economics (ported from legacy/web-ts/src/lib/credits.ts) ----------
+USD_PER_CREDIT = 0.015
+
+# Image credits by model + size (legacy models.ts `creditsBySize`).
+_IMAGE_CREDITS: dict[str, dict[str, int]] = {
+    "gemini-3.1-flash-lite-image": {"1K": 3, "2K": 3, "4K": 3},
+    "gemini-3-pro-image": {"1K": 5, "2K": 7, "4K": 10},
+    "gemini-nano-banana-3": {"1K": 6, "2K": 9, "4K": 12},
+}
+_IMAGE_MODELS = set(_IMAGE_CREDITS.keys())
+# Only these models accept a configurable resolution; the lite model is 1K only.
+_RESOLUTION_MODELS = {"gemini-3-pro-image", "gemini-nano-banana-3"}
+_SIZES = {"1K", "2K", "4K"}
+
+
+@dataclass(frozen=True)
+class ImageModelSelection:
+    model_id: str
+    image_size: str  # '1K' | '2K' | '4K'
+    credits: int
+
+
+def select_image_model(
+    requested_model: str | None,
+    requested_size: str | None,
+    *,
+    quality: str | None = None,
+) -> ImageModelSelection:
+    """Mirror legacy /characters/generate model + size selection and credit math."""
+    if requested_model in _IMAGE_MODELS:
+        model = requested_model  # type: ignore[assignment]
+    elif quality == "pro":
+        model = "gemini-nano-banana-3"
+    else:
+        model = DEFAULT_IMAGE_MODEL
+    assert model is not None
+
+    supports_resolution = model in _RESOLUTION_MODELS
+    if supports_resolution and requested_size in _SIZES:
+        size = requested_size  # type: ignore[assignment]
+    else:
+        size = DEFAULT_IMAGE_SIZE
+    assert size is not None
+
+    credits = _IMAGE_CREDITS[model].get(size, _IMAGE_CREDITS[model]["1K"])
+    return ImageModelSelection(model_id=model, image_size=size, credits=credits)
+
+
+def usd_for_credits(credits: int) -> float:
+    return round(credits * USD_PER_CREDIT, 2)

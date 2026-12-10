@@ -2,15 +2,18 @@
 infrastructure layer implement them. Keeping ports here (inner) preserves the
 Dependency Rule — application/domain never import infrastructure.
 
-AI capability ports (transcription, director, image, video, music, voiceover)
-are added here as those capabilities are ported; each returns DOMAIN types,
-never a provider SDK object. See docs/AI_MODEL_ADAPTERS.md.
+Each AI port returns DOMAIN types, never a provider SDK object.
+See docs/AI_MODEL_ADAPTERS.md.
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 
+from .entities.authenticated_user import AccessGrant, AuthenticatedUser
+from .entities.ledger import LedgerEntry
+from .entities.media import GeneratedImage
 from .entities.studio_status import StudioModels
 
 
@@ -31,12 +34,55 @@ class MediaProbePort(ABC):
     def ffmpeg_available(self) -> bool: ...
 
 
-# --- AI capability ports (stubs declared now, implemented per phase) ----------
-# Signatures stay provider-agnostic and return domain result types.
-#
+# --- Auth / access ------------------------------------------------------------
+class TokenVerifierPort(ABC):
+    """Verifies a Firebase ID token and returns the authenticated identity."""
+
+    @abstractmethod
+    def verify(self, id_token: str) -> AuthenticatedUser: ...
+
+
+class AllowlistPort(ABC):
+    """Resolves the invite-only allowlist grant for a user (admin/approved/...)."""
+
+    @abstractmethod
+    def grant_for(self, user: AuthenticatedUser) -> AccessGrant: ...
+
+
+# --- Credits ------------------------------------------------------------------
+class LedgerPort(ABC):
+    """Append-only credit ledger writer."""
+
+    @abstractmethod
+    def append(self, entry: LedgerEntry) -> None: ...
+
+
+# --- AI capabilities ----------------------------------------------------------
+@dataclass(frozen=True)
+class ImageGenerationRequest:
+    prompt: str
+    model: str
+    aspect_ratio: str = "1:1"
+    image_size: str | None = None
+
+
+class ImageGenerationPort(ABC):
+    """Generates a single image. Returns domain bytes, never an SDK response."""
+
+    @abstractmethod
+    def generate(self, request: ImageGenerationRequest) -> GeneratedImage: ...
+
+
+class ImageStoragePort(ABC):
+    """Persists generated image bytes and returns a servable URL."""
+
+    @abstractmethod
+    def save_image(self, data: bytes, mime_type: str, *, prefix: str) -> str: ...
+
+
+# --- AI capability ports added per phase --------------------------------------
 # class TranscriptionPort(ABC): ...
 # class LlmDirectorPort(ABC): ...
-# class ImageGenerationPort(ABC): ...
 # class VideoGenerationPort(ABC): ...
 # class MusicPort(ABC): ...
 # class VoiceoverPort(ABC): ...

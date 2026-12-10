@@ -8,18 +8,47 @@ from __future__ import annotations
 
 import json
 
+import firebase_admin
 from firebase_functions import https_fn, options
 
 from tonecraft.container import build_container
+from tonecraft.interface.auth import bearer_token
+from tonecraft.interface.characters_handler import handle_characters_generate
 from tonecraft.interface.status_handler import handle_status
 
 options.set_global_options(region="us-central1")
+
+if not firebase_admin._apps:  # idempotent across warm invocations
+    firebase_admin.initialize_app()
 
 
 @https_fn.on_request()
 def status(req: https_fn.Request) -> https_fn.Response:
     """GET /status — studio health + active models (docs/API_CONTRACT.md §1)."""
     code, payload = handle_status(build_container())
+    return https_fn.Response(
+        json.dumps(payload),
+        status=code,
+        mimetype="application/json",
+    )
+
+
+@https_fn.on_request()
+def characters_generate(req: https_fn.Request) -> https_fn.Response:
+    """POST characters_generate — AI character reference art (docs/API_CONTRACT.md).
+
+    Verifies the Firebase ID token + allowlist, then generates, stores, and bills.
+    """
+    if req.method != "POST":
+        return https_fn.Response(
+            json.dumps({"error": "Method not allowed.", "code": "validation"}),
+            status=405,
+            mimetype="application/json",
+        )
+    body = req.get_json(silent=True) or {}
+    code, payload = handle_characters_generate(
+        build_container(), bearer_token(req.headers), body
+    )
     return https_fn.Response(
         json.dumps(payload),
         status=code,

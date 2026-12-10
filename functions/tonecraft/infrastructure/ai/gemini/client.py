@@ -19,7 +19,7 @@ class GeminiClient:
     def is_configured(self) -> bool:
         return bool(self._api_key) and self._api_key != "YOUR_GEMINI_API_KEY"
 
-    def _sdk(self) -> object:  # pragma: no cover - exercised once real adapters land
+    def sdk(self) -> object:  # pragma: no cover - exercised once real adapters land
         """Lazily construct the google-genai client."""
         if not self.is_configured:
             raise RuntimeError("GEMINI_API_KEY is not configured.")
