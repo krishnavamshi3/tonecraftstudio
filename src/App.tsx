@@ -450,15 +450,8 @@ export default function App() {
           outputs: nextOutputs,
           approvedForGeneration: nextApproved,
         };
-        let syncError: string | null = null;
-        if (user) {
-          try {
-            await saveProjectToFirestore(user.uid, mergedProj);
-          } catch (err) {
-            syncError = err instanceof Error ? err.message : 'Could not sync recovered scenes to Firestore.';
-          }
-        }
-        return { project: mergedProj, recoveredScenes, recoveredClips, recoveredFrames, syncError };
+        // Keep recovered local clips/outputs synced locally without forcing a Firestore write
+        return { project: mergedProj, recoveredScenes, recoveredClips, recoveredFrames, syncError: null };
       } catch {
         return { project: proj, recoveredScenes: 0, recoveredClips: 0, recoveredFrames: 0, syncError: null };
       }
@@ -606,13 +599,13 @@ export default function App() {
     setCharacters(data.characters || []);
   }, []);
 
-  const refreshLedger = useCallback(async () => {
+  const refreshLedger = useCallback(async (skipFirestore = false) => {
     const res = await fetch('/api/ledger', { headers: { Accept: 'application/json' } });
     const data = await parseJsonResponse<{ ledger?: CreditLedgerEntry[] }>(res);
     const localEntries = data.ledger || [];
 
     const user = authUserRef.current;
-    if (user) {
+    if (user && !skipFirestore) {
       for (const entry of localEntries.slice(0, 5)) {
         if (!syncedLedgerIdsRef.current.has(entry.id)) {
           syncedLedgerIdsRef.current.add(entry.id);
@@ -633,14 +626,15 @@ export default function App() {
     setLedger(localEntries);
   }, []);
 
-  const flushProjectSave = useCallback(async (target: StudioProject, showFeedback = false) => {
-    if (deletedProjectIdsRef.current.has(target.id)) {
-      return;
-    }
-    const digest = JSON.stringify(target);
-    if (!showFeedback && digest === lastSavedDigestRef.current) {
-      return;
-    }
+  const flushProjectSave = useCallback(
+    async (target: StudioProject, showFeedback = false, skipFirestore = false) => {
+      if (deletedProjectIdsRef.current.has(target.id)) {
+        return;
+      }
+      const digest = JSON.stringify(target);
+      if (!showFeedback && digest === lastSavedDigestRef.current) {
+        return;
+      }
 
     setSaveState('saving');
     try {
@@ -664,9 +658,9 @@ export default function App() {
         if (parsed.project) savedProj = parsed.project;
       }
 
-      // 2. Save full project + scenes subcollection to Firebase Firestore when signed in
+      // 2. Save full project + scenes subcollection to Firebase Firestore when signed in (unless local-only export/clip flow)
       const user = authUserRef.current;
-      if (user) {
+      if (user && !skipFirestore) {
         if (deletedProjectIdsRef.current.has(savedProj.id)) return;
         await saveProjectToFirestore(user.uid, savedProj);
         if (deletedProjectIdsRef.current.has(savedProj.id)) {
@@ -722,7 +716,7 @@ export default function App() {
   }, []);
 
   const persistProject = useCallback(
-    async (next: StudioProject, immediate = false) => {
+    async (next: StudioProject, immediate = false, skipFirestore = false) => {
       if (deletedProjectIdsRef.current.has(next.id)) {
         return;
       }
@@ -746,14 +740,14 @@ export default function App() {
       }
 
       if (immediate) {
-        await flushProjectSave(normalized, false);
+        await flushProjectSave(normalized, false, skipFirestore);
         return;
       }
 
       setSaveState('dirty');
       saveTimerRef.current = window.setTimeout(() => {
         saveTimerRef.current = null;
-        void flushProjectSave(normalized, false);
+        void flushProjectSave(normalized, false, skipFirestore);
       }, 1500);
     },
     [flushProjectSave]
@@ -2321,7 +2315,7 @@ export default function App() {
           ...(format === '16:9' ? { long16x9: data.output } : { short9x16: data.output }),
         },
       };
-      await persistProject(updated, true);
+      await persistProject(updated, true, true);
       setStudioView('project');
       setProjectTab('exports');
       setBanner({
@@ -2449,8 +2443,8 @@ export default function App() {
       });
 
       const nextProj = { ...workingProject, scenes: updatedScenes };
-      await persistProject(nextProj, true);
-      await refreshLedger();
+      await persistProject(nextProj, true, true);
+      await refreshLedger(true);
       return nextProj;
     } catch (err) {
       const msg = err instanceof Error ? err.message : `Scene ${scene.index} generation failed.`;
@@ -2461,7 +2455,7 @@ export default function App() {
           : { ...sc, status9x16: 'error' as const, errorMessage: msg };
       });
       const failedProj = { ...workingProject, scenes: erroredScenes };
-      await persistProject(failedProj, true);
+      await persistProject(failedProj, true, true);
       throw err instanceof Error ? err : new Error(msg);
     }
   };
@@ -2509,6 +2503,11 @@ export default function App() {
         message: `Generation stopped: Remaining pending clips require ${remainingNeededCredits} credits, exceeding "${project.title}"'s remaining credit budget (${projectBudgetRemaining} credits left of ${projectCreditBudget} credits). Raise this project's credit budget or generate individual scenes.`,
       });
       return;
+    }
+
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
     }
 
     setIsGenerating(true);
@@ -3828,9 +3827,12 @@ export default function App() {
                   onRegenerateScene={handleRegenerateSingleScene}
                   onResumeRemainingClips={handleResumeRemainingClips}
                   onAssemble={(format, opts) => handleAssemble(format, opts)}
-                  onToggleShortScene={(sceneId, include) =>
-                    handleUpdateScene(sceneId, { includeInShort: include })
-                  }
+                  onToggleShortScene={(sceneId, include) => {
+                    const nextScenes = project.scenes.map((sc) =>
+                      sc.id === sceneId ? { ...sc, includeInShort: include } : sc
+                    );
+                    void persistProject({ ...project, scenes: nextScenes }, true, true);
+                  }}
                   onGenerateNativeShortsHighlights={handleGenerateNativeShortsHighlights}
                 />
               )}
