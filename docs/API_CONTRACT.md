@@ -57,4 +57,17 @@ Response:
 }
 ```
 
+## Characters (Phase 1)
+
+**CRUD is Firestore-direct** (client ↔ `/characters/{id}`, enforced by `firestore.rules`), not Functions —
+mirrors the legacy client. Shape per `isValidCharacter`: `id, ownerId, projectId?, name, role, source,
+styleDna, lipSyncStyle, accentColor, referenceImages[], usedInProjects, createdAt, updatedAt`. Create/update
+use server timestamps; update may only change `projectId,name,role,styleDna,lipSyncStyle,accentColor,
+referenceImages,usedInProjects,updatedAt`.
+
+**AI generation is a Function** (needs the Gemini key):
+`POST characters_generate` (Bearer ID token) →
+request `{ name, prompt, imageModel?, imageSize?, projectId? }` →
+response `{ referenceImageUrl, modelUsed, styleDna }`. The client then persists the character via Firestore.
+
 (Remaining contracts are filled in as each capability is ported — Definition of Done step 1.)

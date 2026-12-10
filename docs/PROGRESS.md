@@ -8,9 +8,9 @@
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 0 — Foundation
-- **Overall completion:** ~18% (Phase 0 foundation complete; reference slice green; no studio capabilities at parity yet)
-- **Current focus:** Phase 0 complete and committed. Ready to start Phase 1.
-- **Next up:** Phase 1 — Google Sign-In + allowlist gate (client + server token verification), then Character Vault.
+- **Overall completion:** ~26% (Phase 0 done; Phase 1 client done — auth gate + Character Vault; Phase 1 backend in progress)
+- **Current focus:** Phase 1 — client auth + vault committed (15 Flutter tests green). Next: backend authorize gate, `characters_generate` function + Gemini image adapter, admin use cases, Dirty-Dozen rules tests.
+- **Next up:** Finish Phase 1 backend, then Phase 2 (projects, audio, scripts).
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
   2. **Functions emulator discovery times out** (`Cannot determine backend specification. Timeout after 10000`)
@@ -27,7 +27,7 @@
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Foundation: docs, agentic setup, monorepo + skeletons, reference slice | ✅ done |
-| 1 | Auth, allowlist/admin, Character Vault, rules + Dirty‑Dozen tests | ⬜ pending |
+| 1 | Auth, allowlist/admin, Character Vault, rules + Dirty‑Dozen tests | 🟡 in progress (client done) |
 | 2 | Projects, audio, scripts, song/voiceover, transcription | ⬜ pending |
 | 3 | AI Director (analyze/recommend/direct), starting frames, timeline review | ⬜ pending |
 | 4 | Video generation, Shorts, FFmpeg assembly/exports, ledger + estimates | ⬜ pending |
@@ -56,11 +56,11 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | # | Capability | Phase | Contract | svc | ui | tests | Status |
 |---|---|---|---|---|---|---|---|
 | 1 | status/health | 0 | ✅ | ✅ | ✅ | ✅ | ✅ |
-| 2 | characters:list | 1 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| 3 | characters:create (+upload) | 1 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| 4 | characters:update | 1 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| 5 | characters:delete | 1 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| 6 | characters:generate (AI) | 1 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 2 | characters:list | 1 | ✅ | ➖ | ✅ | ✅ | ✅ | _(Firestore-direct + rules)_ |
+| 3 | characters:create | 1 | ✅ | ➖ | ✅ | ✅ | ✅ | _(Firestore-direct + rules)_ |
+| 4 | characters:update | 1 | ✅ | ➖ | ✅ | ⬜ | 🟡 | _(repo done; edit UI next)_ |
+| 5 | characters:delete | 1 | ✅ | ➖ | ✅ | ✅ | ✅ |
+| 6 | characters:generate (AI) | 1 | 🟡 | ⬜ | ✅ | ⬜ | 🟡 | _(client calls fn; fn + adapter next)_ |
 | 7 | audio:upload (+ffprobe) | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 8 | audio:sample | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 9 | projects:list | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -83,9 +83,10 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 Cross‑cutting:
 | Item | Status |
 |---|---|
-| Google Sign‑In (client) | ⬜ |
-| ID‑token verification + allowlist (server) | ⬜ |
-| Admin access management | ⬜ |
+| Google Sign‑In (client) | ✅ (firebase_auth + google_sign_in; needs flutterfire config for live run) |
+| Allowlist gate (client self-check) | ✅ (FirestoreAllowlistRepository + router guard) |
+| ID‑token verification + allowlist (server) | 🟡 next (authorize gate for Functions) |
+| Admin access management | 🟡 next (backend use cases) |
 | firestore.rules ported + Dirty‑Dozen tests | ⬜ (rules file present from legacy) |
 | Cloud Run ffmpeg image | ⬜ |
 | Async job pattern (jobs collection + watchers) | ⬜ |
@@ -95,6 +96,11 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (3)** — Phase 1 **client** done: shared domain for auth/allowlist/characters (entities + ports);
+  Google sign-in (firebase_auth + google_sign_in) + allowlist gate (Firestore self-check) + router guard;
+  Character Vault (Firestore-direct CRUD + API-backed AI generation repo) with list/create/delete UI. Added
+  dio auth-token interceptor + POST. 15 Flutter tests green, analyze clean. Also captured the owner's
+  creative-intelligence requests in docs/FEATURE_BACKLOG.md. Backend authorize gate + generation function next.
 - **2026-12-11 (2)** — Phase 0 **complete**: scaffolded Dart workspace (app + `tonecraft_core` +
   `tonecraft_domain`) and Python Functions backend (clean layers, ports, registry, container, Gemini client
   stub). Built the `/status` reference vertical slice end‑to‑end. Flutter: analyze clean, 3 tests pass.

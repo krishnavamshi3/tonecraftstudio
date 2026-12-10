@@ -25,9 +25,11 @@ dependencies:
     path: ../../packages/tonecraft_core
   tonecraft_domain:
     path: ../../packages/tonecraft_domain
-
-  # NOTE: firebase_core / firebase_auth / cloud_firestore are added in Phase 1
-  # (auth + allowlist). The Phase-0 reference slice does not require them.
+  # Firebase: auth (Google sign-in), Firestore (data + allowlist), added in Phase 1.
+  firebase_core: ^5.2.0
+  firebase_auth: ^7.1.0
+  cloud_firestore: ^7.2.0
+  google_sign_in: ^7.2.0
 
 dev_dependencies:
   flutter_test:

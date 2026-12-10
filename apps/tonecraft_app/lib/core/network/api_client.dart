@@ -12,8 +12,21 @@ class ApiClient {
   final Dio _dio;
 
   Future<Result<Map<String, dynamic>>> getJson(String path) async {
+    return _asJson(() => _dio.get<dynamic>(path));
+  }
+
+  Future<Result<Map<String, dynamic>>> postJson(
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
+    return _asJson(() => _dio.post<dynamic>(path, data: body));
+  }
+
+  Future<Result<Map<String, dynamic>>> _asJson(
+    Future<Response<dynamic>> Function() send,
+  ) async {
     try {
-      final res = await _dio.get<dynamic>(path);
+      final res = await send();
       final data = res.data;
       if (data is Map<String, dynamic>) return Result.ok(data);
       return const Result.err(

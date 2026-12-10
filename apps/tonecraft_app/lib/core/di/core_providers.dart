@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../env/app_config.dart';
@@ -12,15 +13,39 @@ final appConfigProvider = Provider<AppConfig>((ref) {
 
 final dioProvider = Provider<Dio>((ref) {
   final config = ref.watch(appConfigProvider);
-  return Dio(
+  // Ensure a trailing slash so relative paths (e.g. "status") append to the
+  // full function base rather than replacing the project/region segment.
+  final base =
+      config.apiBaseUrl.endsWith('/') ? config.apiBaseUrl : '${config.apiBaseUrl}/';
+  final dio = Dio(
     BaseOptions(
-      baseUrl: config.apiBaseUrl,
+      baseUrl: base,
       connectTimeout: const Duration(seconds: 15),
-      receiveTimeout: const Duration(seconds: 60),
+      receiveTimeout: const Duration(seconds: 120),
       headers: {'content-type': 'application/json'},
     ),
   );
-  // Phase 1: add an interceptor that attaches the Firebase ID token.
+  // Attach the Firebase ID token to every privileged request; the server
+  // verifies it and re-checks the allowlist (CLAUDE.md golden rule 7).
+  dio.interceptors.add(
+    InterceptorsWrapper(
+      onRequest: (options, handler) async {
+        final user = FirebaseAuth.instance.currentUser;
+        if (user != null) {
+          try {
+            final token = await user.getIdToken();
+            if (token != null) {
+              options.headers['Authorization'] = 'Bearer $token';
+            }
+          } catch (_) {
+            // Proceed unauthenticated; the server will reject if required.
+          }
+        }
+        handler.next(options);
+      },
+    ),
+  );
+  return dio;
 });
 
 final apiClientProvider = Provider<ApiClient>((ref) {

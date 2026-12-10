@@ -1,0 +1,44 @@
+import 'package:tonecraft_core/tonecraft_core.dart';
+
+import '../entities/character.dart';
+
+/// Port for the Character Vault. CRUD runs client-side against Firestore
+/// (ownership enforced by rules); AI generation goes through the Studio API
+/// (see CharacterGenerationRepository). The domain never sees Firestore types.
+abstract interface class CharacterRepository {
+  /// Live stream of the owner's characters (Global Vault + project-scoped).
+  Stream<List<Character>> watchCharacters(String ownerId);
+
+  Future<Result<List<Character>>> listCharacters(String ownerId);
+
+  Future<Result<Character>> createCharacter(Character character);
+
+  Future<Result<Character>> updateCharacter(Character character);
+
+  Future<Result<void>> deleteCharacter(String id);
+}
+
+/// Draft returned by server-side AI character generation (before persistence).
+class GeneratedCharacter {
+  const GeneratedCharacter({
+    required this.referenceImageUrl,
+    required this.modelUsed,
+    required this.styleDna,
+  });
+
+  final String referenceImageUrl;
+  final String modelUsed;
+  final String styleDna;
+}
+
+/// Port for server-side AI character art generation (needs the Gemini key, so
+/// it runs in a Function, not on-device). Implemented against the Studio API.
+abstract interface class CharacterGenerationRepository {
+  Future<Result<GeneratedCharacter>> generate({
+    required String name,
+    required String prompt,
+    String? imageModel,
+    String? imageSize,
+    String? projectId,
+  });
+}

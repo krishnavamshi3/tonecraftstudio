@@ -13,7 +13,7 @@ class StudioRepositoryImpl implements StudioRepository {
 
   @override
   Future<Result<StudioStatus>> getStatus() async {
-    final res = await _api.getJson('/status');
+    final res = await _api.getJson('status');
     return res.flatMap((json) {
       try {
         return Result.ok(StudioStatusDto.fromJson(json).toDomain());
