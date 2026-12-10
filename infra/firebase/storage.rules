@@ -1,0 +1,12 @@
+rules_version = '2';
+
+// ToneCraft media storage. Phase 0 baseline: authenticated access only.
+// Phase 1 tightens this to the allowlist + per-owner isolation, mirroring
+// firestore.rules (isApprovedUser / isOwner).
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if request.auth != null;
+    }
+  }
+}

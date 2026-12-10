@@ -1,0 +1,60 @@
+# ToneCraft API Contract (Client ⇄ Functions)
+
+> Single source of truth for request/response shapes. Both the Flutter `tonecraft_domain` DTOs and the
+> Python `domain` entities conform to this. Ported endpoint‑by‑endpoint from `legacy/web-ts/server.ts`.
+> In Phase 2 this becomes JSON Schema / OpenAPI to codegen both sides. Status: **skeleton**.
+
+All privileged calls carry `Authorization: Bearer <firebase_id_token>`; the server verifies it and
+re‑checks the allowlist. Errors: `{ "error": string, "code": string }` with an HTTP status.
+
+## Legacy endpoint inventory (to port)
+
+| # | Method | Path | Capability | Phase |
+|---|---|---|---|---|
+| 1 | GET | `/api/status` | studio/model/ffmpeg health | 0 ✅ |
+| 2 | GET | `/api/characters` | list characters | 1 |
+| 3 | POST | `/api/characters` | create (+image upload) | 1 |
+| 4 | PATCH | `/api/characters/:id` | update (+image) | 1 |
+| 5 | DELETE | `/api/characters/:id` | delete | 1 |
+| 6 | POST | `/api/characters/generate` | AI character art | 1 |
+| 7 | POST | `/api/audio` (upload) | audio asset + ffprobe | 2 |
+| 8 | POST | `/api/audio/sample` | sample audio | 2 |
+| 9 | GET | `/api/projects` | list projects | 2 |
+| 10 | POST | `/api/projects` | create project | 2 |
+| 11 | PUT | `/api/projects/:id` | update project | 2 |
+| 12 | DELETE | `/api/projects/:id` | delete project | 2 |
+| 13 | GET | `/api/projects/:id/local-media` | project media | 2 |
+| 14 | POST | `/api/projects/:id/analyze` | analyze | 3 |
+| 15 | POST | `/api/projects/:id/generate-script` | script gen | 2 |
+| 16 | POST | `/api/projects/:id/generate-song` | music gen (Lyria) | 2 |
+| 17 | POST | `/api/projects/:id/generate-voiceover` | TTS | 2 |
+| 18 | POST | `/api/projects/:id/transcribe-song` | transcription | 2 |
+| 19 | POST | `/api/projects/:id/recommend-scenes` | scene plan | 3 |
+| 20 | POST | `/api/projects/:id/agent-direct` | re‑prompt scene/timeline | 3 |
+| 21 | POST | `/api/projects/:id/generate-frame` | starting frames | 3 |
+| 22 | POST | `/api/projects/:id/generate-scene` | video clip | 4 |
+| 23 | POST | `/api/projects/:id/assemble` | FFmpeg assembly/export | 4 |
+| 24 | GET | `/api/ledger` | credit ledger | 4 |
+
+> In Functions these become callable/HTTPS functions (e.g. `studio_status`, `characters_list`,
+> `project_recommend_scenes`). Long jobs (21–23) use the async job pattern (ARCHITECTURE §6).
+
+## 1. GET /api/status  →  StudioStatus  *(ported, Phase 0)*
+
+Response:
+```json
+{
+  "geminiConfigured": true,
+  "ffmpegAvailable": true,
+  "models": {
+    "agent": "gemini-3.5-flash-lite",
+    "transcription": "gemini-3.5-flash-lite",
+    "planner": "gemini-3.5-flash-lite",
+    "draftImage": "gemini-3.1-flash-lite-image",
+    "image": "gemini-3.1-flash-lite-image",
+    "video": "gemini-omni-1.2-flash"
+  }
+}
+```
+
+(Remaining contracts are filled in as each capability is ported — Definition of Done step 1.)

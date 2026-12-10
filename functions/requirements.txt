@@ -1,0 +1,6 @@
+# Firebase Cloud Functions (Python, gen2) — Studio API runtime deps.
+firebase-functions>=0.4.2
+firebase-admin>=6.5.0
+
+# AI provider SDK (imported lazily, only inside infrastructure/ai/gemini/client.py).
+google-genai>=0.3.0

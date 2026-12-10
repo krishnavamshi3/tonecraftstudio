@@ -1,0 +1,14 @@
+name: tonecraft_core
+description: Cross-cutting pure-Dart primitives for ToneCraft — Result/Either, typed failures, value objects, and utilities. No Flutter, no I/O.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.12.0
+
+dependencies:
+  equatable: ^2.0.7
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0

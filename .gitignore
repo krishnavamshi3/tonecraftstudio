@@ -1,9 +1,44 @@
-node_modules/
+# --- Secrets & env (server-side only; client holds no keys) ---
+.env
+.env.*
+!.env.example
+
+# --- Dart / Flutter ---
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
 build/
-dist/
+*.iml
+.flutter-plugins
+.flutter-plugins-dependencies
+**/doc/api/
 coverage/
-studio-data/
+
+# --- Python / Firebase Functions ---
+functions/.venv/
+functions/venv/
+**/__pycache__/
+*.py[cod]
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# --- Firebase ---
+.firebase/
+*-debug.log
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+.runtimeconfig.json
+
+# --- Legacy TS app (reference only; not built) ---
+legacy/web-ts/node_modules/
+legacy/web-ts/dist/
+legacy/web-ts/studio-data/
+
+# --- OS / editor ---
 .DS_Store
 *.log
-.env*
-!.env.example
+.idea/
+.vscode/

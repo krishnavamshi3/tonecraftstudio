@@ -1,0 +1,84 @@
+# CLAUDE.md — ToneCraft (VKLabs)
+
+Operating rules for agents working in this repo. Read this before writing code. Full rationale in
+[`docs/`](./docs); start with [ARCHITECTURE.md](./docs/ARCHITECTURE.md) and [MIGRATION_PLAN.md](./docs/MIGRATION_PLAN.md).
+
+## What this is
+**ToneCraft** (codename *LullabyCut Studio*), a VKLabs product: an agentic AI studio that turns a
+nursery‑rhyme song/story into character‑consistent 16:9 + 9:16 videos. We are **migrating** it from a
+legacy React/Express **TypeScript** app to a **Flutter** client + **Firebase Cloud Functions (Python)** backend.
+
+## Golden rules
+1. **Clean Architecture, Dependency Rule, no exceptions.** Dependencies point inward. The **domain layer
+   is pure** — no `firebase`, `dio`, `google-genai`, `flutter`, or HTTP imports in domain/use cases.
+2. **Adapter pattern for every external system.** AI providers, Firestore, Storage, FFmpeg are reached
+   only through **ports** (abstract interfaces). Use cases depend on ports, never on SDKs.
+   See [AI_MODEL_ADAPTERS.md](./docs/AI_MODEL_ADAPTERS.md).
+3. **No secrets on the client.** API keys live in Firebase Secret Manager (prod) / `.env` (emulator).
+   The Flutter app never holds an AI key. Never commit `.env` (only `.env.example`).
+4. **Contract first.** Before porting an endpoint, add/confirm its shape in [API_CONTRACT.md](./docs/API_CONTRACT.md).
+5. **Vertical slices + tests.** Port a capability through all layers and write its tests in the same change.
+   A capability is not "done" without tests (see MIGRATION_PLAN "Definition of Done").
+6. **Legacy TS is reference only.** `legacy/web-ts/` is never built or shipped; it is deleted in Phase 5.
+   Port *behavior* from it (prompts, credit math, ffmpeg flags) — do not import or revive it.
+7. **Preserve the security model.** Allowlist gate + `firestore.rules` + append‑only ledger + ownership
+   isolation. Verify the Firebase ID token server‑side on every privileged call.
+8. **Keep the progress memory truthful.** [`docs/PROGRESS.md`](./docs/PROGRESS.md) is the single source of
+   truth for migration state. The `orchestrator` agent reads it first every run; **every agent updates it on
+   completion** (flip the capability matrix, check phase items, append a changelog line, bump the header).
+   Never let it drift from reality.
+
+## Repo map
+- `apps/tonecraft_app/` — Flutter client. Feature‑first: `lib/features/<f>/{data,domain,presentation}`,
+  shared `lib/core/` and `lib/design_system/`.
+- `packages/tonecraft_domain/`, `packages/tonecraft_core/` — shared pure‑Dart packages.
+- `functions/` — Firebase Cloud Functions (Python 3.12). Layers under `src/tonecraft/`:
+  `domain/` → `application/` (use cases) → `infrastructure/` (adapters) → `interface/` (handlers);
+  wired in `container.py`.
+- `infra/firebase/` — `firebase.json`, `firestore.rules`, `storage.rules`, emulator config.
+- `docs/`, `.claude/` — planning + agentic tooling.
+- `legacy/web-ts/` — old app (reference, do not build).
+
+## Conventions
+### Flutter / Dart
+- State & DI: **Riverpod** (`@riverpod` codegen). Providers are the composition root.
+- Routing: `go_router` with an auth guard. Models: `freezed` + `json_serializable`.
+- Networking: `dio` with an interceptor attaching the Firebase ID token; map errors to `Failure`.
+- Return `Result`/`Either<Failure,T>` across layers; presentation never throws raw exceptions.
+- Responsive: breakpoints (`compact`/`medium`/`expanded`); never hard‑code phone pixel layouts.
+- Run `melos run analyze` and `melos run test` before claiming done. `dart format` all Dart.
+
+### Python Functions
+- Python 3.12, type hints everywhere, `dataclass`/`pydantic` for DTOs. `ruff` + `mypy` clean.
+- Ports are `abc.ABC`. Adapters live in `infrastructure/<area>/<provider>/`. Fakes in `.../fakes/`.
+- One use case per studio action (`application/<capability>/<verb>_use_case.py`, `execute()`).
+- Tests with `pytest`; adapters get contract tests using fakes/recorded fixtures (no live keys in CI).
+- Long jobs (frames/scenes/assembly) use the async job pattern (ARCHITECTURE §6), not blocking calls.
+
+### Firestore rules
+- Edit `infra/firebase/firestore.rules`. Every change re‑runs the **Dirty‑Dozen** rules tests
+  (docs/reference/legacy-security-spec.md) on the emulator before merge.
+
+## Commands
+```bash
+melos bootstrap           # resolve the Dart workspace
+melos run analyze         # analyze all Dart packages
+melos run test            # test all Dart packages
+dart format .             # format Dart
+# Functions (from functions/):
+python -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
+ruff check . && mypy . && pytest
+# Firebase emulator (from infra/firebase/):
+firebase emulators:start  # requires firebase-tools + Java; if unavailable, document and defer
+```
+
+## Definition of Done (every capability)
+Contract entry → server domain+use case (tested) → port+adapter (contract‑tested) → handler wired →
+emulator/integration test (or documented skip) → Flutter slice (tested) → legacy endpoint marked superseded.
+
+## Guardrails for agents
+- Do not weaken security rules, the allowlist, or ownership checks to "make it work."
+- Do not put an AI SDK call inside a use case or a widget — only inside an adapter.
+- Do not introduce a second state‑management library or a service locator alongside Riverpod.
+- Do not delete `legacy/` until Phase 5's parity gate.
+- Prefer small, reviewable vertical slices over large horizontal layers.

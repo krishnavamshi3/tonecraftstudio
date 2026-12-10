@@ -1,0 +1,33 @@
+name: tonecraft
+
+packages:
+  - apps/**
+  - packages/**
+
+scripts:
+  analyze:
+    description: Analyze all Dart packages.
+    run: dart analyze --fatal-infos
+    exec:
+      concurrency: 1
+
+  test:
+    description: Run tests in all packages that have them.
+    run: flutter test
+    exec:
+      concurrency: 1
+      failFast: false
+    packageFilters:
+      dirExists: test
+
+  format:
+    description: Format all Dart code.
+    run: dart format .
+
+  gen:
+    description: Run build_runner codegen where configured.
+    run: dart run build_runner build --delete-conflicting-outputs
+    exec:
+      concurrency: 1
+    packageFilters:
+      dependsOn: build_runner
