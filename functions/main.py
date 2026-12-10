@@ -12,6 +12,7 @@ import firebase_admin
 from firebase_functions import https_fn, options
 
 from tonecraft.container import build_container
+from tonecraft.interface.admin_handler import handle_admin_allowlist
 from tonecraft.interface.auth import bearer_token
 from tonecraft.interface.characters_handler import handle_characters_generate
 from tonecraft.interface.status_handler import handle_status
@@ -48,6 +49,24 @@ def characters_generate(req: https_fn.Request) -> https_fn.Response:
     body = req.get_json(silent=True) or {}
     code, payload = handle_characters_generate(
         build_container(), bearer_token(req.headers), body
+    )
+    return https_fn.Response(
+        json.dumps(payload),
+        status=code,
+        mimetype="application/json",
+    )
+
+
+@https_fn.on_request()
+def admin_allowlist(req: https_fn.Request) -> https_fn.Response:
+    """GET/POST/DELETE admin_allowlist — admin-only allowlist management.
+
+    GET lists approved users; POST upserts {email, role, active?, note?};
+    DELETE removes {email}. Admin-gated (docs/API_CONTRACT.md).
+    """
+    body = req.get_json(silent=True) or {}
+    code, payload = handle_admin_allowlist(
+        build_container(), req.method, bearer_token(req.headers), body
     )
     return https_fn.Response(
         json.dumps(payload),

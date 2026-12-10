@@ -70,4 +70,12 @@ referenceImages,usedInProjects,updatedAt`.
 request `{ name, prompt, imageModel?, imageSize?, projectId? }` →
 response `{ referenceImageUrl, modelUsed, styleDna }`. The client then persists the character via Firestore.
 
+## Admin — allowlist (Phase 1)
+
+`admin_allowlist` (Bearer ID token; **admin only** — verified via `authorize_admin`):
+- `GET` → `{ users: [{ email, role, active, note }] }`
+- `POST { email, role: 'creator'|'viewer', active?, note? }` → `{ user: {...} }` (upsert; the admin
+  email itself is immutable and always approved).
+- `DELETE { email }` → `{ removed: email }` (the admin email cannot be removed).
+
 (Remaining contracts are filled in as each capability is ported — Definition of Done step 1.)

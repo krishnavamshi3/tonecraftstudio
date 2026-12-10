@@ -11,6 +11,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
+from .entities.allowed_user import AllowedUser
 from .entities.authenticated_user import AccessGrant, AuthenticatedUser
 from .entities.ledger import LedgerEntry
 from .entities.media import GeneratedImage
@@ -47,6 +48,19 @@ class AllowlistPort(ABC):
 
     @abstractmethod
     def grant_for(self, user: AuthenticatedUser) -> AccessGrant: ...
+
+
+class AllowlistAdminPort(ABC):
+    """Admin management of the allowlist (admin-gated at the handler)."""
+
+    @abstractmethod
+    def list_allowed(self) -> list[AllowedUser]: ...
+
+    @abstractmethod
+    def upsert(self, user: AllowedUser) -> None: ...
+
+    @abstractmethod
+    def remove(self, email_lower: str) -> None: ...
 
 
 # --- Credits ------------------------------------------------------------------

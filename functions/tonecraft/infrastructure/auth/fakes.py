@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from ...domain.entities.allowed_user import AllowedUser
 from ...domain.entities.authenticated_user import (
     AccessGrant,
     AccessStatus,
     AuthenticatedUser,
 )
-from ...domain.ports import AllowlistPort, TokenVerifierPort
+from ...domain.ports import AllowlistAdminPort, AllowlistPort, TokenVerifierPort
 
 
 class FakeTokenVerifier(TokenVerifierPort):
@@ -28,6 +29,20 @@ class FakeAllowlist(AllowlistPort):
 
     def grant_for(self, user: AuthenticatedUser) -> AccessGrant:
         return self._grant
+
+
+class FakeAllowlistAdmin(AllowlistAdminPort):
+    def __init__(self) -> None:
+        self.store: dict[str, AllowedUser] = {}
+
+    def list_allowed(self) -> list[AllowedUser]:
+        return sorted(self.store.values(), key=lambda u: u.email_lower)
+
+    def upsert(self, user: AllowedUser) -> None:
+        self.store[user.email_lower] = user
+
+    def remove(self, email_lower: str) -> None:
+        self.store.pop(email_lower, None)
 
 
 def approved_grant() -> AccessGrant:

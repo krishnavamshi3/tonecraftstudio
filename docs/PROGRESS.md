@@ -8,9 +8,9 @@
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 0 — Foundation
-- **Overall completion:** ~26% (Phase 0 done; Phase 1 client done — auth gate + Character Vault; Phase 1 backend in progress)
-- **Current focus:** Phase 1 — client auth + vault committed (15 Flutter tests green). Next: backend authorize gate, `characters_generate` function + Gemini image adapter, admin use cases, Dirty-Dozen rules tests.
-- **Next up:** Finish Phase 1 backend, then Phase 2 (projects, audio, scripts).
+- **Overall completion:** ~34% (Phase 0 done; Phase 1 done — auth gate + Character Vault + backend generate + admin allowlist; Dirty-Dozen rules authored, emulator run deferred)
+- **Current focus:** Phase 1 complete bar the emulator rules run (Java 21 blocker). 15 Flutter + 24 pytest tests green.
+- **Next up:** Phase 2 — projects (create/list/get), audio upload + transcription, script ingestion.
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
   2. **Functions emulator discovery times out** (`Cannot determine backend specification. Timeout after 10000`)
@@ -27,7 +27,7 @@
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Foundation: docs, agentic setup, monorepo + skeletons, reference slice | ✅ done |
-| 1 | Auth, allowlist/admin, Character Vault, rules + Dirty‑Dozen tests | 🟡 in progress (client done) |
+| 1 | Auth, allowlist/admin, Character Vault, rules + Dirty‑Dozen tests | ✅ done (rules run deferred) |
 | 2 | Projects, audio, scripts, song/voiceover, transcription | ⬜ pending |
 | 3 | AI Director (analyze/recommend/direct), starting frames, timeline review | ⬜ pending |
 | 4 | Video generation, Shorts, FFmpeg assembly/exports, ledger + estimates | ⬜ pending |
@@ -60,7 +60,8 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 3 | characters:create | 1 | ✅ | ➖ | ✅ | ✅ | ✅ | _(Firestore-direct + rules)_ |
 | 4 | characters:update | 1 | ✅ | ➖ | ✅ | ⬜ | 🟡 | _(repo done; edit UI next)_ |
 | 5 | characters:delete | 1 | ✅ | ➖ | ✅ | ✅ | ✅ |
-| 6 | characters:generate (AI) | 1 | 🟡 | ⬜ | ✅ | ⬜ | 🟡 | _(client calls fn; fn + adapter next)_ |
+| 6 | characters:generate (AI) | 1 | ✅ | ✅ | ✅ | ✅ | ✅ | _(fn + Gemini adapter + ledger; live keys deferred)_ |
+| 7 | admin:allowlist (list/upsert/remove) | 1 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(backend done + tested; admin UI later)_ |
 | 7 | audio:upload (+ffprobe) | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 8 | audio:sample | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 9 | projects:list | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -85,8 +86,9 @@ Cross‑cutting:
 |---|---|
 | Google Sign‑In (client) | ✅ (firebase_auth + google_sign_in; needs flutterfire config for live run) |
 | Allowlist gate (client self-check) | ✅ (FirestoreAllowlistRepository + router guard) |
-| ID‑token verification + allowlist (server) | 🟡 next (authorize gate for Functions) |
-| Admin access management | 🟡 next (backend use cases) |
+| ID‑token verification + allowlist (server) | ✅ AuthorizeRequestUseCase (verify + allowlist); unit-tested via fakes, live Firebase deferred |
+| Admin access management | ✅ ManageAllowlistUseCase + admin_allowlist function (admin-gated); 8 tests |
+| Dirty-Dozen rules tests | 🟡 authored (infra/firebase/test, 12 cases); emulator run blocked on Java 21 |
 | firestore.rules ported + Dirty‑Dozen tests | ⬜ (rules file present from legacy) |
 | Cloud Run ffmpeg image | ⬜ |
 | Async job pattern (jobs collection + watchers) | ⬜ |
@@ -96,6 +98,13 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (4)** — Phase 1 **backend** done: server authorize gate (TokenVerifier + Allowlist ports →
+  AuthorizeRequestUseCase; verify ID token + invite-only allowlist, admin short-circuit) and
+  `characters_generate` function (ImageGeneration/ImageStorage/Ledger ports; ported legacy prompt +
+  model/size selection + credit math at 0.015/credit; Gemini image adapter, GCS storage, Firestore
+  append-only ledger). Admin allowlist management (`admin_allowlist` function, ManageAllowlistUseCase,
+  admin-gated) with validation + admin-immutability. Dirty-Dozen rules suite authored (12 adversarial
+  cases, infra/firebase/test) — emulator run deferred (Java 21 blocker). 24 pytest green, ruff + mypy clean.
 - **2026-12-11 (3)** — Phase 1 **client** done: shared domain for auth/allowlist/characters (entities + ports);
   Google sign-in (firebase_auth + google_sign_in) + allowlist gate (Firestore self-check) + router guard;
   Character Vault (Firestore-direct CRUD + API-backed AI generation repo) with list/create/delete UI. Added

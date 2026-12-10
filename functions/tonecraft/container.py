@@ -4,6 +4,9 @@ AI providers are named. Everything else depends on abstractions.
 
 from __future__ import annotations
 
+import os
+
+from .application.admin.manage_allowlist_use_case import ManageAllowlistUseCase
 from .application.auth.authorize_request_use_case import AuthorizeRequestUseCase
 from .application.characters.generate_character_image_use_case import (
     GenerateCharacterImageUseCase,
@@ -15,6 +18,7 @@ from .infrastructure.ai.gemini.image_adapter import GeminiImageAdapter
 from .infrastructure.ai.registry import AiProviderRegistry
 from .infrastructure.auth.firebase_token_verifier import FirebaseTokenVerifier
 from .infrastructure.auth.firestore_allowlist import FirestoreAllowlist
+from .infrastructure.auth.firestore_allowlist_admin import FirestoreAllowlistAdmin
 from .infrastructure.config.env_config import EnvStudioConfig
 from .infrastructure.media.ffmpeg_probe import FfmpegMediaProbe
 from .infrastructure.persistence.firestore_ledger import FirestoreLedger
@@ -33,8 +37,10 @@ class Container:
             "image", "gemini", lambda cfg: GeminiImageAdapter(self._gemini)
         )
 
+        self._admin_email = os.environ.get("STUDIO_ADMIN_EMAIL", "")
         self._verifier = FirebaseTokenVerifier()
-        self._allowlist = FirestoreAllowlist()
+        self._allowlist = FirestoreAllowlist(self._admin_email)
+        self._allowlist_admin = FirestoreAllowlistAdmin()
         self._storage = GcsImageStorage()
         self._ledger = FirestoreLedger()
 
@@ -51,6 +57,9 @@ class Container:
     def generate_character_use_case(self) -> GenerateCharacterImageUseCase:
         image: ImageGenerationPort = self._registry.resolve("image", "gemini")
         return GenerateCharacterImageUseCase(image, self._storage, self._ledger)
+
+    def manage_allowlist_use_case(self) -> ManageAllowlistUseCase:
+        return ManageAllowlistUseCase(self._allowlist_admin, self._admin_email)
 
 
 def build_container() -> Container:
