@@ -9,8 +9,8 @@
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 0 — Foundation
 - **Overall completion:** ~66% (Phase 0 + 1 done; Phase 2 all AI capabilities wired client + backend)
-- **Current focus:** Phase 2 essentially complete — the project detail page drives script, audio upload, transcription, song and voice-over end to end (37 Flutter + 59 pytest green). Remaining Phase 2 odds and ends: audio:sample, storage.rules per-owner tightening, live-key/emulator testing.
-- **Next up:** Phase 3 — scene recommendation (AI director) + frame generation; plus the deferred storage.rules tightening.
+- **Current focus:** Phase 2 essentially complete — the project detail page drives script, audio upload, transcription, song and voice-over end to end (37 Flutter + 59 pytest green); storage.rules now enforces per-owner isolation (+10 rule tests, emulator-deferred). Remaining Phase 2 odds and ends: audio:sample, live-key/emulator testing.
+- **Next up:** Phase 3 — scene recommendation (AI director) + frame generation.
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
   2. **Functions emulator discovery times out** (`Cannot determine backend specification. Timeout after 10000`)
@@ -62,7 +62,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 5 | characters:delete | 1 | ✅ | ➖ | ✅ | ✅ | ✅ |
 | 6 | characters:generate (AI) | 1 | ✅ | ✅ | ✅ | ✅ | ✅ | _(fn + Gemini adapter + ledger; live keys deferred)_ |
 | 7 | admin:allowlist (list/upsert/remove) | 1 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(backend done + tested; admin UI later)_ |
-| 7 | audio:upload (+ffprobe) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page: file picker -> Storage -> probe -> AudioAsset; ffprobe live + storage.rules per-owner tightening deferred)_ |
+| 7 | audio:upload (+ffprobe) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page: file picker -> Storage -> probe -> AudioAsset; storage.rules now per-owner isolated + 10 rule tests; ffprobe live run deferred)_ |
 | 8 | audio:sample | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 9 | projects:list | 2 | ✅ | ➖ | ✅ | ✅ | ✅ | _(Firestore-direct + rules)_ |
 | 10 | projects:create | 2 | ✅ | ➖ | ✅ | ✅ | ✅ | _(Firestore-direct; full isValidProject shape)_ |
@@ -98,6 +98,12 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (12)** — Security: **storage.rules per-owner isolation**. Replaced the Phase-0
+  authenticated-only baseline with default-deny + ownership isolation for client audio uploads
+  (`audio/{uid}/**`) + upload hygiene (audio/* MIME, <50 MB). Generated media (Admin SDK, public URL)
+  is unaffected; the allowlist stays in firestore.rules (Storage rules can't read Firestore). Added
+  10 adversarial storage-rules tests (default-deny, isolation on read/write/delete, MIME + path hygiene)
+  and a `test:emulator:storage` script. Emulator run deferred (Java 21).
 - **2026-12-11 (11)** — Phase 2 **transcribe / song / voice-over** (client): project detail page gains
   "Transcribe audio" (when audio attached -> persists transcriptText), "Generate song" (from lyrics ->
   attaches AudioAsset) and "Voice-over" (from script -> attaches AudioAsset). New domain ports
