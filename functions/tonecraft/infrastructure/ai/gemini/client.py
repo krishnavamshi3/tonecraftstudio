@@ -9,6 +9,7 @@ The SDK import is lazy so the rest of the backend (and tests) runs without it.
 from __future__ import annotations
 
 import os
+from typing import Any
 
 
 class GeminiClient:
@@ -19,10 +20,18 @@ class GeminiClient:
     def is_configured(self) -> bool:
         return bool(self._api_key) and self._api_key != "YOUR_GEMINI_API_KEY"
 
-    def sdk(self) -> object:  # pragma: no cover - exercised once real adapters land
-        """Lazily construct the google-genai client."""
+    def sdk(self, api_version: str | None = None) -> object:  # pragma: no cover - needs a live key
+        """Lazily construct the google-genai client.
+
+        ``api_version`` selects the API surface. The default (v1) serves the
+        generate_content adapters (text/image/transcription/scene-director) and
+        the Omni video Interactions path. The **Lyria music** and **TTS** models
+        live only on **v1beta** (live-verified Phase C), so those adapters pass
+        ``api_version="v1beta"``.
+        """
         if not self.is_configured:
             raise RuntimeError("GEMINI_API_KEY is not configured.")
         from google import genai  # type: ignore
 
-        return genai.Client(api_key=self._api_key)
+        http_options: Any = {"api_version": api_version} if api_version else None
+        return genai.Client(api_key=self._api_key, http_options=http_options)

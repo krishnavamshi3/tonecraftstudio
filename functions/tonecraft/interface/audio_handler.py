@@ -7,6 +7,7 @@ from typing import Any
 from ..application.audio.generate_song_use_case import GenerateSongRequest
 from ..application.audio.generate_voiceover_use_case import (
     GenerateVoiceoverRequest,
+    VoiceoverTurnInput,
 )
 from ..application.audio.probe_audio_use_case import ProbeAudioRequest
 from ..container import Container
@@ -64,6 +65,11 @@ def handle_generate_voiceover(
         script_text=str(body.get("scriptText") or ""),
         voice_name=str(body.get("voiceName") or "Kore"),
         multi_speaker=body.get("multiSpeaker", False) is True,
+        style=_opt_str(body.get("style")),
+        language=_opt_str(body.get("language")),
+        mime_type=str(body.get("mimeType") or "audio/mp3"),
+        turns=_parse_turns(body.get("turns") or body.get("segments")),
+        speaker_voices=_parse_speaker_voices(body.get("speakers")),
         project_id=_opt_str(body.get("projectId")),
         project_title=_opt_str(body.get("title")),
     )
@@ -78,3 +84,50 @@ def _opt_str(value: Any) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+def _parse_turns(raw: Any) -> tuple[VoiceoverTurnInput, ...]:
+    """Parse the optional multi-speaker dialogue: a list of
+    `{text, speaker?, style?}` objects. Turns without text are dropped."""
+    if not isinstance(raw, list):
+        return ()
+    turns: list[VoiceoverTurnInput] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text") or "").strip()
+        if not text:
+            continue
+        turns.append(
+            VoiceoverTurnInput(
+                text=text,
+                speaker=_opt_str(item.get("speaker")),
+                style=_opt_str(item.get("style")),
+            )
+        )
+    return tuple(turns)
+
+
+def _parse_speaker_voices(raw: Any) -> tuple[tuple[str, str], ...]:
+    """Parse the optional speaker->voice map: either a list of
+    `{speaker/name/label, voice}` objects or a `{label: voice}` dict."""
+    pairs: list[tuple[str, str]] = []
+    if isinstance(raw, dict):
+        items: Any = raw.items()
+    elif isinstance(raw, list):
+        items = [
+            (
+                e.get("speaker") or e.get("name") or e.get("label"),
+                e.get("voice"),
+            )
+            for e in raw
+            if isinstance(e, dict)
+        ]
+    else:
+        return ()
+    for label, voice in items:
+        label_s = _opt_str(label)
+        voice_s = _opt_str(voice)
+        if label_s and voice_s:
+            pairs.append((label_s, voice_s))
+    return tuple(pairs)

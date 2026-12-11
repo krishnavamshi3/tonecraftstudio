@@ -203,10 +203,36 @@ class MusicGenerationPort(ABC):
 
 
 @dataclass(frozen=True)
+class VoiceTurn:
+    """One turn in a multi-speaker voiceover. `speaker` must match a label in
+    `VoiceoverRequest.speaker_voices`; `style` is a per-turn mood/expression
+    direction (e.g. "cheerful", "whispering", "soothing lullaby")."""
+
+    text: str
+    speaker: str | None = None
+    style: str | None = None
+
+
+@dataclass(frozen=True)
 class VoiceoverRequest:
+    """Fine-grained TTS request. **Single-voice** path: `text` + `voice` (+ optional
+    `style`/`language`). **Multi-speaker** path: `turns` (2+ labelled lines) +
+    `speaker_voices` (2–10 `(label, voice)` pairs), each turn optionally carrying
+    its own `style`. Styles map to per-span speech annotations; `mime_type` picks
+    the output codec. All new fields default so the single-voice call is unchanged."""
+
     text: str
     model: str
     voice: str = ""
+    style: str | None = None
+    language: str | None = None
+    mime_type: str = "audio/mp3"
+    turns: tuple[VoiceTurn, ...] = ()
+    speaker_voices: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def is_multi_speaker(self) -> bool:
+        return bool(self.turns) and len(self.speaker_voices) >= 2
 
 
 class VoiceoverPort(ABC):

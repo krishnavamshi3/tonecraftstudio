@@ -116,8 +116,13 @@ google-genai>=3.9.0,<4            # call shapes + all model ids verified on 3.9.
 | transcribe-song | `gemini-3.8-flash` + `gemini-4-hydrogen` | ✅ PASS (after fix) | `gemini-3.5-transcribe` 404 → `gemini-3.8-flash`; decodes to `RawTranscription` |
 | generate-frame | `gemini-3.1-flash-lite-image` 1K | ✅ PASS | 924 KB JPEG → `GeneratedImage` |
 | generate-scene (video) | `gemini-omni-flash-preview` | ✅ PASS (after fix) | id `gemini-omni-1.2-flash` 404 → `gemini-omni-flash-preview`; `interactions.create` → `output_video`, 1.4 MB mp4 → `GeneratedVideo` |
-| generate-song (Lyria) | — | ⛔ BLOCKED | no sync music model in catalog; only async `client.aio.live.music` (connect/set_weighted_prompts/play/receive). `generate_content_stream` adapter not live-usable |
-| generate-voiceover (TTS) | — | ⛔ BLOCKED | no `*-tts` model; `generationConfig.speechConfig` → 400 "Unknown name speechConfig"; omni Interactions `response_format:{type:audio}` accepted but emits no audio; `voice`/`audio`/`format`/`modalities` params all rejected (incl. via `extra_body`) |
+| generate-song (Lyria) | `lyria-3.5` (v1beta) | ✅ PASS (2026-12-12) | Interactions API, v1beta: `interactions.create(model="lyria-3.5", input=[text], response_format={type:audio})` → `output_audio`; 2.97 MB mp3 → `GeneratedAudio` |
+| generate-voiceover (TTS) | `gemini-3.8-flash{,-lite}-tts` (v1beta) | ✅ PASS (2026-12-12) | Interactions API, v1beta; single-voice 106 KB + multi-speaker 60 KB mp3 → `GeneratedAudio` (shapes below) |
+
+> **Note (2026-12-12): the two "BLOCKED" rows above were closed** by studying the SDK's `_gaos` interaction
+> types. Root cause: both surfaces are **v1beta-only** and live on the **Interactions API** (not
+> `generate_content`). The earlier `aio.live.music` reading was a red herring — Lyria works synchronously via
+> `interactions.create`.
 
 ### Code changes shipped
 - `infrastructure/ai/models.py`: `DEFAULT_VIDEO_MODEL` → `gemini-omni-flash-preview`; added live-gap comment
@@ -135,9 +140,41 @@ The live API meters **token usage** (usage metadata), not the app's internal "cr
 they compute correctly and showed **no decode/estimate mismatch** on the 5 passing capabilities. A true live
 USD reconciliation needs the provider's price sheet — deferred.
 
-### Remaining Phase C work (documented skip — needs live API specifics)
-1. **Lyria** → rewrite `GeminiLyriaAdapter` to the async `client.aio.live.music` realtime session, wrapped in
-   `asyncio.run` behind the sync `MusicGenerationPort`; confirm the realtime music model id (not in
-   `models.list()`).
-2. **TTS** → find the live audio-output request shape (omni Interactions audio / an unlisted speech model) and
-   rewire `GeminiTtsAdapter` off `generationConfig.speechConfig`.
+### Lyria + TTS — exact live request shapes (Interactions API, v1beta)
+Client: `genai.Client(api_key=…, http_options={"api_version":"v1beta"})` (via `GeminiClient.sdk("v1beta")`).
+
+**Lyria (music):**
+```python
+client.interactions.create(
+    model="lyria-3.5",
+    input=[{"type":"text","text": "<style preamble>\n[Verse 1]\n<lyrics>\n[Chorus]\n…"}],
+    response_format={"type":"audio","mime_type":"audio/mp3"}, store=True, stream=False)
+# → interaction.output_audio (AudioContent: .data, .mime_type)
+```
+Custom lyrics + structure tags `[Verse 1]`/`[Chorus]` work; real nursery-rhyme lyrics may trip the
+`recitation` (copyright) filter — use original lyrics.
+
+**TTS — single voice:**
+```python
+generation_config={"speech_config":[{"voice":"Kore","language":"en-US"}]}  # list, NO speaker
+input=[{"type":"text","text":T,
+        "annotations":[{"type":"speech_metadata","start_index":0,"end_index":len(T.encode()),
+                        "style":"gentle, soothing lullaby"}]}]  # style = mood/expression
+```
+(A single-element list **with** a `speaker` is rejected — that routes to multi-speaker, which needs 2–10.)
+
+**TTS — multi-speaker (2–10 voices):**
+```python
+generation_config={"speech_config":{"speakers":[{"speaker":"child","voice":"Puck"},
+                                                 {"speaker":"parent","voice":"Kore"}],
+                                    "text_normalization":"auto"}}
+input=[{"type":"text","text":T1,"annotations":[{"type":"speech_metadata","start_index":0,
+          "end_index":len(T1.encode()),"speaker":"child","style":"soft"}]},
+       {"type":"text","text":T2,"annotations":[{"type":"speech_metadata","start_index":0,
+          "end_index":len(T2.encode()),"speaker":"parent","style":"warm"}]}]
+```
+Each text turn **must** name its speaker (annotation `speaker`). `response_format.mime_type` picks the codec
+(`audio/mp3`, `audio/ogg_opus`, `audio/wav`, `audio/l16`, `audio/alaw`, `audio/mulaw`); output mime arrives as
+`audio/mp3; rate=44100; channels=1` (adapter strips the params). **No discrete pitch field** — pitch/mood/
+expression are driven by the `style` text. Voices: the prebuilt set (Kore/Puck/Zephyr/Charon/Fenrir).
+Interactions model enum also lists `gemini-3.1-flash-tts-preview`, `gemini-3.5-transcribe`, the omni ids, etc.

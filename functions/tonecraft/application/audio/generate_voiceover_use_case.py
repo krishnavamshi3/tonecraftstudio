@@ -15,6 +15,7 @@ from ...domain.ports import (
     LedgerPort,
     VoiceoverPort,
     VoiceoverRequest,
+    VoiceTurn,
 )
 from ...domain.result import Err, Ok, Result
 from ...infrastructure.ai.models import (
@@ -27,10 +28,27 @@ from .generate_song_use_case import _duration_of
 
 
 @dataclass(frozen=True)
+class VoiceoverTurnInput:
+    """One dialogue line for multi-speaker voiceover (speaker label + optional
+    per-line mood/expression)."""
+
+    text: str
+    speaker: str | None = None
+    style: str | None = None
+
+
+@dataclass(frozen=True)
 class GenerateVoiceoverRequest:
     script_text: str
     voice_name: str = "Kore"
     multi_speaker: bool = False
+    # Fine-grained controls (all optional; the single-voice call is unchanged):
+    style: str | None = None  # single-voice mood/expression direction
+    language: str | None = None
+    mime_type: str = "audio/mp3"
+    turns: tuple[VoiceoverTurnInput, ...] = ()  # multi-speaker dialogue lines
+    # (speaker_label -> voice_name); each voice is normalized to a valid voice.
+    speaker_voices: tuple[tuple[str, str], ...] = ()
     project_id: str | None = None
     project_title: str | None = None
 
@@ -60,7 +78,11 @@ class GenerateVoiceoverUseCase:
                 )
             )
 
-        selection = select_tts_model(request.multi_speaker)
+        # Structured dialogue (2+ labelled voices) implies the multi-speaker model.
+        is_multi = request.multi_speaker or (
+            bool(request.turns) and len(request.speaker_voices) >= 2
+        )
+        selection = select_tts_model(is_multi)
         voice = normalize_voice(request.voice_name)
 
         if self._budget is not None:
@@ -78,6 +100,17 @@ class GenerateVoiceoverUseCase:
                     text=request.script_text.strip(),
                     model=selection.model_id,
                     voice=voice,
+                    style=request.style,
+                    language=request.language,
+                    mime_type=request.mime_type or "audio/mp3",
+                    turns=tuple(
+                        VoiceTurn(text=t.text, speaker=t.speaker, style=t.style)
+                        for t in request.turns
+                    ),
+                    speaker_voices=tuple(
+                        (label, normalize_voice(v))
+                        for label, v in request.speaker_voices
+                    ),
                 )
             )
         except Exception:  # noqa: BLE001 - map provider error to domain failure
@@ -90,7 +123,7 @@ class GenerateVoiceoverUseCase:
         url = self._storage.save_audio(audio.data, audio.mime_type, prefix="voiceover")
         duration = _duration_of(audio, self._probe)
 
-        label = "Multi-Speaker" if request.multi_speaker else voice
+        label = "Multi-Speaker" if is_multi else voice
         self._ledger.append(
             LedgerEntry(
                 owner_id=user.uid,

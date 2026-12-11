@@ -146,16 +146,19 @@ def agent_credits(model: str, scope: str = "batch") -> int:
 
 
 # --- Song (Lyria) + Voiceover (TTS) selection (ported from server.ts) ---------
-# ⚠️ LIVE GAP (Phase C, 2026-12-11 — see docs/reference/api-verification.md):
-#   * No `lyria-*` model exists in the live catalog; music is only reachable via
-#     the ASYNC realtime websocket `client.aio.live.music` (not generate_content).
-#     The GeminiLyriaAdapter's generate_content_stream path is NOT live-usable.
-#   * No `*-tts` model exists in the live catalog; `generationConfig.speechConfig`
-#     is rejected (400), and the omni Interactions `response_format:{type:audio}`
-#     path did not emit audio with any discoverable voice param. TTS shape is
-#     doc-blocked. Both ids below are kept for the fakes/unit tests only.
+# Live-verified (Phase C, 2026-12-11 — see docs/reference/api-verification.md):
+#   * Lyria + TTS live on the **Interactions API**, **v1beta** only. Current music
+#     model is `lyria-3.5` (`lyria-3-{pro,clip}-preview` are legacy); the TTS ids
+#     below (`gemini-3.8-flash{,-lite}-tts`) are real Interactions models.
+#   * Single voice → `generation_config.speech_config=[{voice}]`; multi-speaker →
+#     `{speakers:[{speaker,voice}×2-10]}` with per-turn speaker annotations; mood/
+#     expression via a `speech_metadata` annotation `style`. Audio → `output_audio`.
 VALID_TTS_VOICES = ("Kore", "Puck", "Zephyr", "Charon", "Fenrir")
 _DEFAULT_VOICE = "Kore"
+
+# Current Lyria music model (Interactions API, v1beta). Up to ~3 min, structure
+# tags ([Verse 1]/[Chorus]), custom lyrics. Legacy ids coerce to this family.
+LYRIA_MODEL = "lyria-3.5"
 
 
 @dataclass(frozen=True)
@@ -165,11 +168,8 @@ class AudioModelSelection:
 
 
 def select_lyria_model(full_track: bool) -> AudioModelSelection:
-    return (
-        AudioModelSelection("lyria-3-pro-preview", 12)
-        if full_track
-        else AudioModelSelection("lyria-3-clip-preview", 6)
-    )
+    # One current model; the clip/full distinction drives credits (and the prompt).
+    return AudioModelSelection(LYRIA_MODEL, 12 if full_track else 6)
 
 
 def select_tts_model(multi_speaker: bool) -> AudioModelSelection:

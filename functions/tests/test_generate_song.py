@@ -52,20 +52,20 @@ def test_clip_bills_six_credits():
         GenerateSongRequest(lyrics="la la", song_length="clip"), USER
     )
     assert isinstance(result, Ok)
-    assert result.value.model_used == "lyria-3-clip-preview"
+    assert result.value.model_used == "lyria-3.5"
     assert result.value.credits_used == 6
     assert result.value.duration_sec == 30.0
     assert len(storage.saved) == 1
     assert ledger.entries[0].credits == 6
 
 
-def test_full_track_bills_twelve_credits_and_pro_model():
+def test_full_track_bills_twelve_credits():
     use_case, _, _, ledger = _build()
     result = use_case.execute(
         GenerateSongRequest(lyrics="la la", song_length="full_track"), USER
     )
     assert isinstance(result, Ok)
-    assert result.value.model_used == "lyria-3-pro-preview"
+    assert result.value.model_used == "lyria-3.5"
     assert result.value.credits_used == 12
     assert "Full Track" in ledger.entries[0].action
 

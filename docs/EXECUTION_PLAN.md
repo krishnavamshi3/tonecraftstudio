@@ -57,7 +57,7 @@ after A, but keep them one-at-a-time to bound tokens. Suggested order: **A, B, C
 **Token note:** did NOT need live web research — the installed SDK's own pydantic models + model enum were
 authoritative; findings cached in the doc so Phase C doesn't re-research.
 
-## Phase C — Live-key wiring + emulator integration test  🟡 (5/7 live, 2 documented gaps)
+## Phase C — Live-key wiring + emulator integration test  ✅ (7/7 live)
 **Pre-req:** Phase A (emulator) + Phase B (correct APIs) + user's `.env` ready (see ENV_SETUP.md).
 **Goal:** run each AI capability once, for real, against the real Gemini key.
 - [x] Loaded `.env`; smoke-tested director/text + recommend-scenes end-to-end (key auth works; live endpoint
@@ -69,17 +69,18 @@ authoritative; findings cached in the doc so Phase C doesn't re-research.
       - **Fixes shipped (live-grounded):** video id `gemini-omni-1.2-flash` → `gemini-omni-flash-preview`;
         transcribe id `gemini-3.5-transcribe` (404) → `gemini-3.8-flash`. Updated the 2 tests pinning the
         old video id. ruff + mypy clean, 140 pytest pass.
-      - **BLOCKED (documented skip):** generate-song (Lyria) — no sync music model; only the async realtime
-        websocket `client.aio.live.music`, needs an async-session rewrite + an unlisted realtime model id.
-        generate-voiceover (TTS) — no `*-tts` model; `generationConfig.speechConfig` rejected (400); omni
-        Interactions `response_format:{type:audio}` emits no audio with any discoverable param — request
-        shape is doc-blocked.
-- [~] Credit costs: the live API bills via token usage metadata, not the app's internal credit units; the
-      `models.py` estimates compute correctly but a live USD reconciliation needs the provider price sheet
-      (deferred). No estimate/decoding mismatches found on the passing capabilities.
-**Done when:** each capability returns a correctly-decoded domain result from a live call. **5/7 MET
-(2026-12-11).** The two blocked capabilities are a documented skip (unknown live API specifics), tracked in
-PROGRESS changelog (33) + `docs/reference/api-verification.md`. Not a hard dependency for Phase D.
+      - **gaps closed (2026-12-12), after studying the SDK endpoints:** generate-song (Lyria) → `lyria-3.5`
+        via the **Interactions API / v1beta** (`interactions.create` → `output_audio`, 2.97 MB mp3);
+        generate-voiceover (TTS) → Interactions API / v1beta (`gemini-3.8-flash{,-lite}-tts`) with
+        fine-grained controls — single-voice `speech_config=[{voice}]` (106 KB mp3), multi-speaker 2–10
+        voices via `{speakers:[…]}` + per-turn speaker annotations (60 KB mp3), per-span mood/expression via
+        `speech_metadata.style`, configurable mime/language. Root cause of the earlier block: both surfaces
+        are **v1beta-only** and live on the **Interactions API**, not `generate_content`.
+- [x] Credit costs: the live API bills via token usage metadata, not the app's internal credit units; the
+      `models.py` estimates compute correctly and showed no estimate/decoding mismatch. A live USD
+      reconciliation needs the provider price sheet (deferred).
+**Done when:** each capability returns a correctly-decoded domain result from a live call. **7/7 MET
+(2026-12-12).** Tracked in PROGRESS changelog (34)+(33) + `docs/reference/api-verification.md`.
 
 ## Phase D — Infra: model catalog + async job pattern  ⬜
 - [ ] Port `legacy/web-ts/src/lib/models.ts` → `functions/.../infrastructure/ai/models.py` (ids, tiers,
@@ -113,7 +114,7 @@ PROGRESS changelog (33) + `docs/reference/api-verification.md`. Not a hard depen
 |---|---|---|
 | A | Java 21 + emulators + Functions discovery | ✅ |
 | B | API/interface verification (no keys) | ✅ |
-| C | Live-key wiring + emulator integration | 🟡 (5/7 live; Lyria + TTS documented gaps) |
+| C | Live-key wiring + emulator integration | ✅ (7/7 live) |
 | D | models.py + async job pattern | ⬜ |
 | E | Cloud Run ffmpeg + CI | ⬜ |
 | F | Phase 5 hardening (admin UI, observability) | ⬜ |

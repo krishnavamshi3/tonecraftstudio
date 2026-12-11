@@ -5,6 +5,7 @@ from __future__ import annotations
 from tonecraft.application.audio.generate_voiceover_use_case import (
     GenerateVoiceoverRequest,
     GenerateVoiceoverUseCase,
+    VoiceoverTurnInput,
 )
 from tonecraft.domain.entities.authenticated_user import AuthenticatedUser
 from tonecraft.domain.failures import ProviderFailure, ValidationFailure
@@ -73,6 +74,51 @@ def test_multi_speaker_bills_four_credits():
     assert isinstance(result, Ok)
     assert result.value.model_used == "gemini-3.8-flash-tts"
     assert result.value.credits_used == 4
+    assert "Multi-Speaker" in ledger.entries[0].action
+
+
+def test_single_voice_passes_style_and_language():
+    use_case, tts, _, _ = _build()
+    use_case.execute(
+        GenerateVoiceoverRequest(
+            script_text="Once upon a time",
+            voice_name="Zephyr",
+            style="gentle, soothing lullaby",
+            language="en-US",
+        ),
+        USER,
+    )
+    req = tts.last_request
+    assert req is not None
+    assert req.voice == "Zephyr"
+    assert req.style == "gentle, soothing lullaby"
+    assert req.language == "en-US"
+    assert req.is_multi_speaker is False
+
+
+def test_structured_turns_route_to_multi_speaker():
+    use_case, tts, _, ledger = _build()
+    result = use_case.execute(
+        GenerateVoiceoverRequest(
+            script_text="child: hi\nparent: hello",
+            turns=(
+                VoiceoverTurnInput(text="Good night, star.", speaker="child", style="soft"),
+                VoiceoverTurnInput(text="Sleep well.", speaker="parent", style="warm"),
+            ),
+            speaker_voices=(("child", "Puck"), ("parent", "Nonsense")),
+        ),
+        USER,
+    )
+    assert isinstance(result, Ok)
+    # Two labelled voices => multi-speaker model + credits, even without the flag.
+    assert result.value.model_used == "gemini-3.8-flash-tts"
+    assert result.value.credits_used == 4
+    req = tts.last_request
+    assert req is not None and req.is_multi_speaker is True
+    assert len(req.turns) == 2
+    assert req.turns[0].speaker == "child" and req.turns[0].style == "soft"
+    # Each speaker voice is normalized ("Nonsense" -> default Kore).
+    assert req.speaker_voices == (("child", "Puck"), ("parent", "Kore"))
     assert "Multi-Speaker" in ledger.entries[0].action
 
 

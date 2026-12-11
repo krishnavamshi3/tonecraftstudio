@@ -98,10 +98,18 @@ The client uploads the audio file straight to Cloud Storage, then calls these (a
 - `audio_probe` — request `{ url, mimeType? }` → `{ durationSec, mimeType, sampleRate, channels }`
   (ffprobe metadata to complete the project's `AudioAsset`).
 - `generate_song` — request `{ lyrics, songLength?: 'clip'|'full_track', style?, projectId?, title? }` →
-  `{ audio: { url, mimeType, durationSec }, modelUsed, creditsUsed }`. Lyria; clip=6 / full=12 credits.
-- `generate_voiceover` — request `{ scriptText, voiceName?, multiSpeaker?, projectId?, title? }` →
-  `{ audio: { url, mimeType, durationSec }, modelUsed, creditsUsed }`. TTS; single=2 / multi=4 credits.
-  `voiceName` ∈ {Kore, Puck, Zephyr, Charon, Fenrir} (defaults to Kore).
+  `{ audio: { url, mimeType, durationSec }, modelUsed, creditsUsed }`. Lyria **`lyria-3.5`** (Interactions
+  API, v1beta); clip=6 / full=12 credits. `lyrics` may include structure tags (`[Verse 1]`, `[Chorus]`).
+- `generate_voiceover` — request `{ scriptText, voiceName?, multiSpeaker?, projectId?, title?,` **fine-grained
+  (all optional):** `style?, language?, mimeType?, speakers?, turns? }` →
+  `{ audio: { url, mimeType, durationSec }, modelUsed, creditsUsed }`. TTS **`gemini-3.8-flash{,-lite}-tts`**
+  (Interactions API, v1beta); single=2 / multi=4 credits. `voiceName` ∈ {Kore, Puck, Zephyr, Charon, Fenrir}
+  (defaults to Kore). **Single-voice:** `scriptText` + `voiceName` (+ `style` for mood/expression, `language`,
+  `mimeType`). **Multi-speaker:** `speakers` (either `{ "<label>": "<voice>" }` or
+  `[{ speaker|name|label, voice }]`, 2–10 entries) **and** `turns` (a.k.a. `segments`):
+  `[{ text, speaker, style? }]` — supplying ≥2 `speakers` + `turns` auto-selects the multi-speaker model.
+  `mimeType` ∈ {audio/mp3 (default), audio/ogg_opus, audio/wav, audio/l16, audio/alaw, audio/mulaw}. There is
+  no discrete pitch field — pitch/mood/expression are driven by the per-span `style` text.
 
 ## AI Director — recommend scenes (Phase 3)
 

@@ -5,23 +5,22 @@
 > file when it completes work** (check items, update the capability matrix, append to the changelog, bump
 > "Last updated" + "Current focus"). Keep it accurate over pretty.
 
-- **Last updated:** 2026-12-11
+- **Last updated:** 2026-12-12
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 5 — Web, Hardening & Legacy Removal (in progress)
 - **Overall completion:** ~93% of code ported (Phase 0–4 complete, legacy deleted). Remaining is
   environment unblock (Java 21 + emulators), live-run verification (keys), infra (Cloud Run ffmpeg,
   async jobs, `models.py`, CI), Phase 5 hardening, and deferred niceties — sequenced in
   [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) as one-session-per-phase (A–G).
-- **Current focus:** **Phase C (live-key wiring) is PARTIAL (2026-12-11) — 5/7 capabilities live-confirmed.**
-  Ran each AI capability once against the real Gemini key in `.env` (key auth works; live catalog pulled via
-  `models.list()`). **PASS, decode into domain types:** director/text, recommend-scenes, transcribe-song,
-  generate-frame (924 KB JPEG), generate-scene video (1.4 MB mp4). **Two live-grounded fixes shipped:** video
-  id `gemini-omni-1.2-flash` → `gemini-omni-flash-preview`; transcribe id `gemini-3.5-transcribe` (404) →
-  `gemini-3.8-flash`. **BLOCKED (documented):** generate-song (Lyria — no sync music model; only the async
-  realtime websocket `aio.live.music`) and generate-voiceover (TTS — no `*-tts` model; `speechConfig`
-  rejected; omni audio request shape doc-blocked). ruff + mypy clean, 140 pytest pass. Note: several ids that
-  passed Phase B's *local SDK-enum* check are absent from the *live* catalog — exactly what Phase C exists to
-  catch. See changelog (33) + [reference/api-verification.md](./reference/api-verification.md).
+- **Current focus:** **Phase C (live-key wiring) is COMPLETE (2026-12-12) — all 7 capabilities live-confirmed.**
+  Every AI capability now returns a correctly-decoded domain result from a live call against the real Gemini
+  key: director/text, recommend-scenes, transcribe-song, generate-frame (924 KB JPEG), generate-scene video
+  (1.4 MB mp4), **generate-song (Lyria 2.97 MB mp3)**, **generate-voiceover (TTS: single 106 KB + multi
+  60 KB mp3)**. The two earlier gaps were closed by studying the SDK endpoints: **Lyria + TTS run on the
+  Interactions API, v1beta-only** — Lyria rewired to `lyria-3.5`, TTS rewired with fine-grained controls
+  (single/multi voice 2–10, per-span mood/expression via `style`, configurable mime/language). Earlier
+  fixes: video id → `gemini-omni-flash-preview`, transcribe id → `gemini-3.8-flash`. ruff + mypy clean,
+  142 pytest pass. See changelog (34)+(33) + [reference/api-verification.md](./reference/api-verification.md).
   _Earlier:_ **Phase B (API & interface verification) is complete (2026-12-11)** — verified every
   Gemini adapter against the real **`google-genai` 3.9.0** SDK (static introspection, no live keys). The
   call shapes all validate (camelCase config works via pydantic `populate_by_name` + `to_camel` aliases),
@@ -56,14 +55,12 @@
   Also open in Phase 5: `flutterfire configure` (needs a real project),
   load/observability. Deferred: live ffmpeg/Cloud Run image, an in-app video player, Files-API/ffmpeg
   video-extension fallbacks.
-- **Next up:** **Finish Phase C's two gaps** when the API specifics land — (1) rewrite the Lyria adapter to
-  the async realtime `client.aio.live.music` session (connect → set_weighted_prompts → play → collect
-  `receive()` audio chunks → close), behind the existing sync `MusicGenerationPort` via `asyncio.run`; the
-  realtime music model id is not in `models.list()` and needs confirming; (2) determine the live TTS request
-  shape (omni Interactions audio output / a speech model not yet in the catalog) and rewire the TTS adapter
-  off `generationConfig.speechConfig`. These need live API specifics not discoverable by introspection, so
-  they are a documented skip (per "if you cannot test, leave it"). **Phase D** (`models.py` async job pattern)
-  can proceed in parallel — it does not depend on the two gaps. Pre-reqs A + B + C-core are met.
+- **Next up:** **Phase D** of [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) — infra: port the full `models.ts`
+  catalog into `models.py` (ids/tiers/credits/capabilities, recovering `models.ts` from git history) and
+  implement the **async job pattern** (ARCHITECTURE §6: `jobs` collection + status watchers for long jobs —
+  frames/scenes/assembly — instead of blocking calls). Pre-reqs A + B + C are all met. Optional Flutter
+  follow-up (not blocking): surface the new voiceover fine-grained controls (multi-voice/style) in the
+  project detail UI — the backend contract already accepts them.
 - **Blockers (local testing):** **Phase A cleared both emulator blockers (2026-12-11).**
   1. ~~Firestore/Auth/Storage emulators need Java 21+~~ — **RESOLVED**: Oracle JDK 21.0.2 is installed; run
      the emulators with `JAVA_HOME=$(/usr/libexec/java_home -v 21)` (the default `java` is still Homebrew 17,
@@ -165,8 +162,8 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 13 | projects:local-media | 2 | ➖ | ➖ | ➖ | ➖ | ➖ | _(superseded — local-FS recovery not needed with GCS/Firestore)_ |
 | 14 | project:analyze | 3 | ➖ | ➖ | ✅ | ✅ | ✅ | _(local_grid "Free timeline" ported as a pure Dart `buildLocalBeatGrid` (0 credits, no AI) + a Scenes-section button that persists via the scene repo; 13 domain + 4 app tests. The AI `analyze` mode is superseded by recommend-scenes (row 19))_ |
 | 15 | project:generate-script | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(project detail page: Song lyrics / Story script buttons -> API -> persist scriptText; 27 Flutter green)_ |
-| 16 | project:generate-song (Lyria) | 2 | ✅ | ✅ | ✅ | ⛔ | 🟡 | _(clip 6 / full 12 credits. **Phase C live: BLOCKED** — no `lyria-*`/sync music model in the live catalog; music is only the async realtime websocket `client.aio.live.music`. The `generate_content_stream` adapter is not live-usable; needs an async-session rewrite. Port + fakes/tests still green)_ |
-| 17 | project:generate-voiceover (TTS) | 2 | ✅ | ✅ | ✅ | ⛔ | 🟡 | _(single 2 / multi 4 credits. **Phase C live: BLOCKED** — no `*-tts` model in the live catalog; `generationConfig.speechConfig` is rejected (400); omni Interactions `response_format:{type:audio}` accepted but emitted no audio with any discoverable voice param. Doc-blocked. Port + fakes/tests still green)_ |
+| 16 | project:generate-song (Lyria) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(clip 6 / full 12 credits. **Phase C live: PASS** — rewired to `lyria-3.5` on the **Interactions API / v1beta** (`interactions.create` → `output_audio`); 2.97 MB mp3 → GeneratedAudio. Accepts custom lyrics + structure tags [Verse 1]/[Chorus] + style preamble)_ |
+| 17 | project:generate-voiceover (TTS) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(single 2 / multi 4 credits. **Phase C live: PASS** — rewired to the **Interactions API / v1beta** (`gemini-3.8-flash{,-lite}-tts`). Fine-grained controls live-confirmed: single-voice `speech_config=[{voice}]` (106 KB mp3); multi-speaker 2–10 voices via `{speakers:[…]}` + per-turn speaker annotations (60 KB mp3); per-span mood/expression via `speech_metadata.style`; mime/language configurable. Port + handler extended (structured `turns`/`speakers`/`style`, back-compat))_ |
 | 18 | project:transcribe-song | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page "Transcribe audio" -> persists transcriptText. **Phase C live: PASS** — decodes to RawTranscription after fixing the transcribe model `gemini-3.5-transcribe` (404, not in catalog) → `gemini-3.8-flash`; align `gemini-4-hydrogen` valid)_ |
 | 19 | project:recommend-scenes | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn + Gemini director adapter; pure normalization tested; client: Scene domain + DTO + Firestore repo + recommend action + live timeline UI + agentMemory persisted to project.agentMemory. **Phase C live: PASS** — structured-JSON scene plan decodes to RawSceneRecommendation (`gemini-3.5-flash-lite`))_ |
 | 20 | project:agent-direct | 3 | ✅ | ✅ | ✅ | ✅ | ✅ | _(Director Agent `direct_scenes` Function: scope all/single + custom instruction; patches direction fields without re-timing; 14 pytest + 4 app tests)_ |
@@ -192,6 +189,24 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-12 (34)** — **Phase C gaps CLOSED — all 7 capabilities now live-confirmed (7/7).** Studied the
+  SDK's real endpoint/type definitions (not trial-and-error) and fixed both blocked capabilities against the
+  live API. **Root cause:** Lyria + TTS live on the **Interactions API** and are **v1beta-only** (the default
+  client is v1); the earlier `generate_content`/`generate_content_stream` + `generationConfig.speechConfig`
+  paths were wrong. **generate-song (Lyria):** rewired to `lyria-3.5` via `interactions.create` (v1beta) →
+  `output_audio`; live run returned a 2.97 MB mp3 → GeneratedAudio. Accepts custom lyrics + structure tags
+  ([Verse 1]/[Chorus]). **generate-voiceover (TTS):** rewired to the Interactions API (v1beta,
+  `gemini-3.8-flash{,-lite}-tts`) with full fine-grained controls — single-voice `speech_config=[{voice}]`
+  (106 KB mp3 live) and multi-speaker 2–10 voices via `{speakers:[{speaker,voice}]}` + per-turn speaker
+  annotations (60 KB mp3 live); per-span **mood/expression** via a `speech_metadata` annotation `style`;
+  configurable `mime_type`/`language`. **Changes:** `GeminiClient.sdk(api_version=...)`; rewrote
+  `lyria_adapter.py` + `tts_adapter.py`; extended `VoiceoverRequest`/`VoiceTurn` (ports) + the voiceover use
+  case + handler to accept structured `turns`/`speakers`/`style` (all optional, single-voice call unchanged);
+  `models.py` Lyria id → `lyria-3.5`. Tests updated + 2 new (single-voice style passthrough, structured
+  multi-speaker routing). **Gate: ruff + mypy clean, 142 pytest pass.** `docs/reference/api-verification.md`
+  updated with the exact request shapes. Note on fine-grained extras: pitch is not a discrete API field —
+  pitch/mood/expression are driven by the `style` text; voices are the prebuilt set (Kore/Puck/Zephyr/
+  Charon/Fenrir). **Phase C is now fully MET (7/7).** Next: Phase D.
 - **2026-12-11 (33)** — **Phase C (live-key wiring) — PARTIAL (5/7 capabilities live-confirmed)**, real
   Gemini key from `.env`, cheapest params per call. **Key auth works**; the live endpoint is real
   (`generativelanguage.googleapis.com`) and forward-dated (old `gemini-2.0`/`1.5` are 404'd in favour of
