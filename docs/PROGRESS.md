@@ -12,7 +12,16 @@
   environment unblock (Java 21 + emulators), live-run verification (keys), infra (Cloud Run ffmpeg,
   async jobs, `models.py`, CI), Phase 5 hardening, and deferred niceties — sequenced in
   [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) as one-session-per-phase (A–G).
-- **Current focus:** **Phase A (environment unblock) is complete (2026-12-11)** — JDK 21 + the Firebase
+- **Current focus:** **Phase B (API & interface verification) is complete (2026-12-11)** — verified every
+  Gemini adapter against the real **`google-genai` 3.9.0** SDK (static introspection, no live keys). The
+  call shapes all validate (camelCase config works via pydantic `populate_by_name` + `to_camel` aliases),
+  and **every model id in `models.py` is real** (they appear in the SDK's own model enum). One real bug
+  fixed: `video_adapter` used `sdk.beta.interactions` (no `client.beta` exists) → `sdk.interactions`;
+  its payload + `output_video` decode were otherwise correct. Pinned `google-genai>=3.9.0,<4`,
+  `firebase-functions>=0.7.0,<1`, `firebase-admin>=7.8.0,<8`; `firebase-functions` handler API matches
+  0.7.0. Findings cached in [reference/api-verification.md](./reference/api-verification.md). Functions
+  gate green (ruff + mypy + 140 pytest). One residual to confirm live in Phase C: the Lyria music surface.
+  _Earlier:_ **Phase A (environment unblock) is complete (2026-12-11)** — JDK 21 + the Firebase
   emulators now run; Functions discovery works (all 13 functions incl. `status`) and both security-rules
   suites pass on the emulator (Firestore Dirty-Dozen 12/12, storage 10/10). See Blockers + changelog (31).
   Earlier in Phase 5, work kicked off with the **Flutter web target**. The `web/` shell is scaffolded and
@@ -37,9 +46,10 @@
   Also open in Phase 5: `flutterfire configure` (needs a real project),
   load/observability. Deferred: live ffmpeg/Cloud Run image, an in-app video player, Files-API/ffmpeg
   video-extension fallbacks.
-- **Next up:** **Phase B** of [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) — API & interface verification (no
-  live keys): confirm the current `google-genai` (≥1.x) call shapes + real model IDs for every Gemini
-  adapter and fix any decoding that assumes an old response shape.
+- **Next up:** **Phase C** of [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) — live-key wiring + emulator
+  integration test: load `.env`, smoke-test one cheap call end-to-end, then one cheap run per capability
+  confirming each response decodes into the domain type (start with the Lyria music surface, the one
+  Phase B flagged for live confirmation). Pre-reqs A + B are now met.
 - **Blockers (local testing):** **Phase A cleared both emulator blockers (2026-12-11).**
   1. ~~Firestore/Auth/Storage emulators need Java 21+~~ — **RESOLVED**: Oracle JDK 21.0.2 is installed; run
      the emulators with `JAVA_HOME=$(/usr/libexec/java_home -v 21)` (the default `java` is still Homebrew 17,
@@ -168,6 +178,28 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (32)** — **Phase B (API & interface verification) — DONE** (no live keys; static SDK
+  introspection only). Installed the real SDK to introspect it: **`google-genai` current version is
+  `3.9.0`**, not the "1.x" the plan assumed. **Call shapes:** every adapter's `generate_content` /
+  `generate_content_stream` payload validates against the SDK's own pydantic models — the camelCase config
+  keys work because the `types.*` models set `populate_by_name=True` + a `to_camel` alias_generator, so
+  `responseMimeType`/`responseSchema`/`maxOutputTokens`/`responseModalities`/`speechConfig`/`imageConfig`
+  and the `{"parts":[{"inlineData":{…}}]}` contents all round-trip cleanly. **Model ids:** every id in
+  `models.py` and the adapters is **real** — they all appear in the SDK's `Interaction.model` enum (agent
+  `gemini-3.5-flash-lite`/`-4-hydrogen`/`-4-neon`, image `-3.1-flash-lite-image`/`-3-pro-image`/
+  `-nano-banana-3`, tts `-3.8-flash-tts`/`-lite-tts`, transcribe `-3.5-transcribe`, lyria
+  `lyria-3-{pro,clip}-preview`, video `gemini-omni-1.2-flash`); no alias→real mapping layer is needed.
+  **One bug fixed:** `video_adapter` called `sdk.beta.interactions.create(...)` but **`client.beta` does
+  not exist** — corrected to `sdk.interactions.create(...)`; its image/text input items, the
+  `response_format` video block, `previous_interaction_id` chaining, and the `output_video`
+  (`VideoContent.data`/`.mime_type`) decode were all otherwise **correct** (validated against
+  `CreateInteractionRequestBody`). **Pins:** `google-genai>=3.9.0,<4`, `firebase-functions>=0.7.0,<1`,
+  `firebase-admin>=7.8.0,<8`; the `firebase-functions` handler API (`https_fn.on_request`/`Request`/
+  `Response`, `options.set_global_options`/`MemoryOption`) matches the pinned 0.7.0. Findings cached in
+  `docs/reference/api-verification.md`. Functions gate green: **ruff + mypy clean, 140 pytest pass**.
+  **Residual (Phase C, live):** confirm the Lyria music surface (`generate_content_stream` vs
+  `interactions`) and that each capability decodes into its domain type on one cheap live run.
+  **Next: Phase C** (live-key wiring + emulator integration).
 - **2026-12-11 (31)** — **Phase A (environment unblock) — DONE**. The two long-standing local-testing
   blockers are cleared, so the authored-but-never-run security-rules suites now execute. **(1) Java:** the
   machine already has Oracle **JDK 21.0.2** (the default `java` is Homebrew 17); the emulators run by

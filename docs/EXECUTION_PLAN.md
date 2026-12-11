@@ -38,17 +38,24 @@ after A, but keep them one-at-a-time to bound tokens. Suggested order: **A, B, C
 **Done when:** emulators boot, rules test suites pass, Functions discovery succeeds. — **MET (2026-12-11).**
 **Token note:** shell/debug heavy; no web research. Keep it to the toolchain only.
 
-## Phase B — API & interface verification (NO live keys yet)  ⬜
+## Phase B — API & interface verification (NO live keys yet)  ✅
 **Goal:** guarantee we're not on deprecated APIs or wrong request/response decoding *before* spending keys.
-- [ ] Verify current **`google-genai`** SDK (repo pins `>=0.3.0`; current is 1.x) — call shapes for
-      `generate_content`, image, video (Veo), music (Lyria), TTS, transcription. Pin to a current version.
-- [ ] For each Gemini adapter (`infrastructure/ai/gemini/*_adapter.py`), check the real model IDs and the
-      **request + response structure** the SDK returns; fix any decoding that assumes an old shape.
-- [ ] Confirm `firebase-functions` Python API used in handlers matches the pinned version.
-- [ ] Write findings to `docs/reference/api-verification.md` (model IDs, version pins, any shape fixes).
+- [x] Verified current **`google-genai`** SDK — real current version is **3.9.0** (not "1.x"); pinned
+      `>=3.9.0,<4`. Call shapes for `generate_content`, `generate_content_stream`, image, TTS,
+      transcription, and the Omni **video (`interactions`)** path all validate against the SDK's pydantic
+      models (camelCase config works via `populate_by_name` + `to_camel` aliases).
+- [x] Checked every `infrastructure/ai/gemini/*_adapter.py`: **every model id is real** (present in the
+      SDK's `Interaction.model` enum). Fixed one decoding/path bug — `video_adapter` used
+      `sdk.beta.interactions` (no `client.beta`) → `sdk.interactions`; payload + `output_video` decode
+      were otherwise correct. Lyria music surface flagged for live confirmation in Phase C.
+- [x] Confirmed `firebase-functions` handler API matches the pinned runtime **0.7.0**
+      (`https_fn.on_request`/`Request`/`Response`, `options.set_global_options`/`MemoryOption`). Pinned
+      `firebase-functions>=0.7.0,<1`, `firebase-admin>=7.8.0,<8`.
+- [x] Wrote findings to [`docs/reference/api-verification.md`](./reference/api-verification.md).
 **Done when:** every adapter maps to a current, non-deprecated API with correct decode, unit tests green.
-**Token note:** web-research heavy — use the claude-api skill + targeted WebSearch; cache findings in the
-doc so Phase C doesn't re-research.
+— **MET (2026-12-11):** ruff + mypy clean, 140 pytest green.
+**Token note:** did NOT need live web research — the installed SDK's own pydantic models + model enum were
+authoritative; findings cached in the doc so Phase C doesn't re-research.
 
 ## Phase C — Live-key wiring + emulator integration test  ⬜
 **Pre-req:** Phase A (emulator) + Phase B (correct APIs) + user's `.env` ready (see ENV_SETUP.md).
@@ -91,7 +98,7 @@ minimal — one per capability — to protect the user's token/credit spend.
 | Phase | Scope | Status |
 |---|---|---|
 | A | Java 21 + emulators + Functions discovery | ✅ |
-| B | API/interface verification (no keys) | ⬜ |
+| B | API/interface verification (no keys) | ✅ |
 | C | Live-key wiring + emulator integration | ⬜ |
 | D | models.py + async job pattern | ⬜ |
 | E | Cloud Run ffmpeg + CI | ⬜ |

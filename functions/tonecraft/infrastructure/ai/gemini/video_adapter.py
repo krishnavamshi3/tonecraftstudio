@@ -1,7 +1,12 @@
 """Gemini Omni video generation adapter (VideoGenerationPort). The only video
-module that touches the Gemini SDK; maps the v1beta `interactions` response to a
+module that touches the Gemini SDK; maps the `interactions` response to a
 domain GeneratedVideo. Multi-turn extension chains via `previous_interaction_id`.
-Ported from legacy /api/projects/:id/generate-scene (callOmniVideo)."""
+Ported from legacy /api/projects/:id/generate-scene (callOmniVideo).
+
+API shape verified against google-genai 3.9.0 (see docs/reference/api-verification.md):
+the Omni video path is `client.interactions.create(...)` — there is no `client.beta`.
+Input content items (image/text), the `response_format` video block, and the
+`output_video` (VideoContent.data / .mime_type) decode all match the SDK models."""
 
 from __future__ import annotations
 
@@ -47,7 +52,7 @@ class GeminiOmniVideoAdapter(VideoGenerationPort):
         if request.previous_interaction_id:
             payload["previous_interaction_id"] = request.previous_interaction_id
 
-        interaction = sdk.beta.interactions.create(**payload)  # type: ignore[attr-defined]
+        interaction = sdk.interactions.create(**payload)  # type: ignore[attr-defined]
 
         output = getattr(interaction, "output_video", None)
         data = getattr(output, "data", None) if output else None
