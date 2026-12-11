@@ -7,9 +7,15 @@
 
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
-- **Current phase:** Phase 4 — Video, Assembly & Exports (started)
-- **Overall completion:** ~92% (Phase 0–4 effectively complete; Phase 5 started — web target enabled)
-- **Current focus:** Phase 5 kicked off with the **Flutter web target**. The `web/` shell is scaffolded and
+- **Current phase:** Phase 5 — Web, Hardening & Legacy Removal (in progress)
+- **Overall completion:** ~93% of code ported (Phase 0–4 complete, legacy deleted). Remaining is
+  environment unblock (Java 21 + emulators), live-run verification (keys), infra (Cloud Run ffmpeg,
+  async jobs, `models.py`, CI), Phase 5 hardening, and deferred niceties — sequenced in
+  [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) as one-session-per-phase (A–G).
+- **Current focus:** **Phase A (environment unblock) is complete (2026-12-11)** — JDK 21 + the Firebase
+  emulators now run; Functions discovery works (all 13 functions incl. `status`) and both security-rules
+  suites pass on the emulator (Firestore Dirty-Dozen 12/12, storage 10/10). See Blockers + changelog (31).
+  Earlier in Phase 5, work kicked off with the **Flutter web target**. The `web/` shell is scaffolded and
   branded (ToneCraft title, manifest, theme `#2563EB`), web is enabled, and `flutter build web --release`
   compiles clean — including a passing Wasm dry run — because the app was already web-safe (no
   `dart:io`/`File`/`Platform` anywhere in `lib/` or the shared packages; tests run on fakes). Removed the
@@ -31,13 +37,20 @@
   Also open in Phase 5: `flutterfire configure` (needs a real project),
   load/observability. Deferred: live ffmpeg/Cloud Run image, an in-app video player, Files-API/ffmpeg
   video-extension fallbacks.
-- **Next up:** the video client slice (per-scene generate + clip preview + status), then assembly (FFmpeg on Cloud Run) + exports.
-- **Blockers (local testing, deferred per owner):**
-  1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
-  2. **Functions emulator discovery times out** (`Cannot determine backend specification. Timeout after 10000`)
-     — likely a firebase-tools ↔ firebase-functions 0.7.0 version mismatch. `main.py` imports fine under the
-     venv and exposes `status`; unit tests (pytest) pass. Revisit when planning local testing.
-  - A Firebase CLI token was shared in chat and deliberately NOT used/stored; it should be revoked.
+- **Next up:** **Phase B** of [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) — API & interface verification (no
+  live keys): confirm the current `google-genai` (≥1.x) call shapes + real model IDs for every Gemini
+  adapter and fix any decoding that assumes an old response shape.
+- **Blockers (local testing):** **Phase A cleared both emulator blockers (2026-12-11).**
+  1. ~~Firestore/Auth/Storage emulators need Java 21+~~ — **RESOLVED**: Oracle JDK 21.0.2 is installed; run
+     the emulators with `JAVA_HOME=$(/usr/libexec/java_home -v 21)` (the default `java` is still Homebrew 17,
+     so set JAVA_HOME per run rather than changing the system default).
+  2. ~~Functions emulator discovery times out~~ — **RESOLVED**: `firebase emulators:start` discovers and
+     lists all 13 functions incl. `status` (`/__/functions.yaml` → 200; the `status` endpoint returns valid
+     JSON). The old `Timeout after 10000` does not reproduce with the complete `functions/venv`
+     (firebase-functions 0.7.0 + functions-framework 3.10.3) under firebase-tools 15.39.0.
+  - **Both rules suites run green on the emulator**: Firestore Dirty-Dozen **12/12**, storage rules **10/10**.
+  - Forward note: firebase-tools 16 will require JDK 25 — upgrade the JDK before bumping the CLI.
+  - A Firebase CLI token was shared in chat and deliberately NOT used/stored; it should still be revoked.
 
 ## Status legend
 `✅ done` · `🟡 in progress` · `⬜ pending` · `⛔ blocked` · `➖ n/a`
@@ -48,8 +61,8 @@
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Foundation: docs, agentic setup, monorepo + skeletons, reference slice | ✅ done |
-| 1 | Auth, allowlist/admin, Character Vault, rules + Dirty‑Dozen tests | ✅ done (rules run deferred) |
-| 2 | Projects, audio, scripts, song/voiceover, transcription | ⬜ pending |
+| 1 | Auth, allowlist/admin, Character Vault, rules + Dirty‑Dozen tests | ✅ done (rules run green on emulator) |
+| 2 | Projects, audio, scripts, song/voiceover, transcription | ✅ done (live keys/emulator deferred) |
 | 3 | AI Director (analyze/recommend/direct), starting frames, timeline review | 🟢 complete (analyze + agent-direct ported) |
 | 4 | Video generation, Shorts, FFmpeg assembly/exports, ledger + estimates | 🟡 in progress |
 | 5 | Web target, hardening, **delete legacy/web-ts** at parity | 🟡 in progress |
@@ -102,7 +115,8 @@ history. Doc references updated (CLAUDE.md, this file, ADR 0007).
 - [x] `infra/firebase` + root `firebase.json`, `storage.rules`, indexes, emulator config
 - [x] Reference vertical slice: `/status` (server use case + handler + Flutter screen + tests, both sides)
 - [x] `.env.example` superset; `.gitignore` updated
-- [~] Emulator run — blocked by Java/version issues above (deferred per owner); code validated via unit tests
+- [x] Emulator run — **unblocked (Phase A, 2026-12-11)**: Java 21 selected via `JAVA_HOME` + Functions
+      discovery working; Firestore Dirty-Dozen (12) + storage rules (10) suites pass on the emulator
 
 ---
 
@@ -118,7 +132,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 5 | characters:delete | 1 | ✅ | ➖ | ✅ | ✅ | ✅ |
 | 6 | characters:generate (AI) | 1 | ✅ | ✅ | ✅ | ✅ | ✅ | _(fn + Gemini adapter + ledger; live keys deferred)_ |
 | 7 | admin:allowlist (list/upsert/remove) | 1 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(backend done + tested; admin UI later)_ |
-| 7 | audio:upload (+ffprobe) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page: file picker -> Storage -> probe -> AudioAsset; storage.rules now per-owner isolated + 10 rule tests; ffprobe live run deferred)_ |
+| 7 | audio:upload (+ffprobe) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page: file picker -> Storage -> probe -> AudioAsset; storage.rules per-owner isolated + 10 rule tests, all green on the emulator; ffprobe live run deferred)_ |
 | 8 | audio:sample | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 9 | projects:list | 2 | ✅ | ➖ | ✅ | ✅ | ✅ | _(Firestore-direct + rules)_ |
 | 10 | projects:create | 2 | ✅ | ➖ | ✅ | ✅ | ✅ | _(Firestore-direct; full isValidProject shape)_ |
@@ -144,8 +158,8 @@ Cross‑cutting:
 | Allowlist gate (client self-check) | ✅ (FirestoreAllowlistRepository + router guard) |
 | ID‑token verification + allowlist (server) | ✅ AuthorizeRequestUseCase (verify + allowlist); unit-tested via fakes, live Firebase deferred |
 | Admin access management | ✅ ManageAllowlistUseCase + admin_allowlist function (admin-gated); 8 tests |
-| Dirty-Dozen rules tests | 🟡 authored (infra/firebase/test, 12 cases); emulator run blocked on Java 21 |
-| firestore.rules ported + Dirty‑Dozen tests | ⬜ (rules file present from legacy) |
+| Dirty-Dozen rules tests | ✅ 12/12 green on the emulator (Java 21, 2026-12-11) + storage rules 10/10 |
+| firestore.rules ported + Dirty‑Dozen tests | ✅ ported; 12 Dirty-Dozen cases pass on the emulator |
 | Cloud Run ffmpeg image | ⬜ |
 | Async job pattern (jobs collection + watchers) | ⬜ |
 | Model catalog `models.py` (from models.ts) | ⬜ |
@@ -154,6 +168,20 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (31)** — **Phase A (environment unblock) — DONE**. The two long-standing local-testing
+  blockers are cleared, so the authored-but-never-run security-rules suites now execute. **(1) Java:** the
+  machine already has Oracle **JDK 21.0.2** (the default `java` is Homebrew 17); the emulators run by
+  selecting it per-run with `JAVA_HOME=$(/usr/libexec/java_home -v 21)` — no system default changed, no
+  install needed. **(2) Functions discovery:** `firebase emulators:start` now discovers and lists all 13
+  functions incl. `status` (`/__/functions.yaml` → 200; the `status` endpoint returns valid JSON). The old
+  `Cannot determine backend specification. Timeout after 10000` does **not** reproduce with the complete
+  `functions/venv` (firebase-functions **0.7.0** + functions-framework **3.10.3**) under firebase-tools
+  **15.39.0** — the manifest also generates standalone in ~0.45s, so 0.7.0 is fine as pinned. **(3) Rules
+  tests:** ran both suites via `emulators:exec` — **Firestore Dirty-Dozen 12/12** and **storage rules
+  10/10** green (firestore-emulator v1.22.0, storage-rules-runtime v1.1.3; harness
+  @firebase/rules-unit-testing 4.0.1 / firebase 11.10.0). Recorded the verified toolchain in CLAUDE.md
+  "Commands"; gitignored the test `node_modules/` and committed the test lockfile. Forward note:
+  firebase-tools 16 will require JDK 25. **Next: Phase B** (API/interface verification, no live keys).
 - **2026-12-11 (30)** — Phase 5 **legacy deleted**. With the parity gate passed, removed `legacy/web-ts/`
   (44 files, 4.7M) from the tree; the old React/Express TypeScript source stays recoverable from git
   history. Updated the authoritative references — CLAUDE.md (golden rule #6, repo map, guardrail), this
