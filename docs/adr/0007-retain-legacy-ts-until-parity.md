@@ -1,6 +1,11 @@
 # ADR‑0007: Retain legacy TypeScript as reference until parity, then delete
 
-**Status:** Accepted · **Date:** 2026-12-11 · **Owner:** VKLabs
+**Status:** Fulfilled (legacy deleted 2026-12-11) · **Date:** 2026-12-11 · **Owner:** VKLabs
+
+> **Outcome (2026-12-11):** the parity gate passed — all 23 legacy routes are at parity (22 ported, the
+> `audio/sample` dev-demo reclassified out-of-scope) — and `legacy/web-ts/` was removed with
+> `git rm -r legacy/web-ts` (44 files, 4.7M). The old TypeScript source remains recoverable from git
+> history. This ADR is kept for the record; the decision below is now history.
 
 ## Context
 The directive is to *remove TypeScript entirely*. But the legacy app (`server.ts`, `src/`) is the only

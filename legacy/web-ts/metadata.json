@@ -1,6 +1,0 @@
-{
-  "name": "LullabyCut Studio",
-  "description": "Automated YouTube nursery rhyme AI video studio with reusable character consistency, audio-synced timeline review, credit estimation, and 16:9 & 9:16 Shorts export.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

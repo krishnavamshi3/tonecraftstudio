@@ -19,8 +19,8 @@ legacy React/Express **TypeScript** app to a **Flutter** client + **Firebase Clo
 4. **Contract first.** Before porting an endpoint, add/confirm its shape in [API_CONTRACT.md](./docs/API_CONTRACT.md).
 5. **Vertical slices + tests.** Port a capability through all layers and write its tests in the same change.
    A capability is not "done" without tests (see MIGRATION_PLAN "Definition of Done").
-6. **Legacy TS is reference only.** `legacy/web-ts/` is never built or shipped; it is deleted in Phase 5.
-   Port *behavior* from it (prompts, credit math, ffmpeg flags) — do not import or revive it.
+6. **Legacy TS is gone.** `legacy/web-ts/` was deleted on 2026-12-11 once the parity gate passed. Behavior
+   has been ported (prompts, credit math, ffmpeg flags); the git history holds the old source if ever needed.
 7. **Preserve the security model.** Allowlist gate + `firestore.rules` + append‑only ledger + ownership
    isolation. Verify the Firebase ID token server‑side on every privileged call.
 8. **Keep the progress memory truthful.** [`docs/PROGRESS.md`](./docs/PROGRESS.md) is the single source of
@@ -37,7 +37,7 @@ legacy React/Express **TypeScript** app to a **Flutter** client + **Firebase Clo
   wired in `container.py`.
 - `infra/firebase/` — `firebase.json`, `firestore.rules`, `storage.rules`, emulator config.
 - `docs/`, `.claude/` — planning + agentic tooling.
-- `legacy/web-ts/` — old app (reference, do not build).
+- `legacy/web-ts/` — **removed** (2026-12-11, parity gate passed); recover old source from git history if needed.
 
 ## Conventions
 ### Flutter / Dart
@@ -80,5 +80,4 @@ emulator/integration test (or documented skip) → Flutter slice (tested) → le
 - Do not weaken security rules, the allowlist, or ownership checks to "make it work."
 - Do not put an AI SDK call inside a use case or a widget — only inside an adapter.
 - Do not introduce a second state‑management library or a service locator alongside Riverpod.
-- Do not delete `legacy/` until Phase 5's parity gate.
 - Prefer small, reviewable vertical slices over large horizontal layers.

@@ -27,7 +27,7 @@
   custom instruction, refines the timeline without re-timing it and versions the memory file; "Direct all"
   + per-scene "Direct" UI). 22/23 routes at parity; the 23rd (`audio/sample`) is a dev-only demo,
   reclassified out-of-scope. **96 app + 13 domain + 140 pytest green; ruff/mypy + analyze clean.**
-  `legacy/web-ts/` is ready to delete and waits only for the owner's explicit go-ahead (irreversible).
+  With the gate passed, **`legacy/web-ts/` has been deleted** (old TS source recoverable from git history).
   Also open in Phase 5: `flutterfire configure` (needs a real project),
   load/observability. Deferred: live ffmpeg/Cloud Run image, an in-app video player, Files-API/ffmpeg
   video-extension fallbacks.
@@ -68,9 +68,9 @@
       a live check needs Firebase auth, still deferred.
 - [ ] `flutterfire configure` for a real project (web + native options) — deferred (needs a Firebase project)
 - [ ] Load/cost tests, observability, error budgets
-- [ ] **Delete `legacy/web-ts/`** once every capability is at parity and tested (the parity gate)
+- [x] **Delete `legacy/web-ts/`** once every capability is at parity and tested (the parity gate) — **done 2026-12-11**
 
-### Legacy parity gate — audit (2026-12-11, re-run): **PASSED** (pending deletion)
+### Legacy parity gate — audit (2026-12-11, re-run): **PASSED → legacy DELETED**
 Mapped all 23 legacy `server.ts` API routes to migrated state. **22 of 23 at parity**; the 23rd is a
 droppable demo. Every real capability is now ported + tested, so the gate **passes** — `legacy/web-ts/`
 can be deleted (held until explicit go-ahead, since deletion is irreversible):
@@ -85,8 +85,9 @@ can be deleted (held until explicit go-ahead, since deletion is irreversible):
   controller + "Direct all" / per-scene "Direct" UI; 14 pytest + 4 app tests.
 - **`/api/audio/sample`** — server-only demo WAV generator (`isSample`), never wired in the legacy UI.
   **Reclassified as out-of-scope for v1** (a dev-only demo, not a product capability); not a blocker.
-Decision (2026-12-11): all distinct capabilities ported; gate PASSED. Next: delete `legacy/web-ts/`
-(+ its doc references) on the owner's go-ahead — deletion is irreversible, so it waits for an explicit yes.
+Decision (2026-12-11): all distinct capabilities ported; gate PASSED. **`legacy/web-ts/` deleted**
+(44 files, 4.7M) with the owner's go-ahead; the old TypeScript source remains recoverable from git
+history. Doc references updated (CLAUDE.md, this file, ADR 0007).
 
 ## Phase 0 checklist
 - [x] Clone + explore legacy app; map domain and backend surface
@@ -153,6 +154,11 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (30)** — Phase 5 **legacy deleted**. With the parity gate passed, removed `legacy/web-ts/`
+  (44 files, 4.7M) from the tree; the old React/Express TypeScript source stays recoverable from git
+  history. Updated the authoritative references — CLAUDE.md (golden rule #6, repo map, guardrail), this
+  file, ADR 0007. The migration's reference app is now fully retired; the Flutter + Python stack stands on
+  its own.
 - **2026-12-11 (29)** — Phase 5 parity gap #4 (the **last capability**) **ported: the Project Director
   Agent (`agent-direct`)**. Full vertical slice: domain types (`RawScenePatch` / `RawDirectorResult` /
   `SceneDirectionResult`) + `SceneRedirectorPort`; a pure `DirectScenesUseCase` that refines the timeline
