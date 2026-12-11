@@ -11,7 +11,10 @@ from ....domain.entities.transcript import RawSegment, RawTranscription
 from ....domain.ports import TranscriptionPort
 from .client import GeminiClient
 
-_TRANSCRIBE_MODEL = "gemini-3.5-transcribe"
+# Live-verified (Phase C, 2026-12-11): `gemini-3.5-transcribe` is NOT in the live
+# model catalog (404 NOT_FOUND). `gemini-3.8-flash` transcribes audio input via
+# generate_content and decodes correctly; `gemini-4-hydrogen` is a valid align model.
+_TRANSCRIBE_MODEL = "gemini-3.8-flash"
 _ALIGN_MODEL = "gemini-4-hydrogen"
 _MODEL_LABEL = f"{_TRANSCRIBE_MODEL} + {_ALIGN_MODEL}"
 

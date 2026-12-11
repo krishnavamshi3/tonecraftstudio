@@ -42,7 +42,7 @@ def test_use_case_builds_status_from_ports() -> None:
     assert status.gemini_configured is True
     assert status.ffmpeg_available is False
     assert status.is_operational is True
-    assert status.models.video == "gemini-omni-1.2-flash"
+    assert status.models.video == "gemini-omni-flash-preview"
 
 
 def test_status_contract_shape_matches_api() -> None:

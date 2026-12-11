@@ -64,7 +64,7 @@ def test_fresh_shot_defaults_720p_and_bills_per_sec():
     result = use_case.execute(_request(duration_sec=8), USER)
     assert isinstance(result, Ok)
     assert result.value.resolution_used == "720p"
-    assert result.value.model_used == "gemini-omni-1.2-flash"
+    assert result.value.model_used == "gemini-omni-flash-preview"
     assert result.value.duration_sec == 8
     assert result.value.credits_used == 32  # 8s * 4
     assert result.value.extended_from_previous is False

@@ -19,7 +19,7 @@ DEFAULT_TRANSCRIPTION_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_PLANNER_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_DRAFT_IMAGE_MODEL = "gemini-3.1-flash-lite-image"
 DEFAULT_IMAGE_MODEL = "gemini-3.1-flash-lite-image"
-DEFAULT_VIDEO_MODEL = "gemini-omni-1.2-flash"
+DEFAULT_VIDEO_MODEL = "gemini-omni-flash-preview"
 
 
 def default_models() -> StudioModels:
@@ -146,6 +146,14 @@ def agent_credits(model: str, scope: str = "batch") -> int:
 
 
 # --- Song (Lyria) + Voiceover (TTS) selection (ported from server.ts) ---------
+# ⚠️ LIVE GAP (Phase C, 2026-12-11 — see docs/reference/api-verification.md):
+#   * No `lyria-*` model exists in the live catalog; music is only reachable via
+#     the ASYNC realtime websocket `client.aio.live.music` (not generate_content).
+#     The GeminiLyriaAdapter's generate_content_stream path is NOT live-usable.
+#   * No `*-tts` model exists in the live catalog; `generationConfig.speechConfig`
+#     is rejected (400), and the omni Interactions `response_format:{type:audio}`
+#     path did not emit audio with any discoverable voice param. TTS shape is
+#     doc-blocked. Both ids below are kept for the fakes/unit tests only.
 VALID_TTS_VOICES = ("Kore", "Puck", "Zephyr", "Charon", "Fenrir")
 _DEFAULT_VOICE = "Kore"
 

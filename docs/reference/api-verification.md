@@ -90,3 +90,54 @@ google-genai>=3.9.0,<4            # call shapes + all model ids verified on 3.9.
 2. One cheap live run per capability to confirm each response **decodes into the domain type** (already the
    Phase C plan). Everything above is static-validated but unexecuted against the live API.
 3. Record real credit costs vs `models.py` estimates (Phase C item).
+
+---
+
+# Live verification (Phase C) — executed 2026-12-11
+
+> **Live keys USED.** Real Gemini key from `.env`, cheapest params per call, one run per capability.
+> Endpoint is the real `generativelanguage.googleapis.com`, forward-dated: `gemini-2.0-flash`/`1.5-flash`
+> now 404 ("use `gemini-3.8-flash` / the Interactions API"). Key auth works. **Important correction to the
+> Phase B assumption:** Phase B checked ids against the *installed SDK's local `Interaction.model` enum*;
+> several of those ids are **absent from the live `models.list()` catalog**. The live catalog is
+> authoritative. This is exactly the class of mismatch Phase C exists to catch.
+
+### Live model catalog (`client.models.list()`, relevant subset)
+`gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-4-hydrogen/-neon/-carbon/-argon` (text/agent);
+`gemini-3.1-flash-lite-image`, `gemini-3.1-flash-image`, `gemini-3-pro-image`, `gemini-nano-banana-3`
+(image, all generateContent); `gemini-omni-flash-preview` (video/omni — **Interactions API only**).
+**Not present:** any `lyria-*`, any `*-tts`, `gemini-3.5-transcribe`.
+
+### Results
+| Capability | Model (live) | Result | Note |
+|---|---|---|---|
+| director/text | `gemini-3.5-flash-lite` | ✅ PASS | plain text returned |
+| recommend-scenes | `gemini-3.5-flash-lite` | ✅ PASS | structured JSON → `RawSceneRecommendation` (2 scenes) |
+| transcribe-song | `gemini-3.8-flash` + `gemini-4-hydrogen` | ✅ PASS (after fix) | `gemini-3.5-transcribe` 404 → `gemini-3.8-flash`; decodes to `RawTranscription` |
+| generate-frame | `gemini-3.1-flash-lite-image` 1K | ✅ PASS | 924 KB JPEG → `GeneratedImage` |
+| generate-scene (video) | `gemini-omni-flash-preview` | ✅ PASS (after fix) | id `gemini-omni-1.2-flash` 404 → `gemini-omni-flash-preview`; `interactions.create` → `output_video`, 1.4 MB mp4 → `GeneratedVideo` |
+| generate-song (Lyria) | — | ⛔ BLOCKED | no sync music model in catalog; only async `client.aio.live.music` (connect/set_weighted_prompts/play/receive). `generate_content_stream` adapter not live-usable |
+| generate-voiceover (TTS) | — | ⛔ BLOCKED | no `*-tts` model; `generationConfig.speechConfig` → 400 "Unknown name speechConfig"; omni Interactions `response_format:{type:audio}` accepted but emits no audio; `voice`/`audio`/`format`/`modalities` params all rejected (incl. via `extra_body`) |
+
+### Code changes shipped
+- `infrastructure/ai/models.py`: `DEFAULT_VIDEO_MODEL` → `gemini-omni-flash-preview`; added live-gap comment
+  over the Lyria/TTS selectors.
+- `infrastructure/ai/gemini/transcription_adapter.py`: `_TRANSCRIBE_MODEL` → `gemini-3.8-flash` (+ note).
+- Tests updated for the new video id: `tests/test_get_status.py`, `tests/test_generate_scene.py`.
+- Gate after changes: **ruff + mypy clean, 140 pytest pass.**
+
+### Supported `response_format.type` values (Interactions API, from the live 400 on a bad value)
+`array, audio, boolean, image, integer, number, object, string, text, video`.
+
+### Credit-cost note
+The live API meters **token usage** (usage metadata), not the app's internal "credit" units
+(`USD_PER_CREDIT=0.015`, legacy-ported). The credit estimates in `models.py` are an app-side economic model;
+they compute correctly and showed **no decode/estimate mismatch** on the 5 passing capabilities. A true live
+USD reconciliation needs the provider's price sheet — deferred.
+
+### Remaining Phase C work (documented skip — needs live API specifics)
+1. **Lyria** → rewrite `GeminiLyriaAdapter` to the async `client.aio.live.music` realtime session, wrapped in
+   `asyncio.run` behind the sync `MusicGenerationPort`; confirm the realtime music model id (not in
+   `models.list()`).
+2. **TTS** → find the live audio-output request shape (omni Interactions audio / an unlisted speech model) and
+   rewire `GeminiTtsAdapter` off `generationConfig.speechConfig`.
