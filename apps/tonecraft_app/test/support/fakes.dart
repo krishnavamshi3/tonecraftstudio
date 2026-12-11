@@ -340,6 +340,51 @@ class FakeSceneRecommendationRepository
   }
 }
 
+/// In-memory [FrameGenerationRepository].
+class FakeFrameGenerationRepository implements FrameGenerationRepository {
+  FakeFrameGenerationRepository({this.result});
+
+  Result<GeneratedFrame>? result;
+  final List<String> tiers = [];
+  bool lastUseCurrentFrameAsBase = false;
+  String? lastRepromptInstruction;
+  int lastCharacterCount = 0;
+  Scene? lastPreviousScene;
+
+  @override
+  Future<Result<GeneratedFrame>> generate({
+    required String tier,
+    required Scene scene,
+    required String aspectRatio,
+    required String visualStyle,
+    required String projectTitle,
+    required String projectId,
+    Scene? previousScene,
+    String worldBible = '',
+    List<Character> characters = const [],
+    String? imageModel,
+    String? imageSize,
+    String? repromptInstruction,
+    bool useCurrentFrameAsBase = false,
+  }) async {
+    tiers.add(tier);
+    lastUseCurrentFrameAsBase = useCurrentFrameAsBase;
+    lastRepromptInstruction = repromptInstruction;
+    lastCharacterCount = characters.length;
+    lastPreviousScene = previousScene;
+    return result ??
+        Result.ok(
+          GeneratedFrame(
+            frameUrl: 'https://fake.store/${scene.id}_$tier.png',
+            tier: tier,
+            modelUsed: 'gemini-fake-image',
+            imageSize: tier == 'final' ? '2K' : '640px low-res',
+            creditsUsed: tier == 'final' ? 7 : 2,
+          ),
+        );
+  }
+}
+
 /// A planning-only scene (no ownerId/projectId — as the director returns it).
 Scene fakeScene({required String id, required int index}) => Scene(
   id: id,

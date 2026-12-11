@@ -8,9 +8,9 @@
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 3 — AI Director & Frames (in progress)
-- **Overall completion:** ~75% (Phase 0–2 done; Phase 3 — scene recommendation + starting-frame backends + scenes client done)
-- **Current focus:** Phase 3 — the scenes/timeline Flutter slice is in: Scene domain + rules-compat DTO + Firestore scene repo + `recommendScenes` controller action + a live timeline UI with a "Recommend scenes" button in the project detail page (47 app tests green). Remaining Phase 3: wire the per-scene review gate — draft/final frame buttons + approval toggle (the `generate_frame` backend is ready) — plus director-memory persistence and ffmpeg 640px draft compaction.
-- **Next up:** the per-scene frame + approval slice (frame buttons, status, approve); then Phase 4 (video, assembly, exports).
+- **Overall completion:** ~78% (Phase 0–2 done; Phase 3 — scene recommendation + starting-frame backends + full scenes/timeline client done)
+- **Current focus:** Phase 3 timeline review gate is complete. The project detail page now plans scenes (AI director), and each scene card generates a **draft** or **final** starting frame, **reprompts** a draft (dialog → refine using the current frame as base), previews the frame inline (16:9), and toggles **approval** — all wired to `generate_frame` via `FrameGenerationRepository` and persisted onto the scene (52 app tests green). Remaining Phase 3: director-memory persistence (project.agentMemory) + ffmpeg 640px draft compaction.
+- **Next up:** close out Phase 3 (memory persistence); then Phase 4 (video generation, assembly, exports).
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
   2. **Functions emulator discovery times out** (`Cannot determine backend specification. Timeout after 10000`)
@@ -76,7 +76,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 18 | project:transcribe-song | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page "Transcribe audio" -> persists transcriptText; live keys deferred)_ |
 | 19 | project:recommend-scenes | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn + Gemini director adapter; pure normalization tested; client: Scene domain + DTO + Firestore repo + recommend action + live timeline UI)_ |
 | 20 | project:agent-direct | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| 21 | project:generate-frame | 3 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(fn; draft 2 / final by model+size; char-sheet + prev-frame refs + reprompt; ffmpeg 640px draft + client UI later)_ |
+| 21 | project:generate-frame | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; draft 2 / final by model+size; char-sheet + prev-frame refs + reprompt; client: per-scene draft/final/reprompt + frame preview + approval gate; ffmpeg 640px draft later)_ |
 | 22 | project:generate-scene (video) | 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 23 | project:assemble (ffmpeg) | 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 24 | ledger | 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -98,6 +98,15 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (16)** — Phase 3 **frame + approval client** (Flutter): the per-scene review gate. New
+  `FrameGenerationRepository` port + `GeneratedFrame`; `ApiFrameGenerationRepository` → `generate_frame`
+  (builds the scene/previousScene/characters/agentMemory body). Controller `generateFrame` (draft/final,
+  reprompt uses the current draft as base + bumps history) persists the URL + status onto the scene;
+  `toggleSceneApproval` flips the gate. Each scene card gains Draft/Redraft + Final-frame buttons, a
+  Reprompt dialog, an inline 16:9 frame preview, and an Approve toggle (enabled once a frame exists).
+  Scene characters are matched from the vault by `characterIds` and passed as reference sheets. 52 app
+  tests green (draft/final persistence, reprompt-as-base + history, previous-scene forwarding, provider
+  failure, approval toggle). analyze + format clean.
 - **2026-12-11 (15)** — Phase 3 **scenes client** (Flutter): the AI director surfaced in the app. New
   `Scene` + `ProjectMemory` domain entities and `SceneRepository` / `SceneRecommendationRepository`
   ports; a rules-compat `SceneDto` (every `isValidScene` hasAll key, null-for-optional strings, server

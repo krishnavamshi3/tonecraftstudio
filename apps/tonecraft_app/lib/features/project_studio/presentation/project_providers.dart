@@ -12,6 +12,7 @@ import '../../../core/di/core_providers.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../data/api_audio_generation_repository.dart';
 import '../data/api_audio_probe_repository.dart';
+import '../data/api_frame_generation_repository.dart';
 import '../data/api_scene_recommendation_repository.dart';
 import '../data/api_script_generation_repository.dart';
 import '../data/api_transcription_repository.dart';
@@ -60,6 +61,12 @@ final sceneRecommendationRepositoryProvider =
     Provider<SceneRecommendationRepository>((ref) {
       return ApiSceneRecommendationRepository(ref.watch(apiClientProvider));
     });
+
+final frameGenerationRepositoryProvider = Provider<FrameGenerationRepository>((
+  ref,
+) {
+  return ApiFrameGenerationRepository(ref.watch(apiClientProvider));
+});
 
 /// Live scene timeline for a project, ordered by index.
 final scenesStreamProvider = StreamProvider.autoDispose
@@ -133,6 +140,8 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
   SceneRepository get _scenes => ref.read(sceneRepositoryProvider);
   SceneRecommendationRepository get _sceneRec =>
       ref.read(sceneRecommendationRepositoryProvider);
+  FrameGenerationRepository get _frameGen =>
+      ref.read(frameGenerationRepositoryProvider);
 
   /// Create a new project from the minimum a creator supplies; the rest falls
   /// back to studio defaults (matching the legacy POST /api/projects shape).
@@ -410,6 +419,66 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       await _repo.updateProject(project.copyWith(sceneCount: scenes.length));
       return Result.ok(scenes);
     });
+  }
+
+  /// Generate a starting keyframe for [scene] (draft = cheap preview, final =
+  /// model/size-selected), then persist the URL + status onto the scene. A
+  /// [repromptInstruction] refines the existing draft and bumps the history.
+  Future<Result<Scene>> generateFrame({
+    required Scene scene,
+    required Project project,
+    required String tier,
+    Scene? previousScene,
+    List<Character> characters = const [],
+    String? repromptInstruction,
+  }) async {
+    final isFinal = tier == 'final';
+    final reprompting = repromptInstruction != null && scene.hasDraftFrame;
+    return _withState(() async {
+      final res = await _frameGen.generate(
+        tier: tier,
+        scene: scene,
+        aspectRatio: project.deliverables.generate16x9 ? '16:9' : '9:16',
+        visualStyle: project.visualStyle,
+        projectTitle: project.title,
+        projectId: project.id,
+        previousScene: previousScene,
+        characters: characters,
+        imageModel: project.deliverables.imageModel,
+        imageSize: project.deliverables.imageSize,
+        repromptInstruction: repromptInstruction,
+        useCurrentFrameAsBase: reprompting,
+      );
+      if (res case Err<GeneratedFrame>(:final failure)) {
+        return Result.err(failure);
+      }
+      final frame = (res as Ok<GeneratedFrame>).value;
+      final history = reprompting
+          ? scene.repromptHistoryCount + 1
+          : scene.repromptHistoryCount;
+      final updated = isFinal
+          ? scene.copyWith(
+              finalFrameUrl: frame.frameUrl,
+              finalFrameStatus: 'ready',
+              finalFrameSize: frame.imageSize,
+              repromptHistoryCount: history,
+            )
+          : scene.copyWith(
+              draftFrameUrl: frame.frameUrl,
+              draftFrameStatus: 'ready',
+              repromptHistoryCount: history,
+            );
+      return _scenes.updateScene(updated);
+    });
+  }
+
+  /// Flip a scene's review-gate approval (the timeline is the source of truth).
+  Future<Result<Scene>> toggleSceneApproval(Scene scene) {
+    return _withState(
+      () => _scenes.updateScene(
+        scene.copyWith(sceneApproved: !scene.sceneApproved),
+      ),
+    );
   }
 
   Future<Result<void>> delete(String id) {

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
+import '../../character_vault/presentation/character_providers.dart';
 import 'project_providers.dart';
 
 /// Project detail: concept + generated script, with AI script/lyrics generation
@@ -363,8 +364,19 @@ class _ScenesSection extends ConsumerWidget {
                 style: theme.textTheme.bodyMedium,
               );
             }
+            final characters =
+                ref.watch(charactersStreamProvider).valueOrNull ?? const [];
             return Column(
-              children: [for (final scene in scenes) _SceneTile(scene: scene)],
+              children: [
+                for (var i = 0; i < scenes.length; i++)
+                  _SceneTile(
+                    scene: scenes[i],
+                    project: project,
+                    previousScene: i > 0 ? scenes[i - 1] : null,
+                    allCharacters: characters,
+                    busy: busy,
+                  ),
+              ],
             );
           },
         ),
@@ -373,14 +385,31 @@ class _ScenesSection extends ConsumerWidget {
   }
 }
 
-class _SceneTile extends StatelessWidget {
-  const _SceneTile({required this.scene});
+class _SceneTile extends ConsumerWidget {
+  const _SceneTile({
+    required this.scene,
+    required this.project,
+    required this.previousScene,
+    required this.allCharacters,
+    required this.busy,
+  });
 
   final Scene scene;
+  final Project project;
+  final Scene? previousScene;
+  final List<Character> allCharacters;
+  final bool busy;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final frameUrl = scene.finalFrameUrl?.isNotEmpty == true
+        ? scene.finalFrameUrl
+        : (scene.draftFrameUrl?.isNotEmpty == true
+              ? scene.draftFrameUrl
+              : null);
+    final hasFrame = frameUrl != null;
+
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       child: Padding(
@@ -424,6 +453,10 @@ class _SceneTile extends StatelessWidget {
                       ' (${scene.durationSec}s)',
                 ),
                 if (scene.isRecommendedShort) const _Chip(label: 'Short'),
+                if (scene.finalFrameUrl?.isNotEmpty == true)
+                  const _Chip(label: 'Final')
+                else if (scene.draftFrameUrl?.isNotEmpty == true)
+                  const _Chip(label: 'Draft'),
               ],
             ),
             if (scene.visualPrompt.isNotEmpty) ...[
@@ -435,9 +468,187 @@ class _SceneTile extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
               ),
             ],
+            if (hasFrame) ...[
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: Image.network(
+                    frameUrl,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => Container(
+                      color: theme.colorScheme.surfaceContainerHighest,
+                      alignment: Alignment.center,
+                      child: const Icon(Icons.broken_image_outlined),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: busy ? null : () => _frame(context, ref, 'draft'),
+                  icon: const Icon(Icons.image_outlined, size: 18),
+                  label: Text(scene.hasDraftFrame ? 'Redraft' : 'Draft frame'),
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: busy ? null : () => _frame(context, ref, 'final'),
+                  icon: const Icon(Icons.high_quality_outlined, size: 18),
+                  label: const Text('Final frame'),
+                ),
+                if (scene.hasDraftFrame)
+                  TextButton.icon(
+                    onPressed: busy ? null : () => _reprompt(context, ref),
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    label: const Text('Reprompt'),
+                  ),
+                const Spacer(),
+                _ApproveButton(
+                  approved: scene.sceneApproved,
+                  enabled: !busy && hasFrame,
+                  onPressed: () => _approve(context, ref),
+                ),
+              ],
+            ),
           ],
         ),
       ),
+    );
+  }
+
+  List<Character> _sceneCharacters() {
+    final ids = scene.characterIds.toSet();
+    return allCharacters.where((c) => ids.contains(c.id)).toList();
+  }
+
+  Future<void> _frame(
+    BuildContext context,
+    WidgetRef ref,
+    String tier, {
+    String? reprompt,
+  }) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .generateFrame(
+          scene: scene,
+          project: project,
+          tier: tier,
+          previousScene: previousScene,
+          characters: _sceneCharacters(),
+          repromptInstruction: reprompt,
+        );
+    if (!context.mounted) return;
+    switch (result) {
+      case Ok<Scene>():
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              tier == 'final' ? 'Final frame ready.' : 'Draft frame ready.',
+            ),
+          ),
+        );
+      case Err<Scene>(:final failure):
+        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
+  }
+
+  Future<void> _reprompt(BuildContext context, WidgetRef ref) async {
+    final instruction = await showDialog<String>(
+      context: context,
+      builder: (_) => const _RepromptDialog(),
+    );
+    if (instruction == null || instruction.trim().isEmpty) return;
+    if (!context.mounted) return;
+    await _frame(context, ref, 'draft', reprompt: instruction.trim());
+  }
+
+  Future<void> _approve(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .toggleSceneApproval(scene);
+    if (!context.mounted) return;
+    if (result case Err<Scene>(:final failure)) {
+      messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
+  }
+}
+
+class _ApproveButton extends StatelessWidget {
+  const _ApproveButton({
+    required this.approved,
+    required this.enabled,
+    required this.onPressed,
+  });
+
+  final bool approved;
+  final bool enabled;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = approved ? Icons.check_circle : Icons.check_circle_outline;
+    final label = approved ? 'Approved' : 'Approve';
+    if (approved) {
+      return FilledButton.icon(
+        onPressed: enabled ? onPressed : null,
+        icon: Icon(icon, size: 18),
+        label: Text(label),
+      );
+    }
+    return OutlinedButton.icon(
+      onPressed: enabled ? onPressed : null,
+      icon: Icon(icon, size: 18),
+      label: Text(label),
+    );
+  }
+}
+
+class _RepromptDialog extends StatefulWidget {
+  const _RepromptDialog();
+
+  @override
+  State<_RepromptDialog> createState() => _RepromptDialogState();
+}
+
+class _RepromptDialogState extends State<_RepromptDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Refine the draft'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLines: 3,
+        decoration: const InputDecoration(
+          hintText: 'e.g. warmer light, add a smiling moon',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text),
+          child: const Text('Regenerate'),
+        ),
+      ],
     );
   }
 }
