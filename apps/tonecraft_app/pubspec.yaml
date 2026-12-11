@@ -2,6 +2,7 @@ name: tonecraft_app
 description: ToneCraft — VKLabs agentic AI video studio (Flutter client for mobile, tablet, and future web).
 publish_to: none
 version: 0.1.0+1
+resolution: workspace
 
 environment:
   sdk: ^3.12.0

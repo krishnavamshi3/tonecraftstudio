@@ -2,6 +2,7 @@ name: tonecraft_domain
 description: Pure-Dart domain model for ToneCraft — entities, value objects, and repository ports that mirror the API contract. No Flutter, no infrastructure.
 version: 0.1.0
 publish_to: none
+resolution: workspace
 
 environment:
   sdk: ^3.12.0

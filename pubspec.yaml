@@ -1,0 +1,49 @@
+name: tonecraft_workspace
+description: >-
+  Root of the ToneCraft Dart pub workspace (Flutter client + shared pure-Dart
+  packages). Holds the Melos config and the single shared resolution; it ships
+  no code of its own.
+publish_to: none
+
+environment:
+  sdk: ^3.12.0
+
+# Dart native pub workspace (Dart >= 3.6 / Flutter >= 3.29). All members share one
+# lockfile; Melos 7+ drives them. Each member sets `resolution: workspace`.
+workspace:
+  - apps/tonecraft_app
+  - packages/tonecraft_core
+  - packages/tonecraft_domain
+
+dev_dependencies:
+  melos: ^8.1.0
+
+# Melos 7+ reads its config from here (the legacy melos.yaml is no longer used).
+melos:
+  scripts:
+    analyze:
+      description: Analyze all Dart packages.
+      exec:
+        command: dart analyze --fatal-infos
+        concurrency: 1
+
+    test:
+      description: Run tests in all packages that have them.
+      exec:
+        command: flutter test
+        concurrency: 1
+        failFast: false
+      packageFilters:
+        dirExists: test
+
+    format:
+      description: Format all Dart code.
+      run: dart format .
+
+    gen:
+      description: Run build_runner codegen where configured.
+      exec:
+        command: dart run build_runner build --delete-conflicting-outputs
+        concurrency: 1
+      packageFilters:
+        dependsOn: build_runner
