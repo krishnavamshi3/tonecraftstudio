@@ -55,7 +55,7 @@ void main() {
         accessResolved: true,
         accessAllowed: true,
       );
-      expect(r, '/vault');
+      expect(r, '/projects');
     });
 
     test('approved user on a normal route stays', () {

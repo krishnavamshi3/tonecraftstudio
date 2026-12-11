@@ -6,6 +6,7 @@ import '../../features/auth/presentation/access_denied_page.dart';
 import '../../features/auth/presentation/auth_providers.dart';
 import '../../features/auth/presentation/sign_in_page.dart';
 import '../../features/character_vault/presentation/character_vault_page.dart';
+import '../../features/project_studio/presentation/project_studio_page.dart';
 import '../../features/status/presentation/pages/status_page.dart';
 
 /// Central router with the auth + allowlist guard. The redirect decision is a
@@ -17,7 +18,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   ref.onDispose(refresh.dispose);
 
   return GoRouter(
-    initialLocation: CharacterVaultPage.routePath,
+    initialLocation: ProjectStudioPage.routePath,
     refreshListenable: refresh,
     redirect: (context, state) {
       final auth = ref.read(authStateProvider);
@@ -41,6 +42,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AccessDeniedPage.routePath,
         name: AccessDeniedPage.routeName,
         builder: (context, state) => const AccessDeniedPage(),
+      ),
+      GoRoute(
+        path: ProjectStudioPage.routePath,
+        name: ProjectStudioPage.routeName,
+        builder: (context, state) => const ProjectStudioPage(),
       ),
       GoRoute(
         path: CharacterVaultPage.routePath,

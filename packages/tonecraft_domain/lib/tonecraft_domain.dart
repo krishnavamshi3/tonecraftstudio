@@ -6,10 +6,14 @@ library;
 
 export 'src/entities/access.dart';
 export 'src/entities/allowed_user.dart';
+export 'src/entities/audio_asset.dart';
 export 'src/entities/auth_user.dart';
 export 'src/entities/character.dart';
+export 'src/entities/deliverables.dart';
+export 'src/entities/project.dart';
 export 'src/entities/studio_status.dart';
 export 'src/repositories/allowlist_repository.dart';
 export 'src/repositories/auth_repository.dart';
 export 'src/repositories/character_repository.dart';
+export 'src/repositories/project_repository.dart';
 export 'src/repositories/studio_repository.dart';

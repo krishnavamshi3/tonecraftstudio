@@ -64,6 +64,47 @@ class FakeCharacterRepository implements CharacterRepository {
   }
 }
 
+/// In-memory [ProjectRepository] that records writes.
+class FakeProjectRepository implements ProjectRepository {
+  final List<Project> created = [];
+  final List<Project> updated = [];
+  final List<String> deleted = [];
+
+  @override
+  Future<Result<Project>> createProject(Project project) async {
+    created.add(project);
+    return Result.ok(project);
+  }
+
+  @override
+  Future<Result<Project>> updateProject(Project project) async {
+    updated.add(project);
+    return Result.ok(project);
+  }
+
+  @override
+  Future<Result<void>> deleteProject(String id) async {
+    deleted.add(id);
+    return const Result.ok(null);
+  }
+
+  @override
+  Future<Result<Project>> getProject(String id) async {
+    for (final p in created) {
+      if (p.id == id) return Result.ok(p);
+    }
+    return const Result.err(NotFoundFailure('not found'));
+  }
+
+  @override
+  Future<Result<List<Project>>> listProjects(String ownerId) async =>
+      Result.ok(created.where((p) => p.ownerId == ownerId).toList());
+
+  @override
+  Stream<List<Project>> watchProjects(String ownerId) =>
+      Stream.value(created.where((p) => p.ownerId == ownerId).toList());
+}
+
 const tUser = AuthUser(
   uid: 'uid-1',
   email: 'creator@example.com',

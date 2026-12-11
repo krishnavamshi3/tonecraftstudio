@@ -8,9 +8,9 @@
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 0 — Foundation
-- **Overall completion:** ~34% (Phase 0 done; Phase 1 done — auth gate + Character Vault + backend generate + admin allowlist; Dirty-Dozen rules authored, emulator run deferred)
-- **Current focus:** Phase 1 complete bar the emulator rules run (Java 21 blocker). 15 Flutter + 24 pytest tests green.
-- **Next up:** Phase 2 — projects (create/list/get), audio upload + transcription, script ingestion.
+- **Overall completion:** ~40% (Phase 0 + 1 done; Phase 2 in progress — Projects CRUD client slice done)
+- **Current focus:** Phase 2 — Projects CRUD (Firestore-direct, full isValidProject shape) done; 25 Flutter + 24 pytest green. Next: transcription + script-generation backend, audio upload.
+- **Next up:** transcribe-song (function + Gemini two-step adapter), generate-script, audio upload (+ffprobe).
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
   2. **Functions emulator discovery times out** (`Cannot determine backend specification. Timeout after 10000`)
@@ -64,11 +64,11 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 7 | admin:allowlist (list/upsert/remove) | 1 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(backend done + tested; admin UI later)_ |
 | 7 | audio:upload (+ffprobe) | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 8 | audio:sample | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| 9 | projects:list | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| 10 | projects:create | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| 11 | projects:update | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| 12 | projects:delete | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| 13 | projects:local-media | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 9 | projects:list | 2 | ✅ | ➖ | ✅ | ✅ | ✅ | _(Firestore-direct + rules)_ |
+| 10 | projects:create | 2 | ✅ | ➖ | ✅ | ✅ | ✅ | _(Firestore-direct; full isValidProject shape)_ |
+| 11 | projects:update | 2 | 🟡 | ➖ | ✅ | ⬜ | 🟡 | _(repo+DTO done; edit UI later)_ |
+| 12 | projects:delete | 2 | ✅ | ➖ | ✅ | ✅ | ✅ |
+| 13 | projects:local-media | 2 | ➖ | ➖ | ➖ | ➖ | ➖ | _(superseded — local-FS recovery not needed with GCS/Firestore)_ |
 | 14 | project:analyze | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 15 | project:generate-script | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 16 | project:generate-song (Lyria) | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -98,6 +98,11 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (5)** — Phase 2 **Projects CRUD** (client): shared domain Project + Deliverables + AudioAsset
+  value objects and ProjectRepository port (mirrors isValidProject); Firestore-direct repo + DTO (full
+  create shape, update-key discipline, optional-enum omission so null never fails an enum rule), providers
+  (+newProjectId, projectProvider family), Project Studio page (list/create/delete, entry-method toggle)
+  as the new landing route; added NotFoundFailure to core. 25 Flutter tests green, analyze clean.
 - **2026-12-11 (4)** — Phase 1 **backend** done: server authorize gate (TokenVerifier + Allowlist ports →
   AuthorizeRequestUseCase; verify ID token + invite-only allowlist, admin short-circuit) and
   `characters_generate` function (ImageGeneration/ImageStorage/Ledger ports; ported legacy prompt +

@@ -60,6 +60,11 @@ final class ValidationFailure extends Failure {
   const ValidationFailure(super.message, {super.code, super.cause});
 }
 
+/// The requested resource does not exist.
+final class NotFoundFailure extends Failure {
+  const NotFoundFailure(super.message, {super.code, super.cause});
+}
+
 /// Anything not otherwise classified.
 final class UnexpectedFailure extends Failure {
   const UnexpectedFailure(super.message, {super.code, super.cause});

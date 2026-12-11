@@ -83,7 +83,7 @@ String? resolveAuthRedirect({
     return location == denied ? null : denied;
   }
 
-  // Allowed: bounce away from the gate screens.
-  if (location == signIn || location == denied) return '/vault';
+  // Allowed: bounce away from the gate screens to the studio home.
+  if (location == signIn || location == denied) return '/projects';
   return null;
 }

@@ -70,6 +70,16 @@ referenceImages,usedInProjects,updatedAt`.
 request `{ name, prompt, imageModel?, imageSize?, projectId? }` →
 response `{ referenceImageUrl, modelUsed, styleDna }`. The client then persists the character via Firestore.
 
+## Projects (Phase 2)
+
+**CRUD is Firestore-direct** (client ↔ `/projects/{id}`, enforced by `isValidProject`), not Functions.
+Create must send the full `hasAll` shape: `id, ownerId, title, concept, visualStyle, targetAge,
+castCharacterIds, audio (null ok), deliverables, approvedForGeneration, approvedAt (null ok), outputs ({}),
+sceneCount, createdAt, updatedAt`; optional `vocalMode / productionFlow / entryMethod / creditBudget /
+scriptText / transcriptText` only when set (a null would fail the enum rules). Scenes live in the
+`/projects/{id}/scenes` subcollection (Phase 3), not on the project doc. `local-media` (legacy #13) is
+superseded — it recovered assets from the local filesystem, irrelevant with GCS + Firestore.
+
 ## Admin — allowlist (Phase 1)
 
 `admin_allowlist` (Bearer ID token; **admin only** — verified via `authorize_admin`):
