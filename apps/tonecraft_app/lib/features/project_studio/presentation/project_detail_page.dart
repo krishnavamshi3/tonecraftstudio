@@ -163,6 +163,7 @@ class _Body extends ConsumerWidget {
           project: project,
           busy: busy,
           onRecommend: () => _recommendScenes(context, ref),
+          onBeatGrid: () => _buildLocalTimeline(context, ref),
         ),
         const SizedBox(height: 24),
         const Divider(),
@@ -187,6 +188,27 @@ class _Body extends ConsumerWidget {
         ref.invalidate(projectProvider(project.id));
         messenger.showSnackBar(
           SnackBar(content: Text('Planned ${value.length} scenes.')),
+        );
+      case Err<List<Scene>>(:final failure):
+        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
+  }
+
+  Future<void> _buildLocalTimeline(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final characters =
+        ref.read(charactersStreamProvider).valueOrNull ?? const [];
+    final result = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .buildLocalTimeline(project: project, characters: characters);
+    if (!context.mounted) return;
+    switch (result) {
+      case Ok<List<Scene>>(:final value):
+        ref.invalidate(projectProvider(project.id));
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text('Built a ${value.length}-scene free timeline.'),
+          ),
         );
       case Err<List<Scene>>(:final failure):
         messenger.showSnackBar(SnackBar(content: Text(failure.message)));
@@ -319,34 +341,42 @@ class _ScenesSection extends ConsumerWidget {
     required this.project,
     required this.busy,
     required this.onRecommend,
+    required this.onBeatGrid,
   });
 
   final Project project;
   final bool busy;
   final VoidCallback onRecommend;
+  final VoidCallback onBeatGrid;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scenesAsync = ref.watch(scenesStreamProvider(project.id));
-    final canRecommend = !busy && project.audio != null;
+    final hasScenes = scenesAsync.valueOrNull?.isNotEmpty == true;
+    final canPlan = !busy && project.audio != null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        Text('Scene timeline', style: theme.textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
-            Expanded(
-              child: Text('Scene timeline', style: theme.textTheme.titleMedium),
+            Tooltip(
+              message: 'Instant beat-grid from the track — 0 credits, no AI',
+              child: OutlinedButton.icon(
+                onPressed: canPlan ? onBeatGrid : null,
+                icon: const Icon(Icons.grid_view_outlined),
+                label: Text(hasScenes ? 'Rebuild free grid' : 'Free timeline'),
+              ),
             ),
             FilledButton.icon(
-              onPressed: canRecommend ? onRecommend : null,
+              onPressed: canPlan ? onRecommend : null,
               icon: const Icon(Icons.auto_awesome_outlined),
-              label: Text(
-                scenesAsync.valueOrNull?.isNotEmpty == true
-                    ? 'Re-plan'
-                    : 'Recommend scenes',
-              ),
+              label: Text(hasScenes ? 'Re-plan (AI)' : 'Recommend scenes'),
             ),
           ],
         ),

@@ -15,6 +15,7 @@ export 'src/entities/deliverables.dart';
 export 'src/entities/project.dart';
 export 'src/entities/project_output.dart';
 export 'src/entities/scene.dart';
+export 'src/entities/scene_beat_grid.dart';
 export 'src/entities/studio_status.dart';
 export 'src/repositories/allowlist_repository.dart';
 export 'src/repositories/assembly_repository.dart';

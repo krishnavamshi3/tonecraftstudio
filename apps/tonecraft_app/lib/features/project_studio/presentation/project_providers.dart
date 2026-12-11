@@ -455,6 +455,53 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     });
   }
 
+  /// Build a free, instant scene timeline locally (no AI, **0 credits**) from the
+  /// project's audio duration + cast, and persist it — the migrated equivalent
+  /// of the legacy "Build Local Beat-Grid Timeline". Overwrites the timeline.
+  Future<Result<List<Scene>>> buildLocalTimeline({
+    required Project project,
+    List<Character> characters = const [],
+  }) async {
+    final uid = ref.read(authStateProvider).valueOrNull?.uid;
+    if (uid == null) {
+      return const Result.err(AuthFailure('You must be signed in.'));
+    }
+    final audio = project.audio;
+    if (audio == null || audio.url.isEmpty) {
+      return const Result.err(
+        ValidationFailure(
+          'Add audio first — the beat grid chunks the track into scenes.',
+        ),
+      );
+    }
+    return _withState(() async {
+      final scenes = buildLocalBeatGrid(
+        projectId: project.id,
+        ownerId: uid,
+        durationSec: audio.durationSec,
+        concept: project.concept,
+        cast: _resolveCast(project, characters),
+        vocalMode: project.vocalMode?.wire ?? 'mixed',
+      );
+      final saved = await _scenes.replaceScenes(project.id, uid, scenes);
+      if (saved case Err<void>(:final failure)) {
+        return Result.err(failure);
+      }
+      await _repo.updateProject(project.copyWith(sceneCount: scenes.length));
+      return Result.ok(scenes);
+    });
+  }
+
+  /// Cast for the local grid: the project's chosen cast, or the first three
+  /// available characters as a fallback (mirrors the legacy `activeCast`).
+  List<Character> _resolveCast(Project project, List<Character> characters) {
+    if (characters.isEmpty) return const [];
+    final cast = characters
+        .where((c) => project.castCharacterIds.contains(c.id))
+        .toList();
+    return cast.isNotEmpty ? cast : characters.take(3).toList();
+  }
+
   /// Generate a starting keyframe for [scene] (draft = cheap preview, final =
   /// model/size-selected), then persist the URL + status onto the scene. A
   /// [repromptInstruction] refines the existing draft and bumps the history.

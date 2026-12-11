@@ -20,12 +20,14 @@
   of stretching edge-to-edge. The **responsive audit is done**: studio + vault grids flow columns by width
   (`maxCrossAxisExtent`, phone→wide desktop) instead of a fixed 1/2/3; create sheets are capped/centred;
   sign-in/access-denied/status already centre their content (sign-in verified live on web at 1280 + 375).
-  85 app tests + 126 pytest green; analyze clean. The **legacy deletion parity gate was run and did NOT
-  pass** (see the Phase 5 checklist audit): 18/23 legacy routes are resolved, but `analyze`'s non-AI local
-  beat-grid, `agent-direct` per-scene refinement, the `audio/sample` demo, and the characters/projects edit
-  UIs remain — so `legacy/web-ts/` is kept pending a port-or-descope decision. Also open in Phase 5:
-  `flutterfire configure` (needs a real project), load/observability. Deferred: live ffmpeg/Cloud Run
-  image, an in-app video player, Files-API/ffmpeg video-extension fallbacks.
+  The **legacy parity gate** ran and did not pass; we're **porting the gaps first**. Gap #1 is **done**:
+  the legacy non-AI "Build Local Beat-Grid Timeline" is now a pure Dart `buildLocalBeatGrid` + a "Free
+  timeline" button (0 credits, persists via the scene repo). Parity is 19/23; **3 gaps remain** —
+  `agent-direct` (per-scene agentic re-direction) and the characters/projects **edit UIs** (`audio/sample`
+  is droppable). 89 app tests + 13 domain (beat-grid) + 126 pytest green; analyze clean. `legacy/web-ts/`
+  stays until the gaps land. Also open in Phase 5: `flutterfire configure` (needs a real project),
+  load/observability. Deferred: live ffmpeg/Cloud Run image, an in-app video player, Files-API/ffmpeg
+  video-extension fallbacks.
 - **Next up:** the video client slice (per-scene generate + clip preview + status), then assembly (FFmpeg on Cloud Run) + exports.
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
@@ -65,12 +67,13 @@
 - [ ] Load/cost tests, observability, error budgets
 - [ ] **Delete `legacy/web-ts/`** once every capability is at parity and tested (the parity gate)
 
-### Legacy parity gate — audit (2026-12-11): **NOT PASSED**
-Mapped all 23 legacy `server.ts` API routes to migrated state. **18 of 23 resolved** (17 at parity +
-`local-media` superseded by GCS). **5 open**, so `legacy/web-ts/` is **kept** for now:
-- **`/api/projects/:id/analyze` (`local_grid`)** — legacy "Build Local Beat-Grid Timeline (0 credits,
-  instant)", a non-AI free fallback that lays scenes on audio beats. No migrated equivalent (we ported the
-  AI `recommend-scenes` only). Distinct capability, not superseded.
+### Legacy parity gate — audit (2026-12-11): **NOT PASSED** (closing the gaps)
+Mapped all 23 legacy `server.ts` API routes to migrated state. **19 of 23 resolved** (17 at parity +
+`local-media` superseded by GCS + `analyze`/local_grid now ported). **4 open**, so `legacy/web-ts/` is
+still **kept**:
+- ~~`/api/projects/:id/analyze` (`local_grid`)~~ — **DONE (2026-12-11)**: ported as a pure Dart
+  `buildLocalBeatGrid` + "Free timeline" button (0 credits, no AI); the AI mode is superseded by
+  recommend-scenes.
 - **`/api/projects/:id/agent-direct`** — per-scene agentic re-direction (refine one/all scenes with a
   custom instruction). No migrated equivalent. Distinct capability.
 - **`/api/audio/sample`** — server-only demo WAV generator (`isSample`), not wired in the legacy UI;
@@ -78,9 +81,9 @@ Mapped all 23 legacy `server.ts` API routes to migrated state. **18 of 23 resolv
 - **characters:update / projects:update edit UI** (matrix rows 4, 11) — Firestore-direct repos + DTOs
   exist and rules allow the writes, but there is no edit screen and no update-path tests. Planned work;
   legacy is the reference UI.
-Decision pending: either port the two distinct capabilities (local beat-grid + agent-direct) and finish
-the edit UIs, then delete; or consciously declare them out-of-scope for v1, reclassify as superseded, and
-delete. `audio/sample` is droppable either way. Not deleting until that call is made.
+Decision (2026-12-11): **port the gaps first**, then delete. Progress: local beat-grid ✅ done; remaining
+to port — `agent-direct`, characters/projects edit UIs. `audio/sample` is droppable. Not deleting until
+these land.
 
 ## Phase 0 checklist
 - [x] Clone + explore legacy app; map domain and backend surface
@@ -118,7 +121,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 11 | projects:update | 2 | 🟡 | ➖ | ✅ | ⬜ | 🟡 | _(repo+DTO done; edit UI later)_ |
 | 12 | projects:delete | 2 | ✅ | ➖ | ✅ | ✅ | ✅ |
 | 13 | projects:local-media | 2 | ➖ | ➖ | ➖ | ➖ | ➖ | _(superseded — local-FS recovery not needed with GCS/Firestore)_ |
-| 14 | project:analyze | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 14 | project:analyze | 3 | ➖ | ➖ | ✅ | ✅ | ✅ | _(local_grid "Free timeline" ported as a pure Dart `buildLocalBeatGrid` (0 credits, no AI) + a Scenes-section button that persists via the scene repo; 13 domain + 4 app tests. The AI `analyze` mode is superseded by recommend-scenes (row 19))_ |
 | 15 | project:generate-script | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(project detail page: Song lyrics / Story script buttons -> API -> persist scriptText; 27 Flutter green)_ |
 | 16 | project:generate-song (Lyria) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page "Generate song" -> attaches AudioAsset; clip 6 / full 12 credits; live keys deferred)_ |
 | 17 | project:generate-voiceover (TTS) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page "Voice-over" -> attaches AudioAsset; single 2 / multi 4 credits; live keys deferred)_ |
@@ -147,6 +150,13 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (27)** — Phase 5 parity gap #1 **ported: local beat-grid "Free timeline"** (the legacy
+  `/analyze` `local_grid`). Since it needs no AI/key, it migrated as a **pure Dart** `buildLocalBeatGrid`
+  (`tonecraft_domain`) — not a Function — that chunks the audio into 8–12s scenes with section/cast/
+  performance defaults (0 credits), persisted via the existing scene repo. New controller method
+  `buildLocalTimeline` + a "Free timeline / Rebuild free grid" button beside "Recommend scenes" on the
+  detail page. 13 domain + 4 app tests; analyze clean. Parity audit now 19/23; 3 gaps left (agent-direct,
+  2 edit UIs). `legacy/web-ts/` still kept.
 - **2026-12-11 (26)** — Phase 5 **legacy parity gate run — NOT passed** (analysis only; nothing deleted).
   Mapped all 23 `legacy/web-ts/server.ts` routes to migrated state: 18 resolved (17 at parity + local-media
   superseded by GCS), 5 open. Blockers: `/analyze` local beat-grid (non-AI 0-credit timeline), `/agent-direct`
