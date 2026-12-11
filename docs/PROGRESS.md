@@ -8,9 +8,9 @@
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 0 — Foundation
-- **Overall completion:** ~58% (Phase 0 + 1 done; Phase 2 backend complete + first client slice: project detail generates lyrics/script)
-- **Current focus:** Phase 2 — project detail page wires generate-script (lyrics/story) end to end (27 Flutter + 59 pytest green). Remaining Phase 2: audio upload UI (file picker -> Storage) + transcribe/song/voiceover client wiring, audio:sample.
-- **Next up:** audio upload slice (then transcribe/song/voiceover surface in detail page); then Phase 3 (AI director + frames).
+- **Overall completion:** ~61% (Phase 0 + 1 done; Phase 2 backend complete + client: script-gen and audio upload)
+- **Current focus:** Phase 2 — project detail page now also uploads audio (file picker -> Storage -> probe -> AudioAsset) (31 Flutter + 59 pytest green). Remaining Phase 2: transcribe/song/voiceover buttons in detail page, audio:sample, storage.rules per-owner tightening.
+- **Next up:** transcribe + song + voiceover client wiring in the detail page; then Phase 3 (AI director + frames).
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
   2. **Functions emulator discovery times out** (`Cannot determine backend specification. Timeout after 10000`)
@@ -62,7 +62,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 5 | characters:delete | 1 | ✅ | ➖ | ✅ | ✅ | ✅ |
 | 6 | characters:generate (AI) | 1 | ✅ | ✅ | ✅ | ✅ | ✅ | _(fn + Gemini adapter + ledger; live keys deferred)_ |
 | 7 | admin:allowlist (list/upsert/remove) | 1 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(backend done + tested; admin UI later)_ |
-| 7 | audio:upload (+ffprobe) | 2 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(audio_probe fn; client uploads to Storage direct; ffprobe live deferred)_ |
+| 7 | audio:upload (+ffprobe) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page: file picker -> Storage -> probe -> AudioAsset; ffprobe live + storage.rules per-owner tightening deferred)_ |
 | 8 | audio:sample | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 9 | projects:list | 2 | ✅ | ➖ | ✅ | ✅ | ✅ | _(Firestore-direct + rules)_ |
 | 10 | projects:create | 2 | ✅ | ➖ | ✅ | ✅ | ✅ | _(Firestore-direct; full isValidProject shape)_ |
@@ -98,6 +98,13 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (10)** — Phase 2 **audio upload** (client): project detail page gains an audio card.
+  File picker (file_picker) -> upload bytes to Firebase Storage (`audio/{ownerId}/{projectId}/{file}`)
+  -> probe via `audio_probe` (best-effort; attaches with durationSec 0 if ffprobe unavailable) ->
+  AudioAsset persisted onto the project. New domain ports AudioUploader + AudioProbeRepository (+ AudioMetadata),
+  FirebaseAudioUploader + ApiAudioProbeRepository adapters, providers, controller.uploadAudio. Added
+  firebase_storage ^14 + file_picker ^8. 31 Flutter green (4 new). analyze clean. (storage.rules per-owner
+  tightening + ffprobe live deferred.)
 - **2026-12-11 (9)** — Phase 2 **client slice**: project detail page. Tapping a project card opens
   `/projects/:id`; "Song lyrics" / "Story script" buttons call `generate_script` via
   ApiScriptGenerationRepository and persist the draft onto `project.scriptText`. New domain port

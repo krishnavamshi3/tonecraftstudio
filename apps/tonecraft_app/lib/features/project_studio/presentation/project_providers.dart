@@ -1,14 +1,18 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
 import '../../../core/di/core_providers.dart';
 import '../../auth/presentation/auth_providers.dart';
+import '../data/api_audio_probe_repository.dart';
 import '../data/api_script_generation_repository.dart';
+import '../data/firebase_audio_uploader.dart';
 import '../data/firestore_project_repository.dart';
 
 const _kDefaultVisualStyle = '3D Stop-Motion Felt Storybook';
@@ -23,6 +27,14 @@ final scriptGenerationRepositoryProvider = Provider<ScriptGenerationRepository>(
     return ApiScriptGenerationRepository(ref.watch(apiClientProvider));
   },
 );
+
+final audioUploaderProvider = Provider<AudioUploader>((ref) {
+  return FirebaseAudioUploader(FirebaseStorage.instance);
+});
+
+final audioProbeRepositoryProvider = Provider<AudioProbeRepository>((ref) {
+  return ApiAudioProbeRepository(ref.watch(apiClientProvider));
+});
 
 /// Live list of the signed-in owner's projects, newest first.
 final projectsStreamProvider = StreamProvider.autoDispose<List<Project>>((ref) {
@@ -53,6 +65,23 @@ String newProjectId() {
   return 'proj_$hex';
 }
 
+/// Generate a URL-safe audio asset id.
+String newAudioId() {
+  final rand = Random.secure();
+  final hex = List.generate(
+    5,
+    (_) => rand.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
+  return 'audio_$hex';
+}
+
+String _extForMime(String mimeType) {
+  if (mimeType.contains('wav')) return 'wav';
+  if (mimeType.contains('ogg')) return 'ogg';
+  if (mimeType.contains('mp4') || mimeType.contains('m4a')) return 'm4a';
+  return 'mp3';
+}
+
 /// Create / update / delete actions for the Project Studio.
 class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
   @override
@@ -61,6 +90,9 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
   ProjectRepository get _repo => ref.read(projectRepositoryProvider);
   ScriptGenerationRepository get _scriptGen =>
       ref.read(scriptGenerationRepositoryProvider);
+  AudioUploader get _audioUploader => ref.read(audioUploaderProvider);
+  AudioProbeRepository get _audioProbe =>
+      ref.read(audioProbeRepositoryProvider);
 
   /// Create a new project from the minimum a creator supplies; the rest falls
   /// back to studio defaults (matching the legacy POST /api/projects shape).
@@ -127,6 +159,70 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         Err<GeneratedScript>(:final failure) => Result.err(failure),
       };
     });
+  }
+
+  /// Upload a picked audio file to Storage, probe its metadata (best-effort),
+  /// and attach the resulting [AudioAsset] to [project].
+  Future<Result<Project>> uploadAudio({
+    required Project project,
+    required Uint8List bytes,
+    required String originalName,
+    required String mimeType,
+  }) async {
+    return _withState(() async {
+      final audioId = newAudioId();
+      final filename = '$audioId.${_extForMime(mimeType)}';
+
+      final uploaded = await _audioUploader.upload(
+        bytes: bytes,
+        ownerId: project.ownerId,
+        projectId: project.id,
+        filename: filename,
+        contentType: mimeType,
+      );
+
+      return switch (uploaded) {
+        Err<String>(:final failure) => Result.err(failure),
+        Ok<String>(:final value) => await _attachAudio(
+          project: project,
+          audioId: audioId,
+          filename: filename,
+          originalName: originalName,
+          url: value,
+          mimeType: mimeType,
+        ),
+      };
+    });
+  }
+
+  Future<Result<Project>> _attachAudio({
+    required Project project,
+    required String audioId,
+    required String filename,
+    required String originalName,
+    required String url,
+    required String mimeType,
+  }) async {
+    // Probe is best-effort: if ffprobe is unavailable the asset still attaches
+    // (durationSec 0 until a later probe fills it in).
+    final probed = await _audioProbe.probe(url: url, mimeType: mimeType);
+    final meta = switch (probed) {
+      Ok<AudioMetadata>(:final value) => value,
+      Err<AudioMetadata>() => AudioMetadata(durationSec: 0, mimeType: mimeType),
+    };
+
+    final asset = AudioAsset(
+      id: audioId,
+      filename: filename,
+      originalName: originalName,
+      url: url,
+      durationSec: meta.durationSec,
+      mimeType: meta.mimeType,
+      sampleRate: meta.sampleRate,
+      channels: meta.channels,
+      isSample: false,
+    );
+    return _repo.updateProject(project.copyWith(audio: asset));
   }
 
   Future<Result<void>> delete(String id) {

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
@@ -135,6 +137,51 @@ class FakeScriptGenerationRepository implements ScriptGenerationRepository {
             docType: docType,
             modelUsed: 'gemini-fake',
             creditsUsed: 1,
+          ),
+        );
+  }
+}
+
+/// In-memory [AudioUploader] that records uploads and returns a fake URL.
+class FakeAudioUploader implements AudioUploader {
+  FakeAudioUploader({this.result});
+
+  Result<String>? result;
+  final List<String> uploadedPaths = [];
+  Uint8List? lastBytes;
+
+  @override
+  Future<Result<String>> upload({
+    required Uint8List bytes,
+    required String ownerId,
+    required String projectId,
+    required String filename,
+    required String contentType,
+  }) async {
+    lastBytes = bytes;
+    uploadedPaths.add('audio/$ownerId/$projectId/$filename');
+    return result ?? Result.ok('https://fake.store/$projectId/$filename');
+  }
+}
+
+/// In-memory [AudioProbeRepository].
+class FakeAudioProbeRepository implements AudioProbeRepository {
+  FakeAudioProbeRepository({this.result});
+
+  Result<AudioMetadata>? result;
+
+  @override
+  Future<Result<AudioMetadata>> probe({
+    required String url,
+    String? mimeType,
+  }) async {
+    return result ??
+        Result.ok(
+          AudioMetadata(
+            durationSec: 42,
+            mimeType: mimeType ?? 'audio/mpeg',
+            sampleRate: 44100,
+            channels: 2,
           ),
         );
   }

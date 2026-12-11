@@ -18,8 +18,9 @@ class FirestoreProjectRepository implements ProjectRepository {
   List<Project> _mapDocs(
     Iterable<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
   ) {
-    final list =
-        docs.map((d) => ProjectDto.fromFirestore(d.id, d.data())).toList();
+    final list = docs
+        .map((d) => ProjectDto.fromFirestore(d.id, d.data()))
+        .toList();
     list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return list;
   }
@@ -96,10 +97,16 @@ class FirestoreProjectRepository implements ProjectRepository {
 
   Failure _map(FirebaseException e) {
     if (e.code == 'permission-denied') {
-      return PermissionFailure('You do not have access to this project.',
-          code: e.code, cause: e);
+      return PermissionFailure(
+        'You do not have access to this project.',
+        code: e.code,
+        cause: e,
+      );
     }
-    return ServerFailure(e.message ?? 'Project store error.',
-        code: e.code, cause: e);
+    return ServerFailure(
+      e.message ?? 'Project store error.',
+      code: e.code,
+      cause: e,
+    );
   }
 }

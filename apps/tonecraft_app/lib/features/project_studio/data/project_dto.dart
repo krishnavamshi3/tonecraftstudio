@@ -20,11 +20,14 @@ class ProjectDto {
       visualStyle: data['visualStyle'] as String? ?? '',
       targetAge: data['targetAge'] as String? ?? '',
       vocalMode: VocalMode.fromWire(data['vocalMode'] as String?),
-      productionFlow: ProductionFlow.fromWire(data['productionFlow'] as String?),
+      productionFlow: ProductionFlow.fromWire(
+        data['productionFlow'] as String?,
+      ),
       entryMethod: EntryMethod.fromWire(data['entryMethod'] as String?),
-      castCharacterIds: (data['castCharacterIds'] as List?)
-              ?.whereType<String>()
-              .toList(growable: false) ??
+      castCharacterIds:
+          (data['castCharacterIds'] as List?)?.whereType<String>().toList(
+            growable: false,
+          ) ??
           const [],
       creditBudget: (data['creditBudget'] as num?)?.toDouble(),
       scriptText: data['scriptText'] as String?,
@@ -87,7 +90,9 @@ class ProjectDto {
 
   static void _putOptional(Map<String, dynamic> map, Project p) {
     if (p.vocalMode != null) map['vocalMode'] = p.vocalMode!.wire;
-    if (p.productionFlow != null) map['productionFlow'] = p.productionFlow!.wire;
+    if (p.productionFlow != null) {
+      map['productionFlow'] = p.productionFlow!.wire;
+    }
     if (p.entryMethod != null) map['entryMethod'] = p.entryMethod!.wire;
     if (p.creditBudget != null) map['creditBudget'] = p.creditBudget;
     if (p.scriptText != null) map['scriptText'] = p.scriptText;
