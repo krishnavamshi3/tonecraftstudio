@@ -210,4 +210,40 @@ void main() {
       expect(decoded.agentMemory?.version, 2);
     });
   });
+
+  group('ProjectDto outputs', () {
+    const output = ProjectOutput(
+      url: 'https://store/outputs/long16x9.mp4',
+      filename: 'long16x9.mp4',
+      durationSec: 24,
+      mode: '16:9 YouTube Long Master',
+      renderedAt: '2026-12-11T00:00:00Z',
+    );
+
+    test('empty outputs serialize to an empty map (rules require present)', () {
+      final map = ProjectDto.toCreateMap(_project(), 'uid-1');
+      expect(map['outputs'], isA<Map<String, dynamic>>());
+      expect((map['outputs'] as Map).isEmpty, isTrue);
+    });
+
+    test('writes only produced slots (hasOnly long16x9/short9x16)', () {
+      final map = ProjectDto.toUpdateMap(
+        _project().copyWith(outputs: const ProjectOutputs(long16x9: output)),
+      );
+      final outputs = map['outputs'] as Map<String, dynamic>;
+      expect(outputs.keys, ['long16x9']);
+      expect((outputs['long16x9'] as Map)['durationSec'], 24);
+    });
+
+    test('round-trips through fromFirestore', () {
+      final map = ProjectDto.toCreateMap(
+        _project().copyWith(outputs: const ProjectOutputs(short9x16: output)),
+        'uid-1',
+      );
+      final decoded = ProjectDto.fromFirestore('proj_abc123', map);
+      expect(decoded.outputs.long16x9, isNull);
+      expect(decoded.outputs.short9x16?.url, output.url);
+      expect(decoded.outputs.short9x16?.mode, '16:9 YouTube Long Master');
+    });
+  });
 }

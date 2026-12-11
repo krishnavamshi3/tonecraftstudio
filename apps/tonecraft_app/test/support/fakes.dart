@@ -436,6 +436,61 @@ class FakeVideoGenerationRepository implements VideoGenerationRepository {
   }
 }
 
+/// In-memory [AssemblyRepository].
+class FakeAssemblyRepository implements AssemblyRepository {
+  FakeAssemblyRepository({this.result});
+
+  Result<AssembledVideo>? result;
+  final List<String> formats = [];
+  int lastSceneCount = 0;
+  int lastCharacterCount = 0;
+  bool lastBurnSubtitles = false;
+  bool lastUpscale1080p = false;
+  bool lastAllowAnimaticFallback = false;
+  String? lastShortsMode;
+  String? lastAudioUrl;
+
+  @override
+  Future<Result<AssembledVideo>> assemble({
+    required String projectId,
+    required String projectTitle,
+    required String audioUrl,
+    required String aspectRatio,
+    required List<Scene> scenes,
+    List<Character> characters = const [],
+    bool burnSubtitles = false,
+    bool upscale1080p = false,
+    bool allowAnimaticFallback = false,
+    String shortsMode = 'reframe_highlights',
+  }) async {
+    formats.add(aspectRatio);
+    lastSceneCount = scenes.length;
+    lastCharacterCount = characters.length;
+    lastBurnSubtitles = burnSubtitles;
+    lastUpscale1080p = upscale1080p;
+    lastAllowAnimaticFallback = allowAnimaticFallback;
+    lastShortsMode = shortsMode;
+    lastAudioUrl = audioUrl;
+    final tall = aspectRatio == '9:16';
+    return result ??
+        Result.ok(
+          AssembledVideo(
+            format: aspectRatio,
+            mode: tall
+                ? 'Native 9:16 AI Shorts Master'
+                : '16:9 YouTube Long Master',
+            url:
+                'https://fake.store/outputs/${tall ? "short9x16" : "long16x9"}.mp4',
+            filename: '${tall ? "short9x16" : "long16x9"}.mp4',
+            durationSec: 24,
+            sceneCount: scenes.length,
+            renderedAt: '2026-12-11T00:00:00Z',
+            isAnimaticPreview: allowAnimaticFallback,
+          ),
+        );
+  }
+}
+
 /// A planning-only scene (no ownerId/projectId — as the director returns it).
 Scene fakeScene({required String id, required int index}) => Scene(
   id: id,

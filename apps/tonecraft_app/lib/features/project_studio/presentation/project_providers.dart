@@ -10,6 +10,7 @@ import 'package:tonecraft_domain/tonecraft_domain.dart';
 
 import '../../../core/di/core_providers.dart';
 import '../../auth/presentation/auth_providers.dart';
+import '../data/api_assembly_repository.dart';
 import '../data/api_audio_generation_repository.dart';
 import '../data/api_audio_probe_repository.dart';
 import '../data/api_frame_generation_repository.dart';
@@ -73,6 +74,10 @@ final videoGenerationRepositoryProvider = Provider<VideoGenerationRepository>((
   ref,
 ) {
   return ApiVideoGenerationRepository(ref.watch(apiClientProvider));
+});
+
+final assemblyRepositoryProvider = Provider<AssemblyRepository>((ref) {
+  return ApiAssemblyRepository(ref.watch(apiClientProvider));
 });
 
 /// Live scene timeline for a project, ordered by index.
@@ -151,6 +156,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       ref.read(frameGenerationRepositoryProvider);
   VideoGenerationRepository get _videoGen =>
       ref.read(videoGenerationRepositoryProvider);
+  AssemblyRepository get _assembly => ref.read(assemblyRepositoryProvider);
 
   /// Create a new project from the minimum a creator supplies; the rest falls
   /// back to studio defaults (matching the legacy POST /api/projects shape).
@@ -527,6 +533,62 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
               status16x9: 'ready',
             );
       return _scenes.updateScene(updated);
+    });
+  }
+
+  /// Assemble the approved scene clips + master audio into one finished MP4 for
+  /// [aspectRatio] ('16:9' or '9:16'), then persist the export onto the project's
+  /// matching `outputs` slot. Deliverable flags (subtitles, upscale, Shorts mode)
+  /// come from the project; [allowAnimaticFallback] lets scenes without a clip
+  /// render as a 0-credit storyboard still.
+  Future<Result<Project>> assembleVideo({
+    required Project project,
+    required List<Scene> scenes,
+    required String aspectRatio,
+    List<Character> characters = const [],
+    bool allowAnimaticFallback = false,
+  }) async {
+    final audio = project.audio;
+    if (audio == null || audio.url.isEmpty) {
+      return const Result.err(
+        ValidationFailure('Add audio before assembling a video.'),
+      );
+    }
+    if (scenes.isEmpty) {
+      return const Result.err(
+        ValidationFailure('Plan a scene timeline before assembling.'),
+      );
+    }
+    return _withState(() async {
+      final res = await _assembly.assemble(
+        projectId: project.id,
+        projectTitle: project.title,
+        audioUrl: audio.url,
+        aspectRatio: aspectRatio,
+        scenes: scenes,
+        characters: characters,
+        burnSubtitles: project.deliverables.burnSubtitles,
+        upscale1080p: project.deliverables.upscaleTo1080pWithFfmpeg,
+        allowAnimaticFallback: allowAnimaticFallback,
+        shortsMode: project.deliverables.shortsMode.wire,
+      );
+      if (res case Err<AssembledVideo>(:final failure)) {
+        return Result.err(failure);
+      }
+      final out = (res as Ok<AssembledVideo>).value;
+      final output = ProjectOutput(
+        url: out.url,
+        filename: out.filename,
+        durationSec: out.durationSec,
+        mode: out.mode,
+        renderedAt: out.renderedAt,
+        isAnimaticPreview: out.isAnimaticPreview,
+      );
+      return _repo.updateProject(
+        project.copyWith(
+          outputs: project.outputs.withOutput(aspectRatio, output),
+        ),
+      );
     });
   }
 

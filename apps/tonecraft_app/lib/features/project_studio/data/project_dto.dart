@@ -42,6 +42,9 @@ class ProjectDto {
       agentMemory: _memoryFromMap(
         (data['agentMemory'] as Map?)?.cast<String, dynamic>(),
       ),
+      outputs: _outputsFromMap(
+        (data['outputs'] as Map?)?.cast<String, dynamic>(),
+      ),
       createdAt: _ts(data['createdAt']),
       updatedAt: _ts(data['updatedAt']),
     );
@@ -62,7 +65,7 @@ class ProjectDto {
       'deliverables': _deliverablesToMap(p.deliverables),
       'approvedForGeneration': p.approvedForGeneration,
       'approvedAt': p.approvedAt,
-      'outputs': const <String, dynamic>{},
+      'outputs': _outputsToMap(p.outputs),
       'sceneCount': p.sceneCount,
       'createdAt': FieldValue.serverTimestamp(),
       'updatedAt': FieldValue.serverTimestamp(),
@@ -84,6 +87,7 @@ class ProjectDto {
       'deliverables': _deliverablesToMap(p.deliverables),
       'approvedForGeneration': p.approvedForGeneration,
       'approvedAt': p.approvedAt,
+      'outputs': _outputsToMap(p.outputs),
       'sceneCount': p.sceneCount,
       'updatedAt': FieldValue.serverTimestamp(),
     };
@@ -129,6 +133,52 @@ class ProjectDto {
       userDirectives: m['userDirectives'] as String? ?? '',
       sceneContinuityLog: m['sceneContinuityLog'] as String? ?? '',
       version: (m['version'] as num?)?.toInt() ?? 1,
+    );
+  }
+
+  /// Exports map for the project doc. Keys are limited to `long16x9` +
+  /// `short9x16` (firestore.rules `outputs`); only produced slots are written.
+  static Map<String, dynamic> _outputsToMap(ProjectOutputs o) {
+    final map = <String, dynamic>{};
+    if (o.long16x9 != null) map['long16x9'] = _outputToMap(o.long16x9!);
+    if (o.short9x16 != null) map['short9x16'] = _outputToMap(o.short9x16!);
+    return map;
+  }
+
+  static Map<String, dynamic> _outputToMap(ProjectOutput o) {
+    return {
+      'url': o.url,
+      'filename': o.filename,
+      'durationSec': o.durationSec,
+      'mode': o.mode,
+      'renderedAt': o.renderedAt,
+      'isAnimaticPreview': o.isAnimaticPreview,
+    };
+  }
+
+  static ProjectOutputs _outputsFromMap(Map<String, dynamic>? o) {
+    if (o == null) return const ProjectOutputs();
+    return ProjectOutputs(
+      long16x9: _outputFromMap(
+        (o['long16x9'] as Map?)?.cast<String, dynamic>(),
+      ),
+      short9x16: _outputFromMap(
+        (o['short9x16'] as Map?)?.cast<String, dynamic>(),
+      ),
+    );
+  }
+
+  static ProjectOutput? _outputFromMap(Map<String, dynamic>? o) {
+    if (o == null) return null;
+    final url = o['url'] as String?;
+    if (url == null || url.isEmpty) return null;
+    return ProjectOutput(
+      url: url,
+      filename: o['filename'] as String? ?? url.split('/').last,
+      durationSec: (o['durationSec'] as num?)?.toInt() ?? 0,
+      mode: o['mode'] as String? ?? '',
+      renderedAt: o['renderedAt'] as String? ?? '',
+      isAnimaticPreview: o['isAnimaticPreview'] as bool? ?? false,
     );
   }
 

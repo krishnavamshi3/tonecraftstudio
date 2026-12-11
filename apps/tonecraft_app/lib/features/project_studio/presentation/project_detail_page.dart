@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
@@ -159,6 +160,10 @@ class _Body extends ConsumerWidget {
           busy: busy,
           onRecommend: () => _recommendScenes(context, ref),
         ),
+        const SizedBox(height: 24),
+        const Divider(),
+        const SizedBox(height: 12),
+        _ExportSection(project: project, busy: busy),
       ],
     );
   }
@@ -896,6 +901,181 @@ class _RepromptDialogState extends State<_RepromptDialog> {
           child: const Text('Regenerate'),
         ),
       ],
+    );
+  }
+}
+
+/// Final export: assemble the approved scene clips + master audio into one MP4
+/// per aspect ratio, with an optional 0-credit animatic fallback for scenes that
+/// have no clip yet. Produced files are listed from `project.outputs`.
+class _ExportSection extends ConsumerStatefulWidget {
+  const _ExportSection({required this.project, required this.busy});
+
+  final Project project;
+  final bool busy;
+
+  @override
+  ConsumerState<_ExportSection> createState() => _ExportSectionState();
+}
+
+class _ExportSectionState extends ConsumerState<_ExportSection> {
+  bool _allowAnimatic = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final project = widget.project;
+    final busy = widget.busy;
+    final scenesAsync = ref.watch(scenesStreamProvider(project.id));
+    final scenes = scenesAsync.valueOrNull ?? const <Scene>[];
+    final deliverables = project.deliverables;
+
+    final hasScenes = scenes.isNotEmpty;
+    final hasAudio = project.audio != null;
+    final canExport = !busy && hasScenes && hasAudio;
+    final outputs = project.outputs;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Export', style: theme.textTheme.titleMedium),
+        const SizedBox(height: 4),
+        Text(
+          'Stitch the scene clips and the song into a finished video. '
+          'FFmpeg assembly runs on the render server.',
+          style: theme.textTheme.bodySmall,
+        ),
+        if (!hasAudio || !hasScenes)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              !hasAudio
+                  ? 'Add audio before exporting.'
+                  : 'Plan a scene timeline before exporting.',
+              style: theme.textTheme.bodySmall,
+            ),
+          ),
+        const SizedBox(height: 8),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          value: _allowAnimatic,
+          onChanged: busy ? null : (v) => setState(() => _allowAnimatic = v),
+          title: const Text('Allow synced animatic preview'),
+          subtitle: const Text(
+            'Scenes without a clip render as a storyboard still (0 credits).',
+          ),
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            if (deliverables.generate16x9)
+              FilledButton.icon(
+                onPressed: canExport ? () => _assemble(context, '16:9') : null,
+                icon: const Icon(Icons.movie_outlined, size: 18),
+                label: Text(
+                  outputs.long16x9 == null ? 'Export 16:9' : 'Re-export 16:9',
+                ),
+              ),
+            if (deliverables.generate9x16)
+              FilledButton.tonalIcon(
+                onPressed: canExport ? () => _assemble(context, '9:16') : null,
+                icon: const Icon(Icons.smartphone_outlined, size: 18),
+                label: Text(
+                  outputs.short9x16 == null
+                      ? 'Export 9:16 Short'
+                      : 'Re-export 9:16',
+                ),
+              ),
+          ],
+        ),
+        if (!outputs.isEmpty) ...[
+          const SizedBox(height: 12),
+          if (outputs.long16x9 != null)
+            _OutputCard(output: outputs.long16x9!, label: '16:9 YouTube'),
+          if (outputs.short9x16 != null)
+            _OutputCard(output: outputs.short9x16!, label: '9:16 Short'),
+        ],
+      ],
+    );
+  }
+
+  List<Character> _sceneCharacters(List<Scene> scenes) {
+    final all = ref.read(charactersStreamProvider).valueOrNull ?? const [];
+    final ids = {for (final s in scenes) ...s.characterIds};
+    return all.where((c) => ids.contains(c.id)).toList();
+  }
+
+  Future<void> _assemble(BuildContext context, String aspectRatio) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final scenes =
+        ref.read(scenesStreamProvider(widget.project.id)).valueOrNull ??
+        const <Scene>[];
+    final result = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .assembleVideo(
+          project: widget.project,
+          scenes: scenes,
+          aspectRatio: aspectRatio,
+          characters: _sceneCharacters(scenes),
+          allowAnimaticFallback: _allowAnimatic,
+        );
+    if (!context.mounted) return;
+    switch (result) {
+      case Ok<Project>():
+        ref.invalidate(projectProvider(widget.project.id));
+        messenger.showSnackBar(
+          SnackBar(content: Text('$aspectRatio video ready.')),
+        );
+      case Err<Project>(:final failure):
+        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
+  }
+}
+
+class _OutputCard extends StatelessWidget {
+  const _OutputCard({required this.output, required this.label});
+
+  final ProjectOutput output;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: ListTile(
+        leading: Icon(
+          output.isAnimaticPreview
+              ? Icons.auto_stories_outlined
+              : Icons.ondemand_video_outlined,
+        ),
+        title: Text(label, style: theme.textTheme.titleSmall),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(output.mode, style: theme.textTheme.bodySmall),
+            Text(
+              '${output.durationSec}s · ${output.filename}',
+              style: theme.textTheme.bodySmall,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+        isThreeLine: true,
+        trailing: IconButton(
+          tooltip: 'Copy link',
+          icon: const Icon(Icons.copy_outlined),
+          onPressed: () {
+            Clipboard.setData(ClipboardData(text: output.url));
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Export link copied.')),
+            );
+          },
+        ),
+      ),
     );
   }
 }

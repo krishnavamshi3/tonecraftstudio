@@ -2,6 +2,7 @@ import 'package:equatable/equatable.dart';
 
 import 'audio_asset.dart';
 import 'deliverables.dart';
+import 'project_output.dart';
 import 'scene.dart';
 
 /// Whether the song's vocals are offscreen, sung by on-screen characters, or mixed.
@@ -82,6 +83,7 @@ class Project extends Equatable {
     this.audio,
     this.approvedAt,
     this.agentMemory,
+    this.outputs = const ProjectOutputs(),
   });
 
   final String id;
@@ -103,6 +105,7 @@ class Project extends Equatable {
   final String? approvedAt;
   final int sceneCount;
   final ProjectMemory? agentMemory;
+  final ProjectOutputs outputs;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -126,6 +129,7 @@ class Project extends Equatable {
     String? approvedAt,
     int? sceneCount,
     ProjectMemory? agentMemory,
+    ProjectOutputs? outputs,
     DateTime? updatedAt,
   }) {
     return Project(
@@ -149,6 +153,7 @@ class Project extends Equatable {
       approvedAt: approvedAt ?? this.approvedAt,
       sceneCount: sceneCount ?? this.sceneCount,
       agentMemory: agentMemory ?? this.agentMemory,
+      outputs: outputs ?? this.outputs,
       createdAt: createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -175,6 +180,7 @@ class Project extends Equatable {
     approvedAt,
     sceneCount,
     agentMemory,
+    outputs,
     createdAt,
     updatedAt,
   ];
