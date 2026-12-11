@@ -20,6 +20,7 @@ from tonecraft.interface.audio_handler import (
 )
 from tonecraft.interface.auth import bearer_token
 from tonecraft.interface.characters_handler import handle_characters_generate
+from tonecraft.interface.scenes_handler import handle_recommend_scenes
 from tonecraft.interface.scripts_handler import handle_generate_script
 from tonecraft.interface.status_handler import handle_status
 from tonecraft.interface.transcription_handler import handle_transcribe_song
@@ -197,5 +198,28 @@ def generate_voiceover(req: https_fn.Request) -> https_fn.Response:
     )
 
 
-# Future functions (characters_list, project_recommend_scenes, ...) are added here,
+@https_fn.on_request()
+def recommend_scenes(req: https_fn.Request) -> https_fn.Response:
+    """POST recommend_scenes — AI director scene timeline (docs/API_CONTRACT.md).
+
+    Body: { productionFlow, audio: { url, mimeType, durationSec }, scriptText?,
+    transcriptText?, concept?, visualStyle?, targetAge?, vocalMode?,
+    castCharacterIds?, characters?, title?, agentModel?, projectId? }.
+    """
+    if req.method != "POST":
+        return https_fn.Response(
+            json.dumps({"error": "Method not allowed.", "code": "validation_error"}),
+            status=405,
+            mimetype="application/json",
+        )
+    body = req.get_json(silent=True) or {}
+    code, payload = handle_recommend_scenes(
+        build_container(), bearer_token(req.headers), body
+    )
+    return https_fn.Response(
+        json.dumps(payload), status=code, mimetype="application/json"
+    )
+
+
+# Future functions (characters_list, generate_frame, ...) are added here,
 # each delegating to a handler that verifies the Firebase ID token + allowlist.

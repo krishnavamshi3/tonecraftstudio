@@ -16,6 +16,7 @@ from .application.auth.authorize_request_use_case import AuthorizeRequestUseCase
 from .application.characters.generate_character_image_use_case import (
     GenerateCharacterImageUseCase,
 )
+from .application.scenes.recommend_scenes_use_case import RecommendScenesUseCase
 from .application.scripts.generate_script_use_case import GenerateScriptUseCase
 from .application.status.get_status_use_case import GetStatusUseCase
 from .application.transcription.transcribe_song_use_case import (
@@ -24,6 +25,7 @@ from .application.transcription.transcribe_song_use_case import (
 from .domain.ports import (
     ImageGenerationPort,
     MusicGenerationPort,
+    SceneDirectorPort,
     TextGenerationPort,
     TranscriptionPort,
     VoiceoverPort,
@@ -31,6 +33,9 @@ from .domain.ports import (
 from .infrastructure.ai.gemini.client import GeminiClient
 from .infrastructure.ai.gemini.image_adapter import GeminiImageAdapter
 from .infrastructure.ai.gemini.lyria_adapter import GeminiLyriaAdapter
+from .infrastructure.ai.gemini.scene_director_adapter import (
+    GeminiSceneDirectorAdapter,
+)
 from .infrastructure.ai.gemini.text_adapter import GeminiTextAdapter
 from .infrastructure.ai.gemini.transcription_adapter import (
     GeminiTranscriptionAdapter,
@@ -73,6 +78,9 @@ class Container:
         )
         self._registry.register(
             "voiceover", "gemini-tts", lambda cfg: GeminiTtsAdapter(self._gemini)
+        )
+        self._registry.register(
+            "director", "gemini", lambda cfg: GeminiSceneDirectorAdapter(self._gemini)
         )
 
         self._admin_email = os.environ.get("STUDIO_ADMIN_EMAIL", "")
@@ -128,6 +136,10 @@ class Container:
         return GenerateVoiceoverUseCase(
             voiceover, self._audio_storage, self._audio_probe, self._ledger
         )
+
+    def recommend_scenes_use_case(self) -> RecommendScenesUseCase:
+        director: SceneDirectorPort = self._registry.resolve("director", "gemini")
+        return RecommendScenesUseCase(director, self._media_fetch, self._ledger)
 
 
 def build_container() -> Container:

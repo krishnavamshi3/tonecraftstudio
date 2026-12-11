@@ -16,6 +16,7 @@ from .entities.audio import AudioMetadata, GeneratedAudio
 from .entities.authenticated_user import AccessGrant, AuthenticatedUser
 from .entities.ledger import LedgerEntry
 from .entities.media import FetchedMedia, GeneratedImage
+from .entities.scene import RawSceneRecommendation
 from .entities.studio_status import StudioModels
 from .entities.transcript import RawTranscription
 
@@ -117,6 +118,24 @@ class TextGenerationPort(ABC):
 
     @abstractmethod
     def generate(self, prompt: str, model: str) -> str: ...
+
+
+@dataclass(frozen=True)
+class SceneDirectorRequest:
+    """A scene-timeline planning request. `audio` is attached inline for models
+    without a timestamped transcript (e.g. a Lyria song or TTS voice-over)."""
+
+    prompt: str
+    model: str
+    audio: FetchedMedia | None = None
+
+
+class SceneDirectorPort(ABC):
+    """Plans an audio-synced scene timeline (structured JSON) and returns it as
+    provider-agnostic domain types."""
+
+    @abstractmethod
+    def recommend(self, request: SceneDirectorRequest) -> RawSceneRecommendation: ...
 
 
 class AudioProbePort(ABC):

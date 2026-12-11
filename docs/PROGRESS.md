@@ -7,10 +7,10 @@
 
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
-- **Current phase:** Phase 0 — Foundation
-- **Overall completion:** ~66% (Phase 0 + 1 done; Phase 2 all AI capabilities wired client + backend)
-- **Current focus:** Phase 2 essentially complete — the project detail page drives script, audio upload, transcription, song and voice-over end to end (37 Flutter + 59 pytest green); storage.rules now enforces per-owner isolation (+10 rule tests, emulator-deferred). Remaining Phase 2 odds and ends: audio:sample, live-key/emulator testing.
-- **Next up:** Phase 3 — scene recommendation (AI director) + frame generation.
+- **Current phase:** Phase 3 — AI Director & Frames (in progress)
+- **Overall completion:** ~69% (Phase 0–2 done; Phase 3 started — scene recommendation backend)
+- **Current focus:** Phase 3 — `recommend_scenes` (AI director) backend complete (77 pytest green): pure scene normalization (contiguous 0..total timeline, duration clamping, section/lip-sync/singer resolution, chorus reuse) + ProjectMemory + Gemini structured-output adapter. Remaining Phase 3: client wiring for scenes, starting-frame generation (draft+final), timeline review gate.
+- **Next up:** starting-frame generation (ImageGenerationPort) backend; then the scenes/timeline client slice.
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
   2. **Functions emulator discovery times out** (`Cannot determine backend specification. Timeout after 10000`)
@@ -29,7 +29,7 @@
 | 0 | Foundation: docs, agentic setup, monorepo + skeletons, reference slice | ✅ done |
 | 1 | Auth, allowlist/admin, Character Vault, rules + Dirty‑Dozen tests | ✅ done (rules run deferred) |
 | 2 | Projects, audio, scripts, song/voiceover, transcription | ⬜ pending |
-| 3 | AI Director (analyze/recommend/direct), starting frames, timeline review | ⬜ pending |
+| 3 | AI Director (analyze/recommend/direct), starting frames, timeline review | 🟡 in progress |
 | 4 | Video generation, Shorts, FFmpeg assembly/exports, ledger + estimates | ⬜ pending |
 | 5 | Web target, hardening, **delete legacy/web-ts** at parity | ⬜ pending |
 
@@ -74,7 +74,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 16 | project:generate-song (Lyria) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page "Generate song" -> attaches AudioAsset; clip 6 / full 12 credits; live keys deferred)_ |
 | 17 | project:generate-voiceover (TTS) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page "Voice-over" -> attaches AudioAsset; single 2 / multi 4 credits; live keys deferred)_ |
 | 18 | project:transcribe-song | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page "Transcribe audio" -> persists transcriptText; live keys deferred)_ |
-| 19 | project:recommend-scenes | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 19 | project:recommend-scenes | 3 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(fn + Gemini director adapter; pure normalization tested — contiguity, clamping, section/lip/singer/reuse; client UI later)_ |
 | 20 | project:agent-direct | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 21 | project:generate-frame | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 22 | project:generate-scene (video) | 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -98,6 +98,16 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (13)** — Phase 3 **recommend-scenes** (backend): the AI director. Scene domain
+  (SectionType/LipSyncIntensity enums, RawScene, ScenePlan mirroring firestore.rules isValidScene,
+  ProjectMemory, SceneRecommendationResult). SceneDirectorPort + Gemini structured-output adapter
+  (16k tokens, JSON schema; attaches audio inline when transcript < 30 chars via MediaFetchPort) + fake.
+  Pure, verbatim-ported normalization: contiguous 0..totalDuration partition, duration clamp (15s, or
+  10s when extendPreviousScene), section/lip-sync/singer resolution, offscreen-singer clearing, chorus
+  reuse (songs only), last-scene gap close; + resolve_total_duration/suggested_scene_count/planner
+  (hydrogen default, neon on request) + ProjectMemory seeding. Bills agent_credits(planner,'all')
+  (hydrogen 2 / neon 4). Handler + recommend_scenes function + container wiring. 77 pytest green (18 new),
+  ruff + mypy clean. (Live keys deferred.)
 - **2026-12-11 (12)** — Security: **storage.rules per-owner isolation**. Replaced the Phase-0
   authenticated-only baseline with default-deny + ownership isolation for client audio uploads
   (`audio/{uid}/**`) + upload hygiene (audio/* MIME, <50 MB). Generated media (Admin SDK, public URL)

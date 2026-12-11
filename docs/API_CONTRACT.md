@@ -103,6 +103,22 @@ The client uploads the audio file straight to Cloud Storage, then calls these (a
   `{ audio: { url, mimeType, durationSec }, modelUsed, creditsUsed }`. TTS; single=2 / multi=4 credits.
   `voiceName` ∈ {Kore, Puck, Zephyr, Charon, Fenrir} (defaults to Kore).
 
+## AI Director — recommend scenes (Phase 3)
+
+`recommend_scenes` (Bearer ID token):
+- request `{ productionFlow: 'song_lyrics'|'story_voiceover', audio: { url, mimeType, durationSec },
+  scriptText?, transcriptText?, concept?, visualStyle?, targetAge?, vocalMode?, castCharacterIds?,
+  characters?: [{ id, name, role, styleDna }], title?, agentModel?, projectId? }`
+- response `{ scenes: [ScenePlan], agentMemory: { worldBible, characterContinuity, storyArcSummary,
+  userDirectives, sceneContinuityLog, version }, modelUsed, creditsUsed }`
+
+Partitions `0..totalDuration` (`max(6, round(durationSec||32))`) into contiguous, non-overlapping
+scenes (duration 3–15s, ≤10s when `extendPreviousScene`), resolves section/lip-sync/singer and chorus
+reuse, and seeds the director memory. `ScenePlan` carries the planning fields of firestore.rules
+`isValidScene` (the client adds `ownerId`/`projectId`/timestamps on write). Planner model is
+`gemini-4-hydrogen` (or `gemini-4-neon` when requested); bills 2 / 4 credits. Audio is attached inline
+to the model when `transcriptText` is shorter than 30 chars.
+
 ## Transcription (Phase 2)
 
 `transcribe_song` (Bearer ID token):
