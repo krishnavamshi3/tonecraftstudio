@@ -119,6 +119,21 @@ reuse, and seeds the director memory. `ScenePlan` carries the planning fields of
 `gemini-4-hydrogen` (or `gemini-4-neon` when requested); bills 2 / 4 credits. Audio is attached inline
 to the model when `transcriptText` is shorter than 30 chars.
 
+## Starting-frame generation (Phase 3)
+
+`generate_frame` (Bearer ID token):
+- request `{ tier?: 'draft'|'final', scene: ScenePlan, previousScene?: ScenePlan,
+  aspectRatio?: '16:9'|'9:16', imageModel?, imageSize?, repromptInstruction?,
+  useCurrentFrameAsBase?, visualStyle?, projectTitle?, agentMemory?,
+  characters?: [{ id, name, role, styleDna, referenceImages: [url] }], projectId? }`
+- response `{ frameUrl, tier, modelUsed, imageSize, creditsUsed }`
+
+Generates a single starting keyframe. Draft tier is cheap and 1K (credits: lite 2 / pro 3 / nano 4);
+final tier honors `imageModel`/`imageSize` on resolution-capable models (e.g. pro 2K = 7). Attaches up
+to 5 reference images in order — the current frame (when `useCurrentFrameAsBase`), up to 4 locked
+character sheets, and the previous scene's keyframe — for character + continuity locking. `ffmpeg`
+640px draft compaction is deferred.
+
 ## Transcription (Phase 2)
 
 `transcribe_song` (Bearer ID token):

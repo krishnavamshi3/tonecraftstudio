@@ -4,6 +4,8 @@ Prompt/params ported from legacy /api/characters/generate."""
 
 from __future__ import annotations
 
+import base64
+
 from ....domain.entities.media import GeneratedImage
 from ....domain.ports import ImageGenerationPort, ImageGenerationRequest
 from .client import GeminiClient
@@ -24,9 +26,20 @@ class GeminiImageAdapter(ImageGenerationPort):
         ):
             image_config["imageSize"] = request.image_size
 
+        parts: list[dict[str, object]] = [
+            {
+                "inlineData": {
+                    "mimeType": ref.mime_type,
+                    "data": base64.b64encode(ref.data).decode("ascii"),
+                }
+            }
+            for ref in request.reference_images
+        ]
+        parts.append({"text": request.prompt})
+
         response = sdk.models.generate_content(  # type: ignore[attr-defined]
             model=request.model,
-            contents={"parts": [{"text": request.prompt}]},
+            contents={"parts": parts},
             config={"imageConfig": image_config},
         )
 
@@ -41,8 +54,6 @@ class GeminiImageAdapter(ImageGenerationPort):
                 if inline and getattr(inline, "data", None):
                     data = inline.data
                     if isinstance(data, str):
-                        import base64
-
                         data = base64.b64decode(data)
                     return GeneratedImage(
                         data=data,

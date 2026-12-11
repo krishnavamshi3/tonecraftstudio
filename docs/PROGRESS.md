@@ -8,9 +8,9 @@
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 3 — AI Director & Frames (in progress)
-- **Overall completion:** ~69% (Phase 0–2 done; Phase 3 started — scene recommendation backend)
-- **Current focus:** Phase 3 — `recommend_scenes` (AI director) backend complete (77 pytest green): pure scene normalization (contiguous 0..total timeline, duration clamping, section/lip-sync/singer resolution, chorus reuse) + ProjectMemory + Gemini structured-output adapter. Remaining Phase 3: client wiring for scenes, starting-frame generation (draft+final), timeline review gate.
-- **Next up:** starting-frame generation (ImageGenerationPort) backend; then the scenes/timeline client slice.
+- **Overall completion:** ~72% (Phase 0–2 done; Phase 3 — scene recommendation + starting-frame backends done)
+- **Current focus:** Phase 3 — `recommend_scenes` + `generate_frame` backends complete (87 pytest green). Frames: draft (cheap) + final (model/size-selected) starting keyframes with multimodal references (base frame, up to 4 character sheets, previous keyframe) + reprompt. Remaining Phase 3: scenes/timeline client slice (recommender UI + per-scene review gate + frame buttons), ffmpeg 640px draft compaction.
+- **Next up:** the scenes/timeline Flutter slice; then Phase 4 (video, assembly, exports).
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
   2. **Functions emulator discovery times out** (`Cannot determine backend specification. Timeout after 10000`)
@@ -76,7 +76,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 18 | project:transcribe-song | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page "Transcribe audio" -> persists transcriptText; live keys deferred)_ |
 | 19 | project:recommend-scenes | 3 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(fn + Gemini director adapter; pure normalization tested — contiguity, clamping, section/lip/singer/reuse; client UI later)_ |
 | 20 | project:agent-direct | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| 21 | project:generate-frame | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 21 | project:generate-frame | 3 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(fn; draft 2 / final by model+size; char-sheet + prev-frame refs + reprompt; ffmpeg 640px draft + client UI later)_ |
 | 22 | project:generate-scene (video) | 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 23 | project:assemble (ffmpeg) | 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 24 | ledger | 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -98,6 +98,14 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (14)** — Phase 3 **generate-frame** (backend): scene starting-keyframe generator. Draft
+  (cheap: lite 2 / pro 3 / nano 4 credits, 1K) + final (model+size: e.g. pro 2K = 7) tiers via the
+  ImageGenerationPort (extended with multimodal `reference_images`). Assembles up to 5 reference images —
+  current frame (reprompt base), up to 4 locked character sheets, previous-scene keyframe — with the
+  matching reference notes, plus worldBible/singer/camera/reprompt prompt lines (ported verbatim).
+  select_frame_model/select_frame_size/frame_credits helpers. GenerateFrameUseCase + handler +
+  generate_frame function + container wiring. 87 pytest green (10 new). ruff + mypy clean. (ffmpeg 640px
+  draft compaction + live keys deferred.)
 - **2026-12-11 (13)** — Phase 3 **recommend-scenes** (backend): the AI director. Scene domain
   (SectionType/LipSyncIntensity enums, RawScene, ScenePlan mirroring firestore.rules isValidScene,
   ProjectMemory, SceneRecommendationResult). SceneDirectorPort + Gemini structured-output adapter

@@ -81,6 +81,9 @@ class ImageGenerationRequest:
     model: str
     aspect_ratio: str = "1:1"
     image_size: str | None = None
+    # Optional multimodal reference images (base frame, character sheets, prior
+    # keyframe) attached before the text prompt — used by frame generation.
+    reference_images: tuple[FetchedMedia, ...] = ()
 
 
 class ImageGenerationPort(ABC):

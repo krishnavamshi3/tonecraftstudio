@@ -85,6 +85,44 @@ def usd_for_credits(credits: int) -> float:
     return round(credits * USD_PER_CREDIT, 2)
 
 
+# Low-res draft starting-frame credits per image model (legacy draftCredits).
+_DRAFT_FRAME_CREDITS: dict[str, int] = {
+    "gemini-3.1-flash-lite-image": 2,
+    "gemini-3-pro-image": 3,
+    "gemini-nano-banana-3": 4,
+}
+
+
+def select_frame_model(requested_model: str | None, tier: str) -> str:
+    """Pick the image model for a starting frame (draft vs final defaults)."""
+    if requested_model in _IMAGE_MODELS:
+        return requested_model  # type: ignore[return-value]
+    return DEFAULT_DRAFT_IMAGE_MODEL if tier == "draft" else DEFAULT_IMAGE_MODEL
+
+
+def select_frame_size(model: str, tier: str, requested_size: str | None) -> str:
+    """Draft frames are always 1K; final frames honor the requested size only on
+    resolution-capable models."""
+    if tier == "draft":
+        return "1K"
+    if model in _RESOLUTION_MODELS and requested_size in _SIZES:
+        return requested_size  # type: ignore[return-value]
+    return DEFAULT_IMAGE_SIZE
+
+
+def draft_frame_credits(model: str) -> int:
+    return _DRAFT_FRAME_CREDITS.get(model, _DRAFT_FRAME_CREDITS[DEFAULT_DRAFT_IMAGE_MODEL])
+
+
+def image_credits(model: str, size: str) -> int:
+    profile = _IMAGE_CREDITS.get(model, _IMAGE_CREDITS[DEFAULT_IMAGE_MODEL])
+    return profile.get(size, profile["1K"])
+
+
+def frame_credits(model: str, tier: str, size: str) -> int:
+    return draft_frame_credits(model) if tier == "draft" else image_credits(model, size)
+
+
 # Agent (director/LLM) models — credits per batch vs per single scene
 # (legacy models.ts `creditsPerBatch` / `creditsPerScene`).
 _AGENT_MODELS: dict[str, dict[str, int]] = {

@@ -16,6 +16,7 @@ from .application.auth.authorize_request_use_case import AuthorizeRequestUseCase
 from .application.characters.generate_character_image_use_case import (
     GenerateCharacterImageUseCase,
 )
+from .application.frames.generate_frame_use_case import GenerateFrameUseCase
 from .application.scenes.recommend_scenes_use_case import RecommendScenesUseCase
 from .application.scripts.generate_script_use_case import GenerateScriptUseCase
 from .application.status.get_status_use_case import GetStatusUseCase
@@ -140,6 +141,12 @@ class Container:
     def recommend_scenes_use_case(self) -> RecommendScenesUseCase:
         director: SceneDirectorPort = self._registry.resolve("director", "gemini")
         return RecommendScenesUseCase(director, self._media_fetch, self._ledger)
+
+    def generate_frame_use_case(self) -> GenerateFrameUseCase:
+        image: ImageGenerationPort = self._registry.resolve("image", "gemini")
+        return GenerateFrameUseCase(
+            image, self._storage, self._media_fetch, self._ledger
+        )
 
 
 def build_container() -> Container:
