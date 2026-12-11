@@ -32,6 +32,9 @@ firestore-debug.log
 ui-debug.log
 .runtimeconfig.json
 
+# --- Security rules tests (Node harness) ---
+infra/firebase/test/node_modules/
+
 # --- Legacy TS app (reference only; not built) ---
 legacy/web-ts/node_modules/
 legacy/web-ts/dist/
