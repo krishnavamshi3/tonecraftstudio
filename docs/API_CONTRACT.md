@@ -134,6 +134,25 @@ to 5 reference images in order — the current frame (when `useCurrentFrameAsBas
 character sheets, and the previous scene's keyframe — for character + continuity locking. `ffmpeg`
 640px draft compaction is deferred.
 
+## Per-scene video generation (Phase 4)
+
+`generate_scene` (Bearer ID token):
+- request `{ scene: ScenePlan, previousScene?: ScenePlan, aspectRatio?: '16:9'|'9:16',
+  resolution?: '360p'|'720p'|'1080p'|'4k', videoModel?, visualStyle?, projectTitle?,
+  agentMemory?, characters?: [{ id, name, role, styleDna, lipSyncStyle, referenceImages: [url] }],
+  projectId? }`
+- response `{ clipUrl, interactionId, extendedFromPrevious, creditsUsed, durationSec,
+  modelUsed, resolutionUsed }`
+
+Renders a single scene clip with `gemini-omni-1.2-flash`, locking the scene's approved
+starting keyframe (final > draft) as the first frame and attaching character reference
+sheets. Performance direction follows `lipSyncIntensity` (reaction-only / off-screen action /
+gentle hum / full singing). When `scene.extendPreviousScene` and index > 1, it chains a
+seamless continuation from `previousScene.videoInteractionId{16x9,9x16}` — if that id is
+missing it asks the creator to render the previous scene first. Duration clamps to 3–10s on
+an extension turn, 3–15s fresh. Credits = duration × per-sec (360p 2 / 720p 4 / 1080p 7 /
+4k 12). The Files-API upload + FFmpeg last-frame extension fallbacks are deferred.
+
 ## Transcription (Phase 2)
 
 `transcribe_song` (Bearer ID token):

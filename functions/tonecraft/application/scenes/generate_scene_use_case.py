@@ -1,0 +1,350 @@
+"""Generate a per-scene video clip (gemini-omni), from the approved starting
+keyframe, with character references, lip-sync performance direction, and
+seamless multi-turn extension of the previous scene.
+Ported from legacy POST /api/projects/:id/generate-scene.
+
+The legacy Files-API upload + FFmpeg last-frame extension fallbacks are deferred
+(they need ffmpeg + the Files API); native previous_interaction_id chaining is
+ported. When an extension has no previous interaction id, we ask the creator to
+render the previous scene first (matching the legacy guard)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from ...domain.entities.authenticated_user import AuthenticatedUser
+from ...domain.entities.ledger import LedgerEntry
+from ...domain.entities.media import FetchedMedia
+from ...domain.failures import ProviderFailure, ValidationFailure
+from ...domain.ports import (
+    LedgerPort,
+    MediaFetchPort,
+    VideoGenerationPort,
+    VideoGenerationRequest,
+    VideoStoragePort,
+)
+from ...domain.result import Err, Ok, Result
+from ...infrastructure.ai.models import (
+    clamp_video_duration,
+    select_video_model,
+    select_video_resolution,
+    usd_for_credits,
+    video_credits,
+)
+
+_DEFAULT_STYLE = "3D Stop-Motion Felt Storybook"
+
+
+@dataclass(frozen=True)
+class SceneCharacter:
+    id: str
+    name: str
+    role: str
+    style_dna: str = ""
+    lip_sync_style: str = ""
+    reference_image_url: str = ""
+
+
+@dataclass(frozen=True)
+class GenerateSceneRequest:
+    scene_id: str
+    scene_index: int
+    visual_prompt: str
+    lyrics: str = ""
+    camera_motion: str = ""
+    ideation_notes: str = ""
+    lip_sync_intensity: str = "action_response"
+    character_ids: tuple[str, ...] = ()
+    singing_character_id: str | None = None
+    extend_previous_scene: bool = False
+    duration_sec: float = 8
+    draft_frame_url: str | None = None
+    final_frame_url: str | None = None
+    aspect_ratio: str = "16:9"  # '16:9' | '9:16'
+    resolution: str | None = None
+    video_model: str | None = None
+    visual_style: str = _DEFAULT_STYLE
+    project_title: str = "Nursery Rhyme Project"
+    world_bible: str | None = None
+    characters: tuple[SceneCharacter, ...] = ()
+    # Previous-scene interaction ids for seamless extension (aspect-specific).
+    prev_interaction_id_16x9: str | None = None
+    prev_interaction_id_9x16: str | None = None
+    project_id: str | None = None
+
+
+@dataclass(frozen=True)
+class SceneVideoResult:
+    clip_url: str
+    interaction_id: str | None
+    extended_from_previous: bool
+    credits_used: int
+    duration_sec: int
+    model_used: str
+    resolution_used: str
+
+    def to_contract(self) -> dict[str, object]:
+        return {
+            "clipUrl": self.clip_url,
+            "interactionId": self.interaction_id,
+            "extendedFromPrevious": self.extended_from_previous,
+            "creditsUsed": self.credits_used,
+            "durationSec": self.duration_sec,
+            "modelUsed": self.model_used,
+            "resolutionUsed": self.resolution_used,
+        }
+
+
+def scene_characters(request: GenerateSceneRequest) -> list[SceneCharacter]:
+    return [c for c in request.characters if c.id in request.character_ids]
+
+
+def _singer(request: GenerateSceneRequest) -> SceneCharacter | None:
+    if not request.singing_character_id:
+        return None
+    for c in scene_characters(request):
+        if c.id == request.singing_character_id:
+            return c
+    return None
+
+
+def performance_instruction(
+    request: GenerateSceneRequest, singer: SceneCharacter | None, duration: int
+) -> str:
+    chars = scene_characters(request)
+    names = ", ".join(c.name for c in chars) or "The characters"
+    notes = " ".join(
+        f"{c.name}: {c.lip_sync_style}" for c in chars if c.lip_sync_style
+    )
+    lip = request.lip_sync_intensity
+    if lip == "reaction_only":
+        return (
+            f"Instrumental musical segment (no singing on camera). {names} move "
+            "playfully, smile, and sway gently to the beat without mouthing words."
+        )
+    if lip == "action_response" or singer is None:
+        return (
+            "OFF-SCREEN SINGER — DO NOT lip-sync or move character mouths as if "
+            "singing. The song is sung by an off-screen vocalist/narrator. Instead, "
+            f"{names} physically act out, gesture, play, and respond expressively to "
+            f'the rhyme lyrics over {duration} seconds: "{request.lyrics}". {notes}'
+        ).strip()
+    if lip == "gentle_hum":
+        return (
+            f"{singer.name} gently sings/hums along with warm smiles and rhythmic "
+            f'sway to the lyrics over {duration} seconds: "{request.lyrics}", while '
+            f"other characters perform actions and respond playfully to the rhyme. "
+            f"{singer.lip_sync_style}"
+        ).strip()
+    return (
+        f"{singer.name} clearly sings and lip-syncs naturally on-camera to the exact "
+        f'nursery rhyme lyrics over {duration} seconds: "{request.lyrics}", while '
+        "other characters perform supportive actions and respond expressively to the "
+        f"rhyme. {singer.lip_sync_style}"
+    ).strip()
+
+
+def _framing(aspect_ratio: str) -> str:
+    if aspect_ratio == "9:16":
+        return (
+            "Vertical 9:16 YouTube Shorts framing: keep the featured character(s) and "
+            "main action centered in the middle third with headroom for mobile UI."
+        )
+    return "Widescreen 16:9 YouTube cinema framing with balanced storybook staging."
+
+
+def build_scene_prompt(
+    request: GenerateSceneRequest,
+    *,
+    mode: str,  # 'extension' | 'fresh'
+    ref_notes: list[str],
+    perf: str,
+    duration: int,
+) -> str:
+    style = request.visual_style or _DEFAULT_STYLE
+    if mode == "extension":
+        head = (
+            f"SEAMLESS CONTINUOUS VIDEO EXTENSION ({duration} seconds) continuing "
+            "directly from the exact last frame, lighting, character positions, and "
+            f"momentum of the previous scene without any jump cut. Art Style: {style}."
+        )
+    else:
+        head = (
+            f"Children's nursery rhyme animation clip ({duration} seconds). "
+            f"Art Style: {style}."
+        )
+    lines = [head]
+    if request.world_bible:
+        lines.append(f"World Bible Continuity: {request.world_bible[:350]}")
+    if ref_notes:
+        lines.append("Strict Visual References:\n" + "\n".join(ref_notes))
+    lines.append(f"Scene Action: {request.visual_prompt}")
+    if request.ideation_notes.strip():
+        lines.append(f"Creator Direction Notes: {request.ideation_notes.strip()}")
+    lines.append(f"Character Performance & Vocals: {perf}")
+    lines.append(f"Camera Direction: {request.camera_motion}. {_framing(request.aspect_ratio)}")
+    lines.append(
+        "Consistent lighting, smooth 24fps animation, child-friendly joyful "
+        "expression, no on-screen text or watermarks."
+    )
+    return "\n\n".join(lines)
+
+
+class GenerateSceneUseCase:
+    def __init__(
+        self,
+        video: VideoGenerationPort,
+        storage: VideoStoragePort,
+        media_fetch: MediaFetchPort,
+        ledger: LedgerPort,
+    ) -> None:
+        self._video = video
+        self._storage = storage
+        self._media = media_fetch
+        self._ledger = ledger
+
+    def execute(
+        self, request: GenerateSceneRequest, user: AuthenticatedUser
+    ) -> Result[SceneVideoResult]:
+        if not request.scene_id.strip():
+            return Err(
+                ValidationFailure("Scene payload is required to generate a clip.")
+            )
+
+        model = select_video_model(request.video_model)
+        resolution = select_video_resolution(request.resolution)
+        is_extension = request.extend_previous_scene and request.scene_index > 1
+        duration = clamp_video_duration(
+            request.duration_sec, is_extension=is_extension
+        )
+
+        prev_id = (
+            request.prev_interaction_id_9x16
+            if request.aspect_ratio == "9:16"
+            else request.prev_interaction_id_16x9
+        )
+        if is_extension and not prev_id:
+            return Err(
+                ValidationFailure(
+                    f"Scene {request.scene_index} extends the previous scene — "
+                    f"generate Scene {request.scene_index - 1}'s clip first, or turn "
+                    "off Extend Previous Scene."
+                )
+            )
+
+        singer = _singer(request)
+        perf = performance_instruction(request, singer, duration)
+
+        if is_extension:
+            refs, notes = self._references(request, max_parts=4, max_per_char=1)
+            prompt = build_scene_prompt(
+                request, mode="extension", ref_notes=notes, perf=perf, duration=duration
+            )
+        else:
+            refs, notes = self._fresh_references(request)
+            prompt = build_scene_prompt(
+                request, mode="fresh", ref_notes=notes, perf=perf, duration=duration
+            )
+
+        try:
+            video = self._video.generate(
+                VideoGenerationRequest(
+                    prompt=prompt,
+                    model=model,
+                    aspect_ratio=request.aspect_ratio,
+                    duration_sec=duration,
+                    resolution=resolution,
+                    reference_media=tuple(refs),
+                    previous_interaction_id=prev_id if is_extension else None,
+                )
+            )
+        except Exception:  # noqa: BLE001 - map provider error to domain failure
+            return Err(ProviderFailure("Video model did not return a scene clip."))
+
+        ratio_slug = "9x16" if request.aspect_ratio == "9:16" else "16x9"
+        url = self._storage.save_video(
+            video.data, video.mime_type, prefix=f"scene_{ratio_slug}"
+        )
+        credits = video_credits(resolution, duration)
+
+        ext_label = " (Extended from prev)" if is_extension else ""
+        self._ledger.append(
+            LedgerEntry(
+                owner_id=user.uid,
+                project_id=request.project_id or "project",
+                project_title=request.project_title,
+                action=(
+                    f"Scene {request.scene_index}{ext_label} "
+                    f"({request.aspect_ratio} · {duration}s · {resolution})"
+                ),
+                model=f"{model} ({resolution})",
+                credits=credits,
+                estimated_usd=usd_for_credits(credits),
+            )
+        )
+
+        return Ok(
+            SceneVideoResult(
+                clip_url=url,
+                interaction_id=video.interaction_id,
+                extended_from_previous=is_extension,
+                credits_used=credits,
+                duration_sec=duration,
+                model_used=model,
+                resolution_used=resolution,
+            )
+        )
+
+    def _fresh_references(
+        self, request: GenerateSceneRequest
+    ) -> tuple[list[FetchedMedia], list[str]]:
+        refs: list[FetchedMedia] = []
+        notes: list[str] = []
+        start = request.final_frame_url or request.draft_frame_url or ""
+        if start:
+            media = self._fetch(start)
+            if media is not None:
+                refs.append(media)
+                notes.append(
+                    f"Reference image {len(refs)} is the APPROVED STARTING KEYFRAME "
+                    f"of Scene {request.scene_index}. Begin frame 1 matching this exact "
+                    "composition, character positions, outfits, background, and "
+                    "lighting, then animate smoothly forward."
+                )
+        more, more_notes = self._references(
+            request, max_parts=6, max_per_char=2, start_count=len(refs)
+        )
+        return refs + more, notes + more_notes
+
+    def _references(
+        self,
+        request: GenerateSceneRequest,
+        *,
+        max_parts: int,
+        max_per_char: int,
+        start_count: int = 0,
+    ) -> tuple[list[FetchedMedia], list[str]]:
+        refs: list[FetchedMedia] = []
+        notes: list[str] = []
+        count = start_count
+        for ch in scene_characters(request):
+            if not ch.reference_image_url or count >= max_parts:
+                continue
+            media = self._fetch(ch.reference_image_url)
+            if media is None:
+                continue
+            refs.append(media)
+            count += 1
+            notes.append(
+                f"Reference image {count} is {ch.name} ({ch.role}): "
+                f"{ch.style_dna[:160]}"
+            )
+            if max_per_char <= 1:
+                continue
+        return refs, notes
+
+    def _fetch(self, url: str) -> FetchedMedia | None:
+        try:
+            return self._media.fetch(url)
+        except Exception:  # noqa: BLE001 - references are best-effort
+            return None

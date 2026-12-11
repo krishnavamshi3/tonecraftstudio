@@ -17,6 +17,7 @@ from .application.characters.generate_character_image_use_case import (
     GenerateCharacterImageUseCase,
 )
 from .application.frames.generate_frame_use_case import GenerateFrameUseCase
+from .application.scenes.generate_scene_use_case import GenerateSceneUseCase
 from .application.scenes.recommend_scenes_use_case import RecommendScenesUseCase
 from .application.scripts.generate_script_use_case import GenerateScriptUseCase
 from .application.status.get_status_use_case import GetStatusUseCase
@@ -29,6 +30,7 @@ from .domain.ports import (
     SceneDirectorPort,
     TextGenerationPort,
     TranscriptionPort,
+    VideoGenerationPort,
     VoiceoverPort,
 )
 from .infrastructure.ai.gemini.client import GeminiClient
@@ -42,6 +44,7 @@ from .infrastructure.ai.gemini.transcription_adapter import (
     GeminiTranscriptionAdapter,
 )
 from .infrastructure.ai.gemini.tts_adapter import GeminiTtsAdapter
+from .infrastructure.ai.gemini.video_adapter import GeminiOmniVideoAdapter
 from .infrastructure.ai.registry import AiProviderRegistry
 from .infrastructure.auth.firebase_token_verifier import FirebaseTokenVerifier
 from .infrastructure.auth.firestore_allowlist import FirestoreAllowlist
@@ -53,6 +56,7 @@ from .infrastructure.media.gcs_media_fetch import GcsMediaFetch
 from .infrastructure.persistence.firestore_ledger import FirestoreLedger
 from .infrastructure.storage.gcs_audio_storage import GcsAudioStorage
 from .infrastructure.storage.gcs_image_storage import GcsImageStorage
+from .infrastructure.storage.gcs_video_storage import GcsVideoStorage
 
 
 class Container:
@@ -83,6 +87,9 @@ class Container:
         self._registry.register(
             "director", "gemini", lambda cfg: GeminiSceneDirectorAdapter(self._gemini)
         )
+        self._registry.register(
+            "video", "gemini", lambda cfg: GeminiOmniVideoAdapter(self._gemini)
+        )
 
         self._admin_email = os.environ.get("STUDIO_ADMIN_EMAIL", "")
         self._verifier = FirebaseTokenVerifier()
@@ -90,6 +97,7 @@ class Container:
         self._allowlist_admin = FirestoreAllowlistAdmin()
         self._storage = GcsImageStorage()
         self._audio_storage = GcsAudioStorage()
+        self._video_storage = GcsVideoStorage()
         self._media_fetch = GcsMediaFetch()
         self._audio_probe = FfprobeAudioAdapter()
         self._ledger = FirestoreLedger()
@@ -141,6 +149,12 @@ class Container:
     def recommend_scenes_use_case(self) -> RecommendScenesUseCase:
         director: SceneDirectorPort = self._registry.resolve("director", "gemini")
         return RecommendScenesUseCase(director, self._media_fetch, self._ledger)
+
+    def generate_scene_use_case(self) -> GenerateSceneUseCase:
+        video: VideoGenerationPort = self._registry.resolve("video", "gemini")
+        return GenerateSceneUseCase(
+            video, self._video_storage, self._media_fetch, self._ledger
+        )
 
     def generate_frame_use_case(self) -> GenerateFrameUseCase:
         image: ImageGenerationPort = self._registry.resolve("image", "gemini")

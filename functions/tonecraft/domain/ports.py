@@ -15,7 +15,7 @@ from .entities.allowed_user import AllowedUser
 from .entities.audio import AudioMetadata, GeneratedAudio
 from .entities.authenticated_user import AccessGrant, AuthenticatedUser
 from .entities.ledger import LedgerEntry
-from .entities.media import FetchedMedia, GeneratedImage
+from .entities.media import FetchedMedia, GeneratedImage, GeneratedVideo
 from .entities.scene import RawSceneRecommendation
 from .entities.studio_status import StudioModels
 from .entities.transcript import RawTranscription
@@ -184,9 +184,31 @@ class VoiceoverPort(ABC):
     def synthesize(self, request: VoiceoverRequest) -> GeneratedAudio: ...
 
 
-# --- AI capability ports added per phase --------------------------------------
-# class TranscriptionPort(ABC): ...
-# class LlmDirectorPort(ABC): ...
-# class VideoGenerationPort(ABC): ...
-# class MusicPort(ABC): ...
-# class VoiceoverPort(ABC): ...
+@dataclass(frozen=True)
+class VideoGenerationRequest:
+    """A per-scene video clip request. `reference_media` carries the approved
+    starting keyframe + character sheets (attached before the text prompt).
+    `previous_interaction_id` chains a seamless multi-turn extension."""
+
+    prompt: str
+    model: str
+    aspect_ratio: str  # '16:9' | '9:16'
+    duration_sec: int
+    resolution: str  # '360p' | '720p' | '1080p' | '4k'
+    reference_media: tuple[FetchedMedia, ...] = ()
+    previous_interaction_id: str | None = None
+
+
+class VideoGenerationPort(ABC):
+    """Generates a single scene video clip. Returns domain bytes + the
+    interaction id, never an SDK response."""
+
+    @abstractmethod
+    def generate(self, request: VideoGenerationRequest) -> GeneratedVideo: ...
+
+
+class VideoStoragePort(ABC):
+    """Persists generated video bytes and returns a servable URL."""
+
+    @abstractmethod
+    def save_video(self, data: bytes, mime_type: str, *, prefix: str) -> str: ...

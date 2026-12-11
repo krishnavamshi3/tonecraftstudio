@@ -7,10 +7,10 @@
 
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
-- **Current phase:** Phase 3 — AI Director & Frames (in progress)
-- **Overall completion:** ~80% (Phase 0–2 done; Phase 3 — AI director, starting frames, and the full scenes/timeline review gate done end-to-end)
-- **Current focus:** Phase 3 is effectively complete on the app side. The detail page plans scenes (AI director), persists the director's **memory** onto `project.agentMemory`, and each scene card generates **draft**/**final** frames, **reprompts** a draft, previews it inline (16:9), and toggles **approval**; the persisted world-bible now feeds `generate_frame` for cross-session continuity (56 app tests green). Only ffmpeg 640px draft compaction (Java/ffmpeg-blocked) remains deferred in Phase 3.
-- **Next up:** Phase 4 — video generation (`generate_scene`), assembly, and exports.
+- **Current phase:** Phase 4 — Video, Assembly & Exports (started)
+- **Overall completion:** ~82% (Phase 0–3 done; Phase 4 started — per-scene video backend)
+- **Current focus:** Phase 4 video generation (backend) is in: `generate_scene` renders a per-scene omni clip from the approved starting keyframe, with character references, lip-sync performance direction (reaction-only / off-screen action / gentle hum / full singing), aspect-aware framing, and seamless multi-turn extension via `previous_interaction_id`. 720p default; credits = duration × per-sec (360p 2 / 720p 4 / 1080p 7 / 4k 12); extension turns clamp 3–10s, fresh 3–15s (99 pytest green). The legacy Files-API + ffmpeg last-frame extension fallbacks and the client slice (generate buttons + clip preview) are deferred.
+- **Next up:** the video client slice (per-scene generate + clip preview + status), then assembly (FFmpeg on Cloud Run) + exports.
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
   2. **Functions emulator discovery times out** (`Cannot determine backend specification. Timeout after 10000`)
@@ -29,8 +29,8 @@
 | 0 | Foundation: docs, agentic setup, monorepo + skeletons, reference slice | ✅ done |
 | 1 | Auth, allowlist/admin, Character Vault, rules + Dirty‑Dozen tests | ✅ done (rules run deferred) |
 | 2 | Projects, audio, scripts, song/voiceover, transcription | ⬜ pending |
-| 3 | AI Director (analyze/recommend/direct), starting frames, timeline review | 🟡 in progress |
-| 4 | Video generation, Shorts, FFmpeg assembly/exports, ledger + estimates | ⬜ pending |
+| 3 | AI Director (analyze/recommend/direct), starting frames, timeline review | 🟢 app complete (analyze/agent-direct optional) |
+| 4 | Video generation, Shorts, FFmpeg assembly/exports, ledger + estimates | 🟡 in progress |
 | 5 | Web target, hardening, **delete legacy/web-ts** at parity | ⬜ pending |
 
 ## Phase 0 checklist
@@ -77,7 +77,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 19 | project:recommend-scenes | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn + Gemini director adapter; pure normalization tested; client: Scene domain + DTO + Firestore repo + recommend action + live timeline UI + agentMemory persisted to project.agentMemory)_ |
 | 20 | project:agent-direct | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 21 | project:generate-frame | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; draft 2 / final by model+size; char-sheet + prev-frame refs + reprompt; client: per-scene draft/final/reprompt + frame preview + approval gate; ffmpeg 640px draft later)_ |
-| 22 | project:generate-scene (video) | 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 22 | project:generate-scene (video) | 4 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(fn; omni video from approved keyframe; lip-sync perf direction; 720p default, credits=dur×per-sec; native prev_interaction_id extension; Files-API/ffmpeg fallbacks + client UI later)_ |
 | 23 | project:assemble (ffmpeg) | 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 24 | ledger | 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 
@@ -98,6 +98,18 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (18)** — Phase 4 **generate-scene** (backend): per-scene video generation. New
+  VideoGenerationPort + VideoGenerationRequest + VideoStoragePort + GeneratedVideo entity; GeminiOmni
+  video adapter (v1beta `interactions`, maps inline bytes + interaction id, chains extensions via
+  `previous_interaction_id`) + GcsVideoStorage + fakes. GenerateSceneUseCase: validates scene; selects
+  model/resolution; clamps duration (extension 3–10s, fresh 3–15s); builds the fresh-vs-extension prompt
+  with world-bible + reference notes; performance direction by lipSyncIntensity; locks the approved
+  starting keyframe (final > draft) + up to character sheets as references; bills duration × per-sec
+  (models.py select_video_model/select_video_resolution/clamp_video_duration/video_credits). Handler +
+  generate_scene function + container wiring (video provider + video storage). 99 pytest green (12 new:
+  validation, fresh 720p credits, 1080p per-sec, duration clamps, extension chaining + guard, aspect-aware
+  prev id, provider failure, performance variants). ruff + mypy clean. Files-API/ffmpeg extension fallbacks
+  + client slice deferred.
 - **2026-12-11 (17)** — Phase 3 **director-memory persistence** (Flutter): close out the AI director loop.
   `Project` gains an optional `agentMemory` (ProjectMemory); `ProjectDto` reads/writes it as the
   rules-compat `agentMemory` map (every isValidAgentMemory key, ISO-string `updatedAt` — not a Firestore

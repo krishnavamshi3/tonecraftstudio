@@ -174,3 +174,34 @@ def select_tts_model(multi_speaker: bool) -> AudioModelSelection:
 
 def normalize_voice(name: str | None) -> str:
     return name if name in VALID_TTS_VOICES else _DEFAULT_VOICE
+
+
+# --- Video (Gemini Omni) selection + credits (ported from server.ts) ----------
+# creditsPerSec per resolution (legacy models.ts video profiles).
+_VIDEO_CREDITS_PER_SEC = {"360p": 2, "720p": 4, "1080p": 7, "4k": 12}
+_VIDEO_RESOLUTIONS = set(_VIDEO_CREDITS_PER_SEC.keys())
+DEFAULT_VIDEO_RESOLUTION = "720p"
+_VIDEO_MODELS = {DEFAULT_VIDEO_MODEL}
+
+
+def select_video_model(requested_model: str | None) -> str:
+    return requested_model if requested_model in _VIDEO_MODELS else DEFAULT_VIDEO_MODEL
+
+
+def select_video_resolution(requested: str | None) -> str:
+    return requested if requested in _VIDEO_RESOLUTIONS else DEFAULT_VIDEO_RESOLUTION
+
+
+def clamp_video_duration(duration_sec: float, *, is_extension: bool) -> int:
+    """Omni Flash: extension turns are 3..10s, fresh shots 3..15s."""
+    rounded = round(duration_sec) if duration_sec else 8
+    ceiling = 10 if is_extension else 15
+    return max(3, min(ceiling, rounded))
+
+
+def video_credits_per_sec(resolution: str) -> int:
+    return _VIDEO_CREDITS_PER_SEC.get(resolution, _VIDEO_CREDITS_PER_SEC[DEFAULT_VIDEO_RESOLUTION])
+
+
+def video_credits(resolution: str, duration_sec: int) -> int:
+    return duration_sec * video_credits_per_sec(resolution)

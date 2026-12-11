@@ -1,0 +1,177 @@
+"""GenerateSceneUseCase: model/resolution/duration/credits, extension chaining,
+references, performance direction, validation."""
+
+from __future__ import annotations
+
+from tonecraft.application.scenes.generate_scene_use_case import (
+    GenerateSceneRequest,
+    GenerateSceneUseCase,
+    SceneCharacter,
+    performance_instruction,
+)
+from tonecraft.domain.entities.authenticated_user import AuthenticatedUser
+from tonecraft.domain.failures import ProviderFailure, ValidationFailure
+from tonecraft.domain.result import Err, Ok
+from tonecraft.infrastructure.ai.fakes.video_fake import FakeVideoGenerator
+from tonecraft.infrastructure.media.fakes import InMemoryMediaFetch
+from tonecraft.infrastructure.persistence.fakes import InMemoryLedger
+from tonecraft.infrastructure.storage.fakes import InMemoryVideoStorage
+
+USER = AuthenticatedUser("uid-1", "creator@example.com", True)
+LUNA = SceneCharacter(
+    id="char_luna",
+    name="Luna",
+    role="Lead Singer",
+    style_dna="starry owl girl",
+    lip_sync_style="soft open-mouth vowels",
+    reference_image_url="https://store/luna.png",
+)
+
+
+def _build(*, video=None, media=None):
+    video = video or FakeVideoGenerator()
+    storage = InMemoryVideoStorage()
+    media = media or InMemoryMediaFetch(data=b"img", mime_type="image/png")
+    ledger = InMemoryLedger()
+    return GenerateSceneUseCase(video, storage, media, ledger), video, storage, ledger
+
+
+def _request(**kw) -> GenerateSceneRequest:
+    base = dict(
+        scene_id="scene_1",
+        scene_index=1,
+        visual_prompt="Luna on a hill.",
+        lyrics="twinkle twinkle",
+        final_frame_url="https://store/scene1_final.png",
+        character_ids=("char_luna",),
+        characters=(LUNA,),
+    )
+    base.update(kw)
+    return GenerateSceneRequest(**base)
+
+
+def test_missing_scene_id_is_validation_error():
+    use_case, _, storage, ledger = _build()
+    result = use_case.execute(_request(scene_id="  "), USER)
+    assert isinstance(result, Err)
+    assert isinstance(result.failure, ValidationFailure)
+    assert storage.saved == []
+    assert ledger.entries == []
+
+
+def test_fresh_shot_defaults_720p_and_bills_per_sec():
+    use_case, video, storage, ledger = _build()
+    result = use_case.execute(_request(duration_sec=8), USER)
+    assert isinstance(result, Ok)
+    assert result.value.resolution_used == "720p"
+    assert result.value.model_used == "gemini-omni-1.2-flash"
+    assert result.value.duration_sec == 8
+    assert result.value.credits_used == 32  # 8s * 4
+    assert result.value.extended_from_previous is False
+    assert len(storage.saved) == 1
+    # Fresh shot locks the approved starting keyframe as the first reference.
+    assert video.last_request is not None
+    assert len(video.last_request.reference_media) == 2  # keyframe + 1 char
+    assert video.last_request.previous_interaction_id is None
+    assert ledger.entries[0].credits == 32
+
+
+def test_resolution_1080p_bills_7_per_sec():
+    use_case, _, _, _ = _build()
+    result = use_case.execute(_request(duration_sec=6, resolution="1080p"), USER)
+    assert isinstance(result, Ok)
+    assert result.value.resolution_used == "1080p"
+    assert result.value.credits_used == 42  # 6s * 7
+
+
+def test_fresh_duration_clamps_to_15():
+    use_case, _, _, _ = _build()
+    result = use_case.execute(_request(duration_sec=40), USER)
+    assert isinstance(result, Ok)
+    assert result.value.duration_sec == 15
+
+
+def test_extension_clamps_to_10_and_chains_interaction():
+    use_case, video, _, _ = _build()
+    result = use_case.execute(
+        _request(
+            scene_index=2,
+            extend_previous_scene=True,
+            duration_sec=14,
+            prev_interaction_id_16x9="int_prev",
+        ),
+        USER,
+    )
+    assert isinstance(result, Ok)
+    assert result.value.extended_from_previous is True
+    assert result.value.duration_sec == 10  # extension ceiling
+    assert video.last_request is not None
+    assert video.last_request.previous_interaction_id == "int_prev"
+    # Fake chains the id forward.
+    assert result.value.interaction_id == "int_int_prev_next"
+
+
+def test_extension_without_prev_interaction_is_validation_error():
+    use_case, _, storage, ledger = _build()
+    result = use_case.execute(
+        _request(scene_index=2, extend_previous_scene=True),
+        USER,
+    )
+    assert isinstance(result, Err)
+    assert isinstance(result.failure, ValidationFailure)
+    assert storage.saved == []
+
+
+def test_first_scene_never_extends():
+    use_case, video, _, _ = _build()
+    # index 1 can't be an extension even if the flag is set.
+    result = use_case.execute(
+        _request(scene_index=1, extend_previous_scene=True), USER
+    )
+    assert isinstance(result, Ok)
+    assert result.value.extended_from_previous is False
+
+
+def test_9x16_uses_vertical_prev_interaction_id():
+    use_case, video, _, _ = _build()
+    use_case.execute(
+        _request(
+            scene_index=2,
+            extend_previous_scene=True,
+            aspect_ratio="9:16",
+            prev_interaction_id_16x9="wide_only",
+            prev_interaction_id_9x16="tall_one",
+        ),
+        USER,
+    )
+    assert video.last_request is not None
+    assert video.last_request.previous_interaction_id == "tall_one"
+
+
+def test_provider_failure_not_billed():
+    use_case, _, storage, ledger = _build(video=FakeVideoGenerator(fail=True))
+    result = use_case.execute(_request(), USER)
+    assert isinstance(result, Err)
+    assert isinstance(result.failure, ProviderFailure)
+    assert storage.saved == []
+    assert ledger.entries == []
+
+
+def test_performance_offscreen_when_action_response():
+    req = _request(lip_sync_intensity="action_response")
+    perf = performance_instruction(req, None, 8)
+    assert "OFF-SCREEN SINGER" in perf
+
+
+def test_performance_full_singing_names_singer():
+    req = _request(
+        lip_sync_intensity="full_singing", singing_character_id="char_luna"
+    )
+    perf = performance_instruction(req, LUNA, 8)
+    assert "Luna clearly sings and lip-syncs" in perf
+
+
+def test_performance_reaction_only_is_instrumental():
+    req = _request(lip_sync_intensity="reaction_only")
+    perf = performance_instruction(req, None, 8)
+    assert "Instrumental musical segment" in perf

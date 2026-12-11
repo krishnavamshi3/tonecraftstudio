@@ -23,6 +23,17 @@ class FetchedMedia:
 
 
 @dataclass(frozen=True)
+class GeneratedVideo:
+    """Raw video bytes from a video model, mapped out of any SDK type. The
+    `interaction_id` chains multi-turn extensions (gemini-omni)."""
+
+    data: bytes
+    mime_type: str
+    model: str
+    interaction_id: str | None = None
+
+
+@dataclass(frozen=True)
 class GeneratedCharacterResult:
     """What the character generator returns to the client (post-storage)."""
 
