@@ -263,6 +263,104 @@ class FakeAudioGenerationRepository implements AudioGenerationRepository {
   }
 }
 
+/// In-memory [SceneRepository] that records the timeline writes.
+class FakeSceneRepository implements SceneRepository {
+  Result<void>? replaceResult;
+  final List<List<Scene>> replaced = [];
+  final List<Scene> updated = [];
+
+  @override
+  Stream<List<Scene>> watchScenes(String projectId, String ownerId) =>
+      Stream.value(replaced.isEmpty ? const [] : replaced.last);
+
+  @override
+  Future<Result<void>> replaceScenes(
+    String projectId,
+    String ownerId,
+    List<Scene> scenes,
+  ) async {
+    if (replaceResult case Err<void>(:final failure)) {
+      return Result.err(failure);
+    }
+    replaced.add(scenes);
+    return const Result.ok(null);
+  }
+
+  @override
+  Future<Result<Scene>> updateScene(Scene scene) async {
+    updated.add(scene);
+    return Result.ok(scene);
+  }
+}
+
+/// In-memory [SceneRecommendationRepository].
+class FakeSceneRecommendationRepository
+    implements SceneRecommendationRepository {
+  FakeSceneRecommendationRepository({this.result});
+
+  Result<SceneRecommendation>? result;
+  String? lastProjectId;
+  String? lastProductionFlow;
+
+  @override
+  Future<Result<SceneRecommendation>> recommend({
+    required String projectId,
+    required String productionFlow,
+    required String audioUrl,
+    required String audioMimeType,
+    required double audioDurationSec,
+    String scriptText = '',
+    String transcriptText = '',
+    String concept = '',
+    String visualStyle = '3D Stop-Motion Felt Storybook',
+    String targetAge = 'Toddlers 2–5 yrs',
+    String vocalMode = 'mixed',
+    String title = 'ToneCraft Video',
+    List<String> castCharacterIds = const [],
+    String? agentModel,
+  }) async {
+    lastProjectId = projectId;
+    lastProductionFlow = productionFlow;
+    return result ??
+        Result.ok(
+          SceneRecommendation(
+            scenes: [
+              fakeScene(id: 'scene_1', index: 0),
+              fakeScene(id: 'scene_2', index: 1),
+            ],
+            memory: const ProjectMemory(
+              worldBible: 'A felt storybook world.',
+              characterContinuity: '',
+              storyArcSummary: '',
+            ),
+            modelUsed: 'gemini-4-hydrogen',
+            creditsUsed: 2,
+          ),
+        );
+  }
+}
+
+/// A planning-only scene (no ownerId/projectId — as the director returns it).
+Scene fakeScene({required String id, required int index}) => Scene(
+  id: id,
+  projectId: '',
+  ownerId: '',
+  index: index,
+  title: 'Scene ${index + 1}',
+  startSec: index * 8,
+  endSec: index * 8 + 8,
+  durationSec: 8,
+  lyrics: 'la la la',
+  sectionType: 'Verse',
+  characterIds: const [],
+  lipSyncIntensity: 'full_singing',
+  visualPrompt: 'A cozy felt scene.',
+  cameraMotion: 'slow push in',
+  isRecommendedShort: false,
+  shortReason: '',
+  includeInShort: false,
+);
+
 const tUser = AuthUser(
   uid: 'uid-1',
   email: 'creator@example.com',

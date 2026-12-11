@@ -12,10 +12,12 @@ import '../../../core/di/core_providers.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../data/api_audio_generation_repository.dart';
 import '../data/api_audio_probe_repository.dart';
+import '../data/api_scene_recommendation_repository.dart';
 import '../data/api_script_generation_repository.dart';
 import '../data/api_transcription_repository.dart';
 import '../data/firebase_audio_uploader.dart';
 import '../data/firestore_project_repository.dart';
+import '../data/firestore_scene_repository.dart';
 
 const _kDefaultVisualStyle = '3D Stop-Motion Felt Storybook';
 const _kDefaultTargetAge = 'Toddlers 2–5 yrs';
@@ -49,6 +51,23 @@ final audioGenerationRepositoryProvider = Provider<AudioGenerationRepository>((
 ) {
   return ApiAudioGenerationRepository(ref.watch(apiClientProvider));
 });
+
+final sceneRepositoryProvider = Provider<SceneRepository>((ref) {
+  return FirestoreSceneRepository(FirebaseFirestore.instance);
+});
+
+final sceneRecommendationRepositoryProvider =
+    Provider<SceneRecommendationRepository>((ref) {
+      return ApiSceneRecommendationRepository(ref.watch(apiClientProvider));
+    });
+
+/// Live scene timeline for a project, ordered by index.
+final scenesStreamProvider = StreamProvider.autoDispose
+    .family<List<Scene>, String>((ref, projectId) {
+      final uid = ref.watch(authStateProvider).valueOrNull?.uid;
+      if (uid == null) return Stream.value(const []);
+      return ref.watch(sceneRepositoryProvider).watchScenes(projectId, uid);
+    });
 
 /// Live list of the signed-in owner's projects, newest first.
 final projectsStreamProvider = StreamProvider.autoDispose<List<Project>>((ref) {
@@ -111,6 +130,9 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       ref.read(transcriptionRepositoryProvider);
   AudioGenerationRepository get _audioGen =>
       ref.read(audioGenerationRepositoryProvider);
+  SceneRepository get _scenes => ref.read(sceneRepositoryProvider);
+  SceneRecommendationRepository get _sceneRec =>
+      ref.read(sceneRecommendationRepositoryProvider);
 
   /// Create a new project from the minimum a creator supplies; the rest falls
   /// back to studio defaults (matching the legacy POST /api/projects shape).
@@ -340,6 +362,54 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         ),
       ),
     };
+  }
+
+  /// Ask the AI director to plan the scene timeline from the project's audio +
+  /// script, persist the scenes to the subcollection, and update `sceneCount`.
+  /// Director memory persistence (project.agentMemory) is a later refinement.
+  Future<Result<List<Scene>>> recommendScenes(Project project) async {
+    final uid = ref.read(authStateProvider).valueOrNull?.uid;
+    if (uid == null) {
+      return const Result.err(AuthFailure('You must be signed in.'));
+    }
+    final audio = project.audio;
+    if (audio == null || audio.url.isEmpty) {
+      return const Result.err(
+        ValidationFailure('Add audio before recommending scenes.'),
+      );
+    }
+    return _withState(() async {
+      final recommended = await _sceneRec.recommend(
+        projectId: project.id,
+        productionFlow: project.productionFlow?.wire ?? 'song_lyrics',
+        audioUrl: audio.url,
+        audioMimeType: audio.mimeType,
+        audioDurationSec: audio.durationSec,
+        scriptText: project.scriptText ?? '',
+        transcriptText: project.transcriptText ?? '',
+        concept: project.concept,
+        visualStyle: project.visualStyle,
+        targetAge: project.targetAge,
+        vocalMode: project.vocalMode?.wire ?? 'mixed',
+        title: project.title,
+        castCharacterIds: project.castCharacterIds,
+      );
+      if (recommended case Err<SceneRecommendation>(:final failure)) {
+        return Result.err(failure);
+      }
+      final rec = (recommended as Ok<SceneRecommendation>).value;
+      final scenes = rec.scenes
+          .map((s) => s.copyWith(ownerId: uid, projectId: project.id))
+          .toList(growable: false);
+
+      final saved = await _scenes.replaceScenes(project.id, uid, scenes);
+      if (saved case Err<void>(:final failure)) {
+        return Result.err(failure);
+      }
+      // Best-effort sceneCount sync; the timeline stream is the source of truth.
+      await _repo.updateProject(project.copyWith(sceneCount: scenes.length));
+      return Result.ok(scenes);
+    });
   }
 
   Future<Result<void>> delete(String id) {

@@ -8,9 +8,9 @@
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 3 — AI Director & Frames (in progress)
-- **Overall completion:** ~72% (Phase 0–2 done; Phase 3 — scene recommendation + starting-frame backends done)
-- **Current focus:** Phase 3 — `recommend_scenes` + `generate_frame` backends complete (87 pytest green). Frames: draft (cheap) + final (model/size-selected) starting keyframes with multimodal references (base frame, up to 4 character sheets, previous keyframe) + reprompt. Remaining Phase 3: scenes/timeline client slice (recommender UI + per-scene review gate + frame buttons), ffmpeg 640px draft compaction.
-- **Next up:** the scenes/timeline Flutter slice; then Phase 4 (video, assembly, exports).
+- **Overall completion:** ~75% (Phase 0–2 done; Phase 3 — scene recommendation + starting-frame backends + scenes client done)
+- **Current focus:** Phase 3 — the scenes/timeline Flutter slice is in: Scene domain + rules-compat DTO + Firestore scene repo + `recommendScenes` controller action + a live timeline UI with a "Recommend scenes" button in the project detail page (47 app tests green). Remaining Phase 3: wire the per-scene review gate — draft/final frame buttons + approval toggle (the `generate_frame` backend is ready) — plus director-memory persistence and ffmpeg 640px draft compaction.
+- **Next up:** the per-scene frame + approval slice (frame buttons, status, approve); then Phase 4 (video, assembly, exports).
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
   2. **Functions emulator discovery times out** (`Cannot determine backend specification. Timeout after 10000`)
@@ -74,7 +74,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 16 | project:generate-song (Lyria) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page "Generate song" -> attaches AudioAsset; clip 6 / full 12 credits; live keys deferred)_ |
 | 17 | project:generate-voiceover (TTS) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page "Voice-over" -> attaches AudioAsset; single 2 / multi 4 credits; live keys deferred)_ |
 | 18 | project:transcribe-song | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page "Transcribe audio" -> persists transcriptText; live keys deferred)_ |
-| 19 | project:recommend-scenes | 3 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(fn + Gemini director adapter; pure normalization tested — contiguity, clamping, section/lip/singer/reuse; client UI later)_ |
+| 19 | project:recommend-scenes | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn + Gemini director adapter; pure normalization tested; client: Scene domain + DTO + Firestore repo + recommend action + live timeline UI)_ |
 | 20 | project:agent-direct | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 21 | project:generate-frame | 3 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(fn; draft 2 / final by model+size; char-sheet + prev-frame refs + reprompt; ffmpeg 640px draft + client UI later)_ |
 | 22 | project:generate-scene (video) | 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -98,6 +98,15 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (15)** — Phase 3 **scenes client** (Flutter): the AI director surfaced in the app. New
+  `Scene` + `ProjectMemory` domain entities and `SceneRepository` / `SceneRecommendationRepository`
+  ports; a rules-compat `SceneDto` (every `isValidScene` hasAll key, null-for-optional strings, server
+  timestamps — a test caught the missing `clip16x9Url`/`clip9x16Url` required keys); `FirestoreSceneRepository`
+  (live `watchScenes`, atomic `replaceScenes` batch); `ApiSceneRecommendationRepository` →
+  `recommend_scenes`. Controller `recommendScenes(project)` plans → stamps owner/project id → persists →
+  syncs `sceneCount`. Project detail page gains a live scene timeline + "Recommend scenes" button. 47 app
+  tests green (recommend action + DTO rules-compat). Director-memory persistence + per-scene frame/approval
+  UI are the next slice.
 - **2026-12-11 (14)** — Phase 3 **generate-frame** (backend): scene starting-keyframe generator. Draft
   (cheap: lite 2 / pro 3 / nano 4 credits, 1K) + final (model+size: e.g. pro 2K = 7) tiers via the
   ImageGenerationPort (extended with multimodal `reference_images`). Assembles up to 5 reference images —

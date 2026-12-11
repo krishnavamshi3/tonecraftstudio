@@ -150,8 +150,33 @@ class _Body extends ConsumerWidget {
             style: theme.textTheme.bodyMedium,
           ),
         ],
+        const SizedBox(height: 24),
+        const Divider(),
+        const SizedBox(height: 12),
+        _ScenesSection(
+          project: project,
+          busy: busy,
+          onRecommend: () => _recommendScenes(context, ref),
+        ),
       ],
     );
+  }
+
+  Future<void> _recommendScenes(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .recommendScenes(project);
+    if (!context.mounted) return;
+    switch (result) {
+      case Ok<List<Scene>>(:final value):
+        ref.invalidate(projectProvider(project.id));
+        messenger.showSnackBar(
+          SnackBar(content: Text('Planned ${value.length} scenes.')),
+        );
+      case Err<List<Scene>>(:final failure):
+        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
   }
 
   Future<void> _generate(
@@ -270,6 +295,169 @@ String _mimeForExtension(String? ext) {
       return 'audio/mp4';
     default:
       return 'audio/mpeg';
+  }
+}
+
+/// Scene timeline: the AI director's plan, surfaced live from Firestore with a
+/// per-scene review gate (approval + frame status build in the next slice).
+class _ScenesSection extends ConsumerWidget {
+  const _ScenesSection({
+    required this.project,
+    required this.busy,
+    required this.onRecommend,
+  });
+
+  final Project project;
+  final bool busy;
+  final VoidCallback onRecommend;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scenesAsync = ref.watch(scenesStreamProvider(project.id));
+    final canRecommend = !busy && project.audio != null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text('Scene timeline', style: theme.textTheme.titleMedium),
+            ),
+            FilledButton.icon(
+              onPressed: canRecommend ? onRecommend : null,
+              icon: const Icon(Icons.auto_awesome_outlined),
+              label: Text(
+                scenesAsync.valueOrNull?.isNotEmpty == true
+                    ? 'Re-plan'
+                    : 'Recommend scenes',
+              ),
+            ),
+          ],
+        ),
+        if (project.audio == null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              'Add audio first — the director plans scenes against the track.',
+              style: theme.textTheme.bodySmall,
+            ),
+          ),
+        const SizedBox(height: 12),
+        scenesAsync.when(
+          loading: () => const Center(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: CircularProgressIndicator(),
+            ),
+          ),
+          error: (e, _) => Text(
+            e is Failure ? e.message : 'Could not load scenes.',
+            style: theme.textTheme.bodySmall,
+          ),
+          data: (scenes) {
+            if (scenes.isEmpty) {
+              return Text(
+                'No scenes yet — recommend a timeline to get started.',
+                style: theme.textTheme.bodyMedium,
+              );
+            }
+            return Column(
+              children: [for (final scene in scenes) _SceneTile(scene: scene)],
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _SceneTile extends StatelessWidget {
+  const _SceneTile({required this.scene});
+
+  final Scene scene;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 14,
+                  child: Text(
+                    '${scene.index + 1}',
+                    style: theme.textTheme.labelMedium,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    scene.title.isEmpty ? 'Untitled scene' : scene.title,
+                    style: theme.textTheme.titleSmall,
+                  ),
+                ),
+                if (scene.sceneApproved)
+                  Icon(
+                    Icons.check_circle,
+                    size: 18,
+                    color: theme.colorScheme.primary,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                _Chip(label: scene.sectionType),
+                _Chip(
+                  label:
+                      '${scene.startSec}–${scene.endSec}s'
+                      ' (${scene.durationSec}s)',
+                ),
+                if (scene.isRecommendedShort) const _Chip(label: 'Short'),
+              ],
+            ),
+            if (scene.visualPrompt.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                scene.visualPrompt,
+                style: theme.textTheme.bodySmall,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Chip extends StatelessWidget {
+  const _Chip({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(label, style: theme.textTheme.labelSmall),
+    );
   }
 }
 

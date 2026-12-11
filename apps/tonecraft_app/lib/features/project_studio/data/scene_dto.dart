@@ -1,0 +1,138 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:tonecraft_domain/tonecraft_domain.dart';
+
+/// Maps a Firestore `/projects/{id}/scenes/{sceneId}` document to/from [Scene].
+/// Keys + validation mirror firestore.rules `isValidScene`.
+///
+/// `isOptionalString` allows null, so the required-but-optional string fields
+/// (singingCharacterId/reuseSourceSceneId/clipUrls) are written as null, matching
+/// the director Function's JSON. `createdAt/updatedAt` are server timestamps.
+class SceneDto {
+  const SceneDto._();
+
+  static Scene fromFirestore(String id, Map<String, dynamic> data) {
+    return Scene(
+      id: id,
+      projectId: data['projectId'] as String? ?? '',
+      ownerId: data['ownerId'] as String? ?? '',
+      index: (data['index'] as num?)?.toInt() ?? 0,
+      title: data['title'] as String? ?? '',
+      startSec: (data['startSec'] as num?)?.toInt() ?? 0,
+      endSec: (data['endSec'] as num?)?.toInt() ?? 0,
+      durationSec: (data['durationSec'] as num?)?.toInt() ?? 0,
+      lyrics: data['lyrics'] as String? ?? '',
+      ideationNotes: data['ideationNotes'] as String? ?? '',
+      sectionType: data['sectionType'] as String? ?? 'Verse',
+      characterIds:
+          (data['characterIds'] as List?)?.whereType<String>().toList(
+            growable: false,
+          ) ??
+          const [],
+      singingCharacterId: data['singingCharacterId'] as String?,
+      lipSyncIntensity:
+          data['lipSyncIntensity'] as String? ?? 'action_response',
+      visualPrompt: data['visualPrompt'] as String? ?? '',
+      cameraMotion: data['cameraMotion'] as String? ?? '',
+      extendPreviousScene: data['extendPreviousScene'] as bool? ?? false,
+      draftFrameUrl: data['draftFrameUrl'] as String?,
+      draftFrameStatus: data['draftFrameStatus'] as String? ?? 'idle',
+      finalFrameUrl: data['finalFrameUrl'] as String?,
+      finalFrameStatus: data['finalFrameStatus'] as String? ?? 'idle',
+      finalFrameSize: data['finalFrameSize'] as String?,
+      repromptHistoryCount:
+          (data['repromptHistoryCount'] as num?)?.toInt() ?? 0,
+      isRecommendedShort: data['isRecommendedShort'] as bool? ?? false,
+      shortReason: data['shortReason'] as String? ?? '',
+      includeInShort: data['includeInShort'] as bool? ?? false,
+      reuseSourceSceneId: data['reuseSourceSceneId'] as String?,
+      sceneApproved: data['sceneApproved'] as bool? ?? false,
+      status16x9: data['status16x9'] as String? ?? 'pending',
+      status9x16: data['status9x16'] as String? ?? 'pending',
+    );
+  }
+
+  /// Parse a scene-plan map from the director Function (no ownerId/projectId/
+  /// timestamps — the caller fills those in before persisting).
+  static Scene fromPlan(Map<String, dynamic> p) {
+    return fromFirestore(p['id'] as String? ?? '', p);
+  }
+
+  /// Full document for create. Includes every `hasAll` key the rules require.
+  static Map<String, dynamic> toCreateMap(
+    Scene s,
+    String ownerUid,
+    String projectId,
+  ) {
+    return {
+      'id': s.id,
+      'projectId': projectId,
+      'ownerId': ownerUid,
+      'index': s.index,
+      'title': s.title,
+      'startSec': s.startSec,
+      'endSec': s.endSec,
+      'durationSec': s.durationSec,
+      'lyrics': s.lyrics,
+      'ideationNotes': s.ideationNotes,
+      'sectionType': s.sectionType,
+      'characterIds': s.characterIds,
+      'singingCharacterId': s.singingCharacterId,
+      'lipSyncIntensity': s.lipSyncIntensity,
+      'visualPrompt': s.visualPrompt,
+      'cameraMotion': s.cameraMotion,
+      'extendPreviousScene': s.extendPreviousScene,
+      'draftFrameUrl': s.draftFrameUrl,
+      'draftFrameStatus': s.draftFrameStatus,
+      'finalFrameUrl': s.finalFrameUrl,
+      'finalFrameStatus': s.finalFrameStatus,
+      'finalFrameSize': s.finalFrameSize,
+      'repromptHistoryCount': s.repromptHistoryCount,
+      'isRecommendedShort': s.isRecommendedShort,
+      'shortReason': s.shortReason,
+      'includeInShort': s.includeInShort,
+      'reuseSourceSceneId': s.reuseSourceSceneId,
+      'sceneApproved': s.sceneApproved,
+      // Video clip outputs (Phase 4): required present, null until rendered.
+      'clip16x9Url': null,
+      'clip9x16Url': null,
+      'status16x9': s.status16x9,
+      'status9x16': s.status9x16,
+      'createdAt': FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
+  }
+
+  /// Mutable fields the rules allow on update (plus `updatedAt`).
+  static Map<String, dynamic> toUpdateMap(Scene s) {
+    return {
+      'index': s.index,
+      'title': s.title,
+      'startSec': s.startSec,
+      'endSec': s.endSec,
+      'durationSec': s.durationSec,
+      'lyrics': s.lyrics,
+      'ideationNotes': s.ideationNotes,
+      'sectionType': s.sectionType,
+      'characterIds': s.characterIds,
+      'singingCharacterId': s.singingCharacterId,
+      'lipSyncIntensity': s.lipSyncIntensity,
+      'visualPrompt': s.visualPrompt,
+      'cameraMotion': s.cameraMotion,
+      'extendPreviousScene': s.extendPreviousScene,
+      'draftFrameUrl': s.draftFrameUrl,
+      'draftFrameStatus': s.draftFrameStatus,
+      'finalFrameUrl': s.finalFrameUrl,
+      'finalFrameStatus': s.finalFrameStatus,
+      'finalFrameSize': s.finalFrameSize,
+      'repromptHistoryCount': s.repromptHistoryCount,
+      'isRecommendedShort': s.isRecommendedShort,
+      'shortReason': s.shortReason,
+      'includeInShort': s.includeInShort,
+      'reuseSourceSceneId': s.reuseSourceSceneId,
+      'sceneApproved': s.sceneApproved,
+      'status16x9': s.status16x9,
+      'status9x16': s.status9x16,
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
+  }
+}
