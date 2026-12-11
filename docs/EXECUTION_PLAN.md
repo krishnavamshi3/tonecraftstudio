@@ -118,11 +118,20 @@ authoritative; findings cached in the doc so Phase C doesn't re-research.
 **Not done here (needs GCP creds):** deploy the image to Cloud Run + set `ASSEMBLY_SERVICE_URL`; wire the
 OIDC `token_provider`; flip the long jobs to true fire-and-return.
 
-## Phase F — Phase 5 hardening  ⬜
-- [ ] **Admin allowlist UI** (backend done; cap #7 `ui` still 🟡) — invite/pause/revoke screen.
-- [ ] Load/cost tests, observability (structured logs/metrics), error budgets.
-- [ ] `flutterfire configure` — **only after** the user provides a real project (deferred until then).
-**Done when:** admin UI shipped + tested; basic observability in place.
+## Phase F — Phase 5 hardening  ✅ (2026-12-12; flutterfire deferred)
+- [x] **Admin allowlist UI** (backend done; cap #7 `ui` 🟡 → ✅) — invite/pause/resume/change-role/revoke
+      screen. `features/admin`: `AdminAllowlistPage` at `/admin` (admin-gated route + admin-only app-bar entry
+      via `isAdmin`) → `AdminAllowlistController` → `AdminAllowlistRepository` → `ApiAdminAllowlistRepository`
+      calling the admin-gated `admin_allowlist` Function (GET/POST/DELETE). Realigned the unused domain
+      `AllowedUser`/port stubs to the real backend contract `{email, role, active, note}`; added
+      `ApiClient.deleteJson`. 9 app tests; melos analyze clean, 105 app tests green.
+- [x] Load/cost tests, observability (structured logs/metrics), error budgets. `infrastructure/observability`
+      emits one structured JSON request record (severity/function/status/latencyMs/outcome + credits/model/job);
+      main.py routed through one timed `_run`/`_finish` path. SLOs + error-budget policy + log-based-metric
+      filters in `docs/reference/observability.md`. `test_generation_costs.py` (cost model) +
+      `test_generation_load.py` (sustained-load budget enforcement). ruff + mypy clean, 190 pytest.
+- [ ] `flutterfire configure` — **deferred/blocked:** needs a real Firebase project the user hasn't provided.
+**Done when:** admin UI shipped + tested; basic observability in place. — **MET (2026-12-12).**
 
 ## Phase G — Deferred niceties (use good Flutter packages)  ⬜
 - [ ] In-app **video player**: `video_player` + `chewie` for clip/export preview.
@@ -137,7 +146,7 @@ OIDC `token_provider`; flip the long jobs to true fire-and-return.
 | A | Java 21 + emulators + Functions discovery | ✅ |
 | B | API/interface verification (no keys) | ✅ |
 | C | Live-key wiring + emulator integration | ✅ (7/7 live) |
-| D | models.py + async job pattern | ⬜ |
-| E | Cloud Run ffmpeg + CI | ⬜ |
-| F | Phase 5 hardening (admin UI, observability) | ⬜ |
+| D | models.py + async job pattern | ✅ |
+| E | Cloud Run ffmpeg + CI | ✅ |
+| F | Phase 5 hardening (admin UI, observability) | ✅ (flutterfire deferred) |
 | G | Deferred niceties (Flutter packages) | ⬜ |

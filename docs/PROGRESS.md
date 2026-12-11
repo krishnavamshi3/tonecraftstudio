@@ -12,7 +12,26 @@
   (Cloud Run ffmpeg render image + remote adapter, async jobs, `models.py`, GitHub Actions CI). Remaining is
   Phase 5 hardening and deferred niceties — sequenced in
   [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) as one-session-per-phase (A–G); A–E done.
-- **Current focus:** **Phase E (infra: Cloud Run ffmpeg render image + GitHub Actions CI) is COMPLETE
+- **Current focus:** **Phase F (Phase 5 hardening) is COMPLETE (2026-12-12).** (1) **Admin allowlist UI** —
+  capability #7 is now fully shipped: a new `/admin` **Access Management** page (admin-gated `GoRoute` redirect
+  + an admin-only app-bar entry, both driven by `isAdminProvider`) with invite / pause / resume / change-role /
+  revoke, following the Character-Vault clean-arch pattern (domain port → `ApiAdminAllowlistRepository` →
+  providers → page). The repo calls the already-built, **admin-gated `admin_allowlist` Function** (GET list /
+  POST upsert / DELETE revoke); the unused domain `AllowedUser`/`AdminAllowlistRepository` stubs were realigned
+  to the real backend contract `{email, role, active, note}`, and `ApiClient` gained `deleteJson`. (2)
+  **Observability** — a new `infrastructure/observability` module: a pure, unit-tested `build_request_record`
+  + stdout `emit` writes **one structured JSON line per request** (severity/function/status/latencyMs/outcome
+  + creditsUsed·modelUsed·jobId on billed successes, errorCode on failures), wired through a single
+  `_run`/`_finish` path that replaced the 13 copy-pasted request bodies in main.py. Those fields are exactly
+  what Cloud Monitoring **log-based metrics** read; `docs/reference/observability.md` defines the metric
+  filters, per-path-group SLOs, and the **error-budget policy** (only 5xx spends the availability budget).
+  (3) **Load/cost tests** — `test_generation_costs.py` pins the credit + USD cost of every billed path (video
+  matrix, song/voiceover, draft<final frames, agent scope) and a full-project-render aggregate (single source:
+  `models.py`); `test_generation_load.py` drives thousands of guarded generations proving sustained spend never
+  crosses a project budget and the `BudgetGuard` stays linear. **Gate:** melos analyze clean + **105 app tests**
+  (+9); ruff + mypy clean, **190 pytest** (+18). **Deferred (unchanged):** `flutterfire configure` stays blocked
+  on a real Firebase project; the observability dashboard/alerts-as-IaC + distributed tracing need a GCP project.
+  See changelog (38). _Earlier:_ **Phase E (infra: Cloud Run ffmpeg render image + GitHub Actions CI) is COMPLETE
   (2026-12-12).** (1) **Cloud Run render image** — `infra/cloudrun/` holds a `python:3.12-slim`+ffmpeg
   Dockerfile and a small Flask service (`server.py`: `POST /assemble` wire-JSON → `AssemblySpec` →
   `FfmpegMediaAssembler` → MP4 body; `GET /healthz`), shipping only the pure `tonecraft` media package (no
@@ -90,8 +109,11 @@
   Also open in Phase 5: `flutterfire configure` (needs a real project),
   load/observability. Deferred: live ffmpeg/Cloud Run image, an in-app video player, Files-API/ffmpeg
   video-extension fallbacks.
-- **Next up:** **Phase F** of [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) — Phase 5 hardening. Phase E done:
-  Cloud Run ffmpeg image + remote adapter wired, CI live on push/PR. Deferred/non-blocking follow-ups that
+- **Next up:** **Phase G** of [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) — deferred niceties (in-app
+  `video_player`+`chewie` clip/export preview; Files-API/ffmpeg video-extension fallbacks; waveform/polish
+  packages). Phase F done: admin allowlist UI shipped + observability/error budgets + load/cost tests in place.
+  Still deferred until a real Firebase/GCP project exists: `flutterfire configure`, Cloud Run deploy +
+  `ASSEMBLY_SERVICE_URL`, the observability dashboard/alerts-as-IaC. Deferred/non-blocking follow-ups that
   couple to Phase E: (1) deploy the render image to Cloud Run (needs GCP creds — the build/deploy/private-
   invoker steps are documented in `infra/cloudrun/README.md`, not run here) and set `ASSEMBLY_SERVICE_URL`
   on the Functions; (2) wire `RemoteMediaAssembler`'s `token_provider` to a real Google OIDC token for the
@@ -144,7 +166,10 @@
       detail page content column capped ~820px. Authed screens (grids, detail, sheets) audited in code —
       a live check needs Firebase auth, still deferred.
 - [ ] `flutterfire configure` for a real project (web + native options) — deferred (needs a Firebase project)
-- [ ] Load/cost tests, observability, error budgets
+- [x] Load/cost tests, observability, error budgets — **done (Phase F, 2026-12-12).** Structured per-request
+      JSON logging + log-based metrics on the Functions backend, SLOs + error-budget policy
+      ([reference/observability.md](./reference/observability.md)), and cost-model + sustained-load budget
+      tests for the generation paths.
 - [x] **Delete `legacy/web-ts/`** once every capability is at parity and tested (the parity gate) — **done 2026-12-11**
 
 ### Legacy parity gate — audit (2026-12-11, re-run): **PASSED → legacy DELETED**
@@ -195,7 +220,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 4 | characters:update | 1 | ✅ | ➖ | ✅ | ✅ | ✅ | _(edit sheet on each vault card → controller.updateDetails; 2 app tests)_ |
 | 5 | characters:delete | 1 | ✅ | ➖ | ✅ | ✅ | ✅ |
 | 6 | characters:generate (AI) | 1 | ✅ | ✅ | ✅ | ✅ | ✅ | _(fn + Gemini adapter + ledger; live keys deferred)_ |
-| 7 | admin:allowlist (list/upsert/remove) | 1 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(backend done + tested; admin UI later)_ |
+| 7 | admin:allowlist (list/upsert/remove) | 1 | ✅ | ✅ | ✅ | ✅ | ✅ | _(Phase F: admin UI shipped — `/admin` Access Management page, admin-gated route + app-bar entry; `ApiAdminAllowlistRepository` → the admin-gated `admin_allowlist` Function; invite/pause/resume/change-role/revoke; 9 app tests)_ |
 | 7 | audio:upload (+ffprobe) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page: file picker -> Storage -> probe -> AudioAsset; storage.rules per-owner isolated + 10 rule tests, all green on the emulator; ffprobe live run deferred)_ |
 | 8 | audio:sample | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 9 | projects:list | 2 | ✅ | ➖ | ✅ | ✅ | ✅ | _(Firestore-direct + rules)_ |
@@ -221,7 +246,8 @@ Cross‑cutting:
 | Google Sign‑In (client) | ✅ (firebase_auth + google_sign_in; needs flutterfire config for live run) |
 | Allowlist gate (client self-check) | ✅ (FirestoreAllowlistRepository + router guard) |
 | ID‑token verification + allowlist (server) | ✅ AuthorizeRequestUseCase (verify + allowlist); unit-tested via fakes, live Firebase deferred |
-| Admin access management | ✅ ManageAllowlistUseCase + admin_allowlist function (admin-gated); 8 tests |
+| Admin access management | ✅ server: ManageAllowlistUseCase + admin_allowlist function (admin-gated); 8 tests. **client (Phase F):** `/admin` Access Management page (admin-gated route + app-bar entry) → `ApiAdminAllowlistRepository` → the Function; invite/pause/resume/change-role/revoke; 9 app tests |
+| Observability + error budgets (Functions) | ✅ (Phase F) structured per-request JSON logging (`infrastructure/observability`) via one `_run`/`_finish` path in main.py → Cloud Logging; fields drive log-based metrics (count/error-rate/latency/credits). SLOs + error-budget policy in reference/observability.md. Cost-model + sustained-load budget tests. Dashboard/alerts-as-IaC + tracing deferred (need GCP project) |
 | Dirty-Dozen rules tests | ✅ 12/12 green on the emulator (Java 21, 2026-12-11) + storage rules 10/10 |
 | firestore.rules ported + Dirty‑Dozen tests | ✅ ported; 12 Dirty-Dozen cases pass on the emulator |
 | Cloud Run ffmpeg image | ✅ `infra/cloudrun/` Dockerfile (python:3.12-slim + ffmpeg) + Flask `server.py` (`/assemble`, `/healthz`); `RemoteMediaAssembler` + `RemoteMediaProbe` + shared `assembly_wire.py`; container selects on `ASSEMBLY_SERVICE_URL`. Built + sample export ffprobe-verified (1280×720 h264+aac). GCP deploy documented, not run (no creds) |
@@ -232,6 +258,37 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-12 (38)** — **Phase F (Phase 5 hardening) DONE.** Three workstreams.
+  **(1) Admin allowlist UI** (capability #7, the last 🟡 → ✅). A new admin-only **Access Management** screen
+  (`features/admin`): `AdminAllowlistPage` at `/admin` with an invite sheet (email + creator/viewer role +
+  optional note) and a per-user manage menu (pause / resume / change role / revoke-with-confirm). Clean-arch
+  slice mirroring Character Vault: `AdminAllowlistController` (invite/pause/resume/changeRole/revoke, each
+  invalidating `allowlistProvider`) → `AdminAllowlistRepository` port → `ApiAdminAllowlistRepository` calling
+  the already-built, **admin-gated `admin_allowlist` Function** (GET list / POST upsert / DELETE revoke). The
+  previously-unused domain `AllowedUser` + `AdminAllowlistRepository` stubs modelled a different shape
+  (displayName/addedBy/timestamps) than the backend actually serves, so they were realigned to the real wire
+  contract `{email, role, active, note}`; added `ApiClient.deleteJson`. Admin-gating reuses the existing
+  `accessDecisionProvider` (`isAdmin`): an admin-only app-bar entry on the studio page + an admin-gated route
+  redirect (a non-admin who reaches `/admin` is bounced to `/projects`). 9 app tests (controller actions +
+  email validation + failure state; DTO round-trip). **(2) Observability.** New
+  `infrastructure/observability` — a pure, unit-tested `build_request_record` + stdout `emit` that writes **one
+  structured JSON line per request** (severity, function, method, status, latencyMs, outcome =
+  ok/client_error/server_error, plus creditsUsed·modelUsed·jobId on billed successes and errorCode on
+  failures). main.py's 13 near-identical request bodies were collapsed into a single timed `_run`/`_finish`
+  path that emits the record. Cloud Logging ingests the line as a structured entry; those fields are exactly
+  what **log-based metrics** (request count, error rate, p95 latency, credits spent) read.
+  `docs/reference/observability.md` documents the metric filters, per-path-group **SLOs** (control-plane /
+  sync-gen / heavy-gen) and the **error-budget policy** — only 5xx spends the availability budget; 4xx is a
+  caller problem tracked separately. **(3) Load/cost tests.** `test_generation_costs.py` locks the credit +
+  USD cost of every billed path (video resolution×duration matrix, song clip/full, voiceover single/multi,
+  draft<final frames, agent single/batch) and a representative full-project-render aggregate — pinned against
+  `models.py` as the single source the client estimator + server BudgetGuard both read. `test_generation_
+  load.py` drives thousands of guarded generations (fixed, mixed, and no-budget workloads) proving sustained
+  spend **never crosses a project budget**, that the guard refuses the exact over-cap action, and that the
+  spend-summation path stays linear (20k checks < 5 s). **Gate:** melos analyze 3/3 clean + **105 app tests**
+  (+9); ruff + mypy clean, **190 pytest** (+18: 7 metrics, 8 cost, 4 load — parametrized). **Deferred
+  (unchanged):** `flutterfire configure` (needs a real Firebase project); the observability dashboard +
+  alert policies as IaC and distributed tracing (need a GCP project). **Next: Phase G.**
 - **2026-12-12 (37)** — **Phase E (infra: Cloud Run ffmpeg image + CI) DONE.**
   **(1) Cloud Run render image.** `infra/cloudrun/`: a `python:3.12-slim` + ffmpeg Dockerfile and a tiny
   Flask service (`server.py` — `POST /assemble` reconstructs the `AssemblySpec` from the posted wire JSON and
