@@ -3,44 +3,34 @@ import 'package:equatable/equatable.dart';
 import 'access.dart';
 
 /// An entry in the admin-managed `/allowedUsers/{email}` allowlist.
-/// Mirrors the legacy `AllowedUserEntry` and firestore.rules `isValidAllowedUser`.
+/// Mirrors the backend `admin_allowlist` contract `{email, role, active, note}`
+/// (the server is the single source of truth; the Admin SDK writes the doc, so
+/// the richer firestore.rules shape — timestamps, addedBy — is server-owned).
 class AllowedUser extends Equatable {
   const AllowedUser({
     required this.email,
-    required this.displayName,
     required this.role,
-    required this.active,
-    required this.addedBy,
-    required this.createdAt,
-    required this.updatedAt,
+    this.active = true,
+    this.note,
   });
 
   final String email; // doc id; lowercased email
-  final String displayName;
   final UserRole role;
   final bool active;
-  final String addedBy; // admin uid
-  final DateTime createdAt;
-  final DateTime updatedAt;
+  final String? note;
 
-  AllowedUser copyWith({
-    String? displayName,
-    UserRole? role,
-    bool? active,
-    DateTime? updatedAt,
-  }) {
+  /// `true` for an invited, active account; `false` for a paused one.
+  bool get isPaused => !active;
+
+  AllowedUser copyWith({UserRole? role, bool? active, String? note}) {
     return AllowedUser(
       email: email,
-      displayName: displayName ?? this.displayName,
       role: role ?? this.role,
       active: active ?? this.active,
-      addedBy: addedBy,
-      createdAt: createdAt,
-      updatedAt: updatedAt ?? this.updatedAt,
+      note: note ?? this.note,
     );
   }
 
   @override
-  List<Object?> get props =>
-      [email, displayName, role, active, addedBy, createdAt, updatedAt];
+  List<Object?> get props => [email, role, active, note];
 }

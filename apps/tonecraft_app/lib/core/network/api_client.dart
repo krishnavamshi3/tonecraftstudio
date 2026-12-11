@@ -22,6 +22,13 @@ class ApiClient {
     return _asJson(() => _dio.post<dynamic>(path, data: body));
   }
 
+  Future<Result<Map<String, dynamic>>> deleteJson(
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
+    return _asJson(() => _dio.delete<dynamic>(path, data: body));
+  }
+
   Future<Result<Map<String, dynamic>>> _asJson(
     Future<Response<dynamic>> Function() send,
   ) async {
@@ -30,8 +37,10 @@ class ApiClient {
       final data = res.data;
       if (data is Map<String, dynamic>) return Result.ok(data);
       return const Result.err(
-        ServerFailure('Malformed response from studio server.',
-            code: 'bad_response'),
+        ServerFailure(
+          'Malformed response from studio server.',
+          code: 'bad_response',
+        ),
       );
     } on DioException catch (e) {
       return Result.err(_mapError(e));
@@ -53,15 +62,15 @@ class ApiClient {
     return switch (status) {
       401 || 403 => AuthFailure(serverMsg ?? 'Not authorized.', code: code),
       null => NetworkFailure(
-          'Could not reach the studio server. Check your connection.',
-          cause: e,
-        ),
+        'Could not reach the studio server. Check your connection.',
+        cause: e,
+      ),
       _ => ServerFailure(
-          serverMsg ?? 'Studio server error (HTTP $status).',
-          code: code,
-          status: status,
-          cause: e,
-        ),
+        serverMsg ?? 'Studio server error (HTTP $status).',
+        code: code,
+        status: status,
+        cause: e,
+      ),
     };
   }
 }
