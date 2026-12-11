@@ -16,8 +16,8 @@ class FakeAuthRepository implements AuthRepository {
 
   @override
   Future<Result<AuthUser>> signInWithGoogle() async {
-    final result = signInResult ??
-        const Result.err(AuthFailure('no result configured'));
+    final result =
+        signInResult ?? const Result.err(AuthFailure('no result configured'));
     if (result case Ok<AuthUser>(:final value)) user = value;
     return result;
   }
@@ -103,6 +103,41 @@ class FakeProjectRepository implements ProjectRepository {
   @override
   Stream<List<Project>> watchProjects(String ownerId) =>
       Stream.value(created.where((p) => p.ownerId == ownerId).toList());
+}
+
+/// In-memory [ScriptGenerationRepository] for tests.
+class FakeScriptGenerationRepository implements ScriptGenerationRepository {
+  FakeScriptGenerationRepository({this.result});
+
+  Result<GeneratedScript>? result;
+  final List<String> docTypes = [];
+  String? lastProjectId;
+
+  @override
+  Future<Result<GeneratedScript>> generate({
+    required String docType,
+    required String title,
+    required String concept,
+    required String visualStyle,
+    required String targetAge,
+    String vocalMode = 'mixed',
+    String? agentModel,
+    String? userNotes,
+    String? projectId,
+    List<ScriptCastMember> cast = const [],
+  }) async {
+    docTypes.add(docType);
+    lastProjectId = projectId;
+    return result ??
+        Result.ok(
+          GeneratedScript(
+            scriptText: 'Twinkle twinkle little star ($docType)',
+            docType: docType,
+            modelUsed: 'gemini-fake',
+            creditsUsed: 1,
+          ),
+        );
+  }
 }
 
 const tUser = AuthUser(

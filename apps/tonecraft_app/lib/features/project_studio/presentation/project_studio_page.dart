@@ -91,58 +91,68 @@ class _ProjectCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    project.title,
-                    style: theme.textTheme.titleMedium,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => context.go('/projects/${project.id}'),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      project.title,
+                      style: theme.textTheme.titleMedium,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                ),
-                IconButton(
-                  tooltip: 'Delete',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => _confirmDelete(context, ref),
-                  icon: const Icon(Icons.delete_outline),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              project.concept.isEmpty
-                  ? 'No concept yet — tap to add audio, script or ideas.'
-                  : project.concept,
-              style: theme.textTheme.bodySmall,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            const Spacer(),
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              children: [
-                _Chip(label: project.visualStyle, icon: Icons.palette_outlined),
-                if (project.hasAudio)
-                  const _Chip(label: 'Audio', icon: Icons.music_note_outlined),
-                _Chip(
-                  label: '${project.sceneCount} scenes',
-                  icon: Icons.movie_outlined,
-                ),
-                if (project.approvedForGeneration)
-                  const _Chip(
-                    label: 'Approved',
-                    icon: Icons.verified_outlined,
+                  IconButton(
+                    tooltip: 'Delete',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _confirmDelete(context, ref),
+                    icon: const Icon(Icons.delete_outline),
                   ),
-              ],
-            ),
-          ],
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                project.concept.isEmpty
+                    ? 'No concept yet — tap to add audio, script or ideas.'
+                    : project.concept,
+                style: theme.textTheme.bodySmall,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const Spacer(),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  _Chip(
+                    label: project.visualStyle,
+                    icon: Icons.palette_outlined,
+                  ),
+                  if (project.hasAudio)
+                    const _Chip(
+                      label: 'Audio',
+                      icon: Icons.music_note_outlined,
+                    ),
+                  _Chip(
+                    label: '${project.sceneCount} scenes',
+                    icon: Icons.movie_outlined,
+                  ),
+                  if (project.approvedForGeneration)
+                    const _Chip(
+                      label: 'Approved',
+                      icon: Icons.verified_outlined,
+                    ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -253,15 +263,16 @@ class _CreateProjectSheetState extends ConsumerState<_CreateProjectSheet> {
       _saving = true;
       _error = null;
     });
-    final result =
-        await ref.read(projectStudioControllerProvider.notifier).create(
-              title: _title.text,
-              concept: _concept.text,
-              entryMethod: _entry,
-              productionFlow: _entry == EntryMethod.fromSong
-                  ? ProductionFlow.songLyrics
-                  : ProductionFlow.storyVoiceover,
-            );
+    final result = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .create(
+          title: _title.text,
+          concept: _concept.text,
+          entryMethod: _entry,
+          productionFlow: _entry == EntryMethod.fromSong
+              ? ProductionFlow.songLyrics
+              : ProductionFlow.storyVoiceover,
+        );
     if (!mounted) return;
     switch (result) {
       case Ok<Project>():

@@ -8,9 +8,9 @@
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 0 — Foundation
-- **Overall completion:** ~56% (Phase 0 + 1 done; Phase 2 backend complete — projects, audio probe, transcription, script, song, voiceover)
-- **Current focus:** Phase 2 backend done (59 pytest + 25 Flutter green). Remaining Phase 2: client wiring (project detail UI calling transcribe/script/song/voiceover + audio upload), audio:sample.
-- **Next up:** Flutter project-detail slice wiring the Phase 2 AI functions; then Phase 3 (AI director + frames).
+- **Overall completion:** ~58% (Phase 0 + 1 done; Phase 2 backend complete + first client slice: project detail generates lyrics/script)
+- **Current focus:** Phase 2 — project detail page wires generate-script (lyrics/story) end to end (27 Flutter + 59 pytest green). Remaining Phase 2: audio upload UI (file picker -> Storage) + transcribe/song/voiceover client wiring, audio:sample.
+- **Next up:** audio upload slice (then transcribe/song/voiceover surface in detail page); then Phase 3 (AI director + frames).
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
   2. **Functions emulator discovery times out** (`Cannot determine backend specification. Timeout after 10000`)
@@ -70,7 +70,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 12 | projects:delete | 2 | ✅ | ➖ | ✅ | ✅ | ✅ |
 | 13 | projects:local-media | 2 | ➖ | ➖ | ➖ | ➖ | ➖ | _(superseded — local-FS recovery not needed with GCS/Firestore)_ |
 | 14 | project:analyze | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| 15 | project:generate-script | 2 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(fn + Gemini text adapter; pure prompt build tested; client UI later)_ |
+| 15 | project:generate-script | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(project detail page: Song lyrics / Story script buttons -> API -> persist scriptText; 27 Flutter green)_ |
 | 16 | project:generate-song (Lyria) | 2 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(fn + Lyria adapter; clip 6 / full 12 credits; live keys deferred)_ |
 | 17 | project:generate-voiceover (TTS) | 2 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(fn + TTS adapter; single 2 / multi 4 credits; live keys deferred)_ |
 | 18 | project:transcribe-song | 2 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(fn + two-step Gemini adapter + ledger; pure normalization tested; client UI later)_ |
@@ -98,6 +98,11 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (9)** — Phase 2 **client slice**: project detail page. Tapping a project card opens
+  `/projects/:id`; "Song lyrics" / "Story script" buttons call `generate_script` via
+  ApiScriptGenerationRepository and persist the draft onto `project.scriptText`. New domain port
+  ScriptGenerationRepository (+ GeneratedScript / ScriptCastMember), provider, controller.generateScript,
+  go_router route. 27 Flutter tests green (2 new: persist-on-success, failure-writes-nothing), analyze clean.
 - **2026-12-11 (8)** — Phase 2 **audio backend** complete: audio_probe (MediaFetch→ffprobe metadata;
   client uploads to Storage direct), generate_song (Lyria: clip-preview 6 / pro-preview 12 credits,
   streaming adapter), generate_voiceover (TTS: lite 2 / multi 4 credits, voice allowlist Kore/Puck/Zephyr/

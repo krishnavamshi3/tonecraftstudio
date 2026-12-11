@@ -16,4 +16,5 @@ export 'src/repositories/allowlist_repository.dart';
 export 'src/repositories/auth_repository.dart';
 export 'src/repositories/character_repository.dart';
 export 'src/repositories/project_repository.dart';
+export 'src/repositories/script_repository.dart';
 export 'src/repositories/studio_repository.dart';

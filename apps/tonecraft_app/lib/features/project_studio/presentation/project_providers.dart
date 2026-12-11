@@ -6,7 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
+import '../../../core/di/core_providers.dart';
 import '../../auth/presentation/auth_providers.dart';
+import '../data/api_script_generation_repository.dart';
 import '../data/firestore_project_repository.dart';
 
 const _kDefaultVisualStyle = '3D Stop-Motion Felt Storybook';
@@ -16,17 +18,24 @@ final projectRepositoryProvider = Provider<ProjectRepository>((ref) {
   return FirestoreProjectRepository(FirebaseFirestore.instance);
 });
 
+final scriptGenerationRepositoryProvider = Provider<ScriptGenerationRepository>(
+  (ref) {
+    return ApiScriptGenerationRepository(ref.watch(apiClientProvider));
+  },
+);
+
 /// Live list of the signed-in owner's projects, newest first.
-final projectsStreamProvider =
-    StreamProvider.autoDispose<List<Project>>((ref) {
+final projectsStreamProvider = StreamProvider.autoDispose<List<Project>>((ref) {
   final uid = ref.watch(authStateProvider).valueOrNull?.uid;
   if (uid == null) return Stream.value(const []);
   return ref.watch(projectRepositoryProvider).watchProjects(uid);
 });
 
 /// A single project by id (one-shot).
-final projectProvider =
-    FutureProvider.autoDispose.family<Project, String>((ref, id) async {
+final projectProvider = FutureProvider.autoDispose.family<Project, String>((
+  ref,
+  id,
+) async {
   final result = await ref.watch(projectRepositoryProvider).getProject(id);
   return switch (result) {
     Ok<Project>(:final value) => value,
@@ -50,6 +59,8 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
   FutureOr<void> build() {}
 
   ProjectRepository get _repo => ref.read(projectRepositoryProvider);
+  ScriptGenerationRepository get _scriptGen =>
+      ref.read(scriptGenerationRepositoryProvider);
 
   /// Create a new project from the minimum a creator supplies; the rest falls
   /// back to studio defaults (matching the legacy POST /api/projects shape).
@@ -89,6 +100,35 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     return _withState(() => _repo.updateProject(project));
   }
 
+  /// Generate song lyrics / a story script for [project] via the Studio API,
+  /// then persist the draft onto the project's `scriptText`.
+  Future<Result<Project>> generateScript({
+    required Project project,
+    required String docType,
+    String? userNotes,
+    List<ScriptCastMember> cast = const [],
+  }) async {
+    return _withState(() async {
+      final draft = await _scriptGen.generate(
+        docType: docType,
+        title: project.title,
+        concept: project.concept,
+        visualStyle: project.visualStyle,
+        targetAge: project.targetAge,
+        vocalMode: project.vocalMode?.wire ?? 'mixed',
+        userNotes: userNotes,
+        projectId: project.id,
+        cast: cast,
+      );
+      return switch (draft) {
+        Ok<GeneratedScript>(:final value) => await _repo.updateProject(
+          project.copyWith(scriptText: value.scriptText),
+        ),
+        Err<GeneratedScript>(:final failure) => Result.err(failure),
+      };
+    });
+  }
+
   Future<Result<void>> delete(String id) {
     return _withState(() => _repo.deleteProject(id));
   }
@@ -106,4 +146,5 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
 
 final projectStudioControllerProvider =
     AutoDisposeAsyncNotifierProvider<ProjectStudioController, void>(
-        ProjectStudioController.new);
+      ProjectStudioController.new,
+    );
