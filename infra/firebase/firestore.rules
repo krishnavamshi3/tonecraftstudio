@@ -477,5 +477,18 @@ service cloud.firestore {
 
       allow update, delete: if false;
     }
+
+    // --- Collection: /jobs/{jobId} (async job lifecycle — ARCHITECTURE §6) ---
+    // The server (Admin SDK, which bypasses rules) is the ONLY writer: it writes
+    // a `generating` doc and flips it to `ready`/`error`. Clients may only WATCH
+    // their own job docs; all client writes are denied (default-deny preserved).
+    match /jobs/{jobId} {
+      allow get: if isApprovedUser()
+        && isValidId(jobId)
+        && (resource == null || isOwner(existing().ownerId));
+      allow list: if isApprovedUser() && existing().ownerId == request.auth.uid;
+
+      allow create, update, delete: if false;
+    }
   }
 }

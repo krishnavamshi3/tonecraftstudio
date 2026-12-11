@@ -12,7 +12,21 @@
   environment unblock (Java 21 + emulators), live-run verification (keys), infra (Cloud Run ffmpeg,
   async jobs, `models.py`, CI), Phase 5 hardening, and deferred niceties — sequenced in
   [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) as one-session-per-phase (A–G).
-- **Current focus:** **Phase C (live-key wiring) is COMPLETE (2026-12-12) — all 7 capabilities live-confirmed.**
+- **Current focus:** **Phase D (infra: model catalog + async job pattern) is COMPLETE on the server side
+  (2026-12-12).** (1) **Model catalog** — recovered `models.ts` from git history and ported the full
+  descriptive catalog into `models.py`: `AgentModelOption`/`ImageModelOption`/`VideoModelProfile` dataclasses
+  + the `AGENT_MODELS`/`IMAGE_MODELS`/`VIDEO_MODEL_PROFILES` lists + accessors/validators. Credit fields are
+  **derived** from the existing tested credit dicts (one source of truth; a test asserts catalog == selection
+  math), and ids are reconciled to the live Phase-C ids (video → `gemini-omni-flash-preview`). (2) **Async job
+  pattern** (ARCHITECTURE §6) — `Job` entity (`JobStatus`/`JobType`), `JobStorePort` + `FirestoreJobStore`
+  (writes a watchable `jobs/{jobId}` doc) + `InMemoryJobStore`, and a pure `JobCoordinator` (create
+  `generating` → run → `ready`/`error`) wired into the frames/scenes/assembly handlers; the response now
+  carries `jobId` alongside the result. `firestore.rules` gained an owner-readable, **server-only-write**
+  `jobs/{jobId}` collection. Gate: ruff + mypy clean, **155 pytest** pass (+13). **One blocker:** the
+  firestore-rules emulator suite (now 14 cases, +2 jobs) could not run — firebase-tools 15.39.0 now refuses
+  JDK < 25 (only JDK 21 is installed); the rules are authored to the existing collection pattern, run deferred.
+  Follow-ups (non-blocking): the Flutter job-doc watcher UI + flipping Functions to true fire-and-return.
+  See changelog (35). _Earlier:_ **Phase C (live-key wiring) is COMPLETE (2026-12-12) — all 7 capabilities live-confirmed.**
   Every AI capability now returns a correctly-decoded domain result from a live call against the real Gemini
   key: director/text, recommend-scenes, transcribe-song, generate-frame (924 KB JPEG), generate-scene video
   (1.4 MB mp4), **generate-song (Lyria 2.97 MB mp3)**, **generate-voiceover (TTS: single 106 KB + multi
@@ -55,12 +69,13 @@
   Also open in Phase 5: `flutterfire configure` (needs a real project),
   load/observability. Deferred: live ffmpeg/Cloud Run image, an in-app video player, Files-API/ffmpeg
   video-extension fallbacks.
-- **Next up:** **Phase D** of [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) — infra: port the full `models.ts`
-  catalog into `models.py` (ids/tiers/credits/capabilities, recovering `models.ts` from git history) and
-  implement the **async job pattern** (ARCHITECTURE §6: `jobs` collection + status watchers for long jobs —
-  frames/scenes/assembly — instead of blocking calls). Pre-reqs A + B + C are all met. Optional Flutter
-  follow-up (not blocking): surface the new voiceover fine-grained controls (multi-voice/style) in the
-  project detail UI — the backend contract already accepts them.
+- **Next up:** **Phase E** of [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) — infra: Cloud Run ffmpeg image + CI.
+  _First, unblock the emulator_ (install JDK 25 — firebase-tools 15.39.0 now requires it) so the 14 Firestore
+  rules cases (incl. the 2 new `jobs` cases) can be run green. Phase D follow-ups (non-blocking): the Flutter
+  **job-doc watcher** UI (client watches `jobs/{jobId}` for live progress — the server writes the doc now) and
+  flipping the long-job Functions to true **fire-and-return** (Cloud Run always-on CPU or a Firestore-trigger
+  worker — couples to the Cloud Run image in Phase E). Also still optional: surface the voiceover fine-grained
+  controls (multi-voice/style) in the project detail UI — the backend contract already accepts them.
 - **Blockers (local testing):** **Phase A cleared both emulator blockers (2026-12-11).**
   1. ~~Firestore/Auth/Storage emulators need Java 21+~~ — **RESOLVED**: Oracle JDK 21.0.2 is installed; run
      the emulators with `JAVA_HOME=$(/usr/libexec/java_home -v 21)` (the default `java` is still Homebrew 17,
@@ -70,6 +85,12 @@
      JSON). The old `Timeout after 10000` does not reproduce with the complete `functions/venv`
      (firebase-functions 0.7.0 + functions-framework 3.10.3) under firebase-tools 15.39.0.
   - **Both rules suites run green on the emulator**: Firestore Dirty-Dozen **12/12**, storage rules **10/10**.
+  - **NEW (2026-12-12, Phase D): emulator blocked again — firebase-tools now requires JDK 25.** Running the
+    Firestore rules suite (`emulators:exec --only firestore`) with firebase-tools **15.39.0** + JDK 21 now
+    fails fast: _"firebase-tools no longer supports Java version before 21. Please install a JDK at version 25
+    or above."_ Phase A's JDK 21 path no longer works (CLI/emulator jar drift). **Unblock:** install Oracle/
+    Temurin **JDK 25**, then `export JAVA_HOME=$(/usr/libexec/java_home -v 25)` and re-run the 14 rules cases.
+    (The forward note below predicted this for firebase-tools 16; it has arrived at 15.39.0.)
   - Forward note: firebase-tools 16 will require JDK 25 — upgrade the JDK before bumping the CLI.
   - A Firebase CLI token was shared in chat and deliberately NOT used/stored; it should still be revoked.
 
@@ -182,13 +203,40 @@ Cross‑cutting:
 | Dirty-Dozen rules tests | ✅ 12/12 green on the emulator (Java 21, 2026-12-11) + storage rules 10/10 |
 | firestore.rules ported + Dirty‑Dozen tests | ✅ ported; 12 Dirty-Dozen cases pass on the emulator |
 | Cloud Run ffmpeg image | ⬜ |
-| Async job pattern (jobs collection + watchers) | ⬜ |
-| Model catalog `models.py` (from models.ts) | ⬜ |
+| Async job pattern (jobs collection + watchers) | 🟡 server done (Job entity + `JobStorePort`/`FirestoreJobStore` + `JobCoordinator`, wired into frames/scenes/assembly; `jobs/{jobId}` rules owner-read + server-only-write; coordinator tests). Client watcher UI + fire-and-return flip = follow-ups; rules emulator run blocked (JDK 25) |
+| Model catalog `models.py` (from models.ts) | ✅ full descriptive catalog ported (options/profiles + accessors/validators); credits derived from the tested dicts; live ids; 9 tests |
 | CI (Dart + Python + emulator) | ⬜ |
 
 ---
 
 ## Changelog (newest first)
+- **2026-12-12 (35)** — **Phase D (infra: model catalog + async job pattern) — server side DONE.**
+  **(1) Model catalog.** Recovered the deleted `legacy/web-ts/src/lib/models.ts` from git history
+  (`git show f4323ee^:…`) and ported its full descriptive catalog into `infrastructure/ai/models.py`:
+  `AgentModelOption` / `ImageModelOption` / `VideoModelProfile` frozen dataclasses (with `to_contract()`
+  camelCase), the `AGENT_MODELS` (3) / `IMAGE_MODELS` (3) / `VIDEO_MODEL_PROFILES` (4) lists, accessors
+  (`get_agent_model_option` / `get_image_model_option` / `get_video_model_profile`) and validators
+  (`is_valid_image_model` / `…_resolution` / `is_valid_video_model` / `…_resolution`). Every credit field is
+  **derived from the existing (tested) credit dicts** (`_AGENT_MODELS`/`_IMAGE_CREDITS`/`_DRAFT_FRAME_CREDITS`/
+  `_VIDEO_CREDITS_PER_SEC`) so the UI catalog and the billing math share ONE source — `test_model_catalog.py`
+  asserts the equality. Ids reconciled to the live Phase-C ids: the video profiles use
+  `gemini-omni-flash-preview` (the legacy `gemini-omni-1.2-flash` 404s), image/agent ids unchanged.
+  **(2) Async job pattern** (ARCHITECTURE §6). New `domain/entities/job.py` — `Job` + `JobStatus`
+  (generating/ready/error) + `JobType` (frame/scene/assembly); `JobStorePort` (`create`/`mark_ready`/
+  `mark_error`); `FirestoreJobStore` (writes `jobs/{jobId}` via the Admin SDK, server timestamps) +
+  `InMemoryJobStore` fake; a pure `application/jobs/JobCoordinator` that writes the `generating` doc, runs the
+  use case (`Result[T]`), then flips the doc to `ready` (with the result contract) or `error`. Wired into the
+  three long-job handlers (frames / scenes-video / assembly) via `container.job_coordinator()`; each response
+  now carries `jobId` **plus** the original result keys (back-compatible with the pre-job synchronous
+  contract, so the existing Flutter slices keep working). `firestore.rules` gained a `jobs/{jobId}` collection:
+  owner-readable (`get`/`list`), **all client writes denied** (Admin SDK is the sole writer) — default-deny
+  preserved. Tests: `test_model_catalog.py` (9) + `test_job_coordinator.py` (4: generating→ready with result,
+  generating→error returns the failure, doc exists as `generating` before work runs, unique ids) + 2 new
+  rules cases (13 ownership isolation on job docs, 14 server-only writes). **Gate: ruff + mypy clean, 155
+  pytest pass (+13).** **Blocker:** the firestore-rules emulator suite could NOT be run — firebase-tools
+  15.39.0 now refuses JDK < 25 (only JDK 21 installed); rules authored to the existing collection pattern,
+  run deferred (see Blockers). **Follow-ups (non-blocking):** the Flutter job-doc **watcher** UI and flipping
+  the Functions to true fire-and-return (couples to the Cloud Run image, Phase E). **Next: Phase E.**
 - **2026-12-12 (34)** — **Phase C gaps CLOSED — all 7 capabilities now live-confirmed (7/7).** Studied the
   SDK's real endpoint/type definitions (not trial-and-error) and fixed both blocked capabilities against the
   live API. **Root cause:** Lyria + TTS live on the **Interactions API** and are **v1beta-only** (the default

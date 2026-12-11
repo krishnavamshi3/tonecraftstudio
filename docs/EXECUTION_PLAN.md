@@ -82,12 +82,25 @@ authoritative; findings cached in the doc so Phase C doesn't re-research.
 **Done when:** each capability returns a correctly-decoded domain result from a live call. **7/7 MET
 (2026-12-12).** Tracked in PROGRESS changelog (34)+(33) + `docs/reference/api-verification.md`.
 
-## Phase D — Infra: model catalog + async job pattern  ⬜
-- [ ] Port `legacy/web-ts/src/lib/models.ts` → `functions/.../infrastructure/ai/models.py` (ids, tiers,
-      credits, capabilities) — recover models.ts from git history (legacy was deleted).
-- [ ] Implement the **async job pattern** (ARCHITECTURE §6): `jobs` collection + status watchers for
-      long jobs (frames/scenes/assembly) instead of blocking calls. Client watches job docs.
-- [ ] Tests for both. Update matrix rows.
+## Phase D — Infra: model catalog + async job pattern  🟡 (server done; emulator rules-run blocked by JDK)
+- [x] Port `legacy/web-ts/src/lib/models.ts` → `functions/.../infrastructure/ai/models.py` (ids, tiers,
+      credits, capabilities) — recovered models.ts from git history (`git show f4323ee^:…`). Added the
+      descriptive catalog (`AgentModelOption`/`ImageModelOption`/`VideoModelProfile` + `AGENT_MODELS`/
+      `IMAGE_MODELS`/`VIDEO_MODEL_PROFILES` + accessors/validators). Credit fields are DERIVED from the
+      existing tested credit dicts (single source; a test asserts equality). Ids reconciled to the live
+      Phase-C ids (video → `gemini-omni-flash-preview`, not legacy `gemini-omni-1.2-flash`).
+- [x] Implement the **async job pattern** (ARCHITECTURE §6): `Job` entity + `JobStatus`/`JobType`,
+      `JobStorePort` + `FirestoreJobStore` (writes `jobs/{jobId}`) + `InMemoryJobStore`; a pure
+      `JobCoordinator` that writes a `generating` doc → runs the use case → flips to `ready`/`error`;
+      wired into the frames / scenes (video) / assembly handlers (response now carries `jobId` + the
+      result). `firestore.rules`: `jobs/{jobId}` owner-readable, **server-only writes**.
+      _Follow-ups (not blocking):_ the Flutter job-doc **watcher** UI, and flipping the Functions to
+      true fire-and-return (Cloud Run always-on CPU / Firestore-trigger worker — couples to Phase E).
+- [x] Tests: `test_model_catalog.py` (9) + `test_job_coordinator.py` (4); +2 jobs rules cases (13–14).
+      ruff + mypy clean, **155 pytest** pass.
+- [ ] ⛔ Rules suite emulator run: **blocked** — firebase-tools 15.39.0 now refuses JDK < 25 ("Please
+      install a JDK at version 25 or above"); only JDK 21 is installed. Rules authored to the existing
+      collection pattern; run deferred until JDK 25 is installed (see Blockers).
 
 ## Phase E — Infra: Cloud Run ffmpeg image + CI  ⬜
 - [ ] Build the **Cloud Run ffmpeg** image (Dockerfile) implementing `MediaAssemblyPort`; wire

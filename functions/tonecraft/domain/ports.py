@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from .entities.allowed_user import AllowedUser
 from .entities.audio import AudioMetadata, GeneratedAudio
 from .entities.authenticated_user import AccessGrant, AuthenticatedUser
+from .entities.job import Job
 from .entities.ledger import LedgerEntry
 from .entities.media import FetchedMedia, GeneratedImage, GeneratedVideo
 from .entities.scene import RawDirectorResult, RawSceneRecommendation
@@ -88,6 +89,26 @@ class ProjectBudgetPort(ABC):
 
     @abstractmethod
     def budget_for(self, owner_id: str, project_id: str) -> float | None: ...
+
+
+# --- Async jobs ---------------------------------------------------------------
+class JobStorePort(ABC):
+    """Writes the long-running job lifecycle doc the client watches
+    (ARCHITECTURE §6): `create` a `generating` doc, then `mark_ready` with the
+    result contract or `mark_error`. Server-only writer; clients read their own
+    docs. `owner_id` is passed on every call so an adapter can owner-scope the
+    write defensively."""
+
+    @abstractmethod
+    def create(self, job: Job) -> None: ...
+
+    @abstractmethod
+    def mark_ready(
+        self, job_id: str, owner_id: str, result: dict[str, object]
+    ) -> None: ...
+
+    @abstractmethod
+    def mark_error(self, job_id: str, owner_id: str, message: str) -> None: ...
 
 
 # --- AI capabilities ----------------------------------------------------------

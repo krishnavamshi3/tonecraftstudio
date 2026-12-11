@@ -19,6 +19,7 @@ from .application.characters.generate_character_image_use_case import (
 )
 from .application.credits.budget_guard import BudgetGuard
 from .application.frames.generate_frame_use_case import GenerateFrameUseCase
+from .application.jobs.job_coordinator import JobCoordinator
 from .application.scenes.direct_scenes_use_case import DirectScenesUseCase
 from .application.scenes.generate_scene_use_case import GenerateSceneUseCase
 from .application.scenes.recommend_scenes_use_case import RecommendScenesUseCase
@@ -61,6 +62,7 @@ from .infrastructure.media.ffmpeg_assembler import FfmpegMediaAssembler
 from .infrastructure.media.ffmpeg_probe import FfmpegMediaProbe
 from .infrastructure.media.ffprobe_adapter import FfprobeAudioAdapter
 from .infrastructure.media.gcs_media_fetch import GcsMediaFetch
+from .infrastructure.persistence.firestore_jobs import FirestoreJobStore
 from .infrastructure.persistence.firestore_ledger import FirestoreLedger
 from .infrastructure.persistence.firestore_ledger_read import FirestoreLedgerRead
 from .infrastructure.persistence.firestore_project_budget import (
@@ -124,10 +126,17 @@ class Container:
         self._budget = BudgetGuard(
             FirestoreProjectBudget(), FirestoreLedgerRead()
         )
+        # Async job lifecycle store for long jobs (frames/scenes/assembly).
+        self._jobs = FirestoreJobStore()
 
     @property
     def registry(self) -> AiProviderRegistry:
         return self._registry
+
+    def job_coordinator(self) -> JobCoordinator:
+        """Wraps a long job (frame/scene/assembly) in the watchable job
+        lifecycle (ARCHITECTURE §6)."""
+        return JobCoordinator(self._jobs)
 
     def get_status_use_case(self) -> GetStatusUseCase:
         return GetStatusUseCase(self._config, self._media)

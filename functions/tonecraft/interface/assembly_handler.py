@@ -12,6 +12,7 @@ from ..application.assembly.assemble_video_use_case import (
     AssemblyScene,
 )
 from ..container import Container
+from ..domain.entities.job import JobType
 from ..domain.result import Err
 from .responses import error_response
 
@@ -53,10 +54,18 @@ def handle_assemble_video(
         project_title=str(body.get("projectTitle") or "Nursery Rhyme Project"),
     )
 
-    result = container.assemble_video_use_case().execute(request, user)
-    if isinstance(result, Err):
-        return error_response(result.failure)
-    return 200, result.value.to_contract()
+    # Long job: wrap ffmpeg assembly in the watchable job lifecycle
+    # (ARCHITECTURE §6) — response carries the job id plus the export result.
+    use_case = container.assemble_video_use_case()
+    outcome = container.job_coordinator().run(
+        owner_id=user.uid,
+        project_id=request.project_id or "project",
+        job_type=JobType.ASSEMBLY,
+        work=lambda: use_case.execute(request, user),
+    )
+    if isinstance(outcome, Err):
+        return error_response(outcome.failure)
+    return 200, outcome.value.to_contract()
 
 
 def _to_scene(s: dict[str, Any]) -> AssemblyScene:

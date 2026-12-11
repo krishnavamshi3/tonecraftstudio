@@ -204,3 +204,50 @@ test('12: only admin may manage the allowlist', async () => {
     }),
   );
 });
+
+// --- Async jobs collection (ARCHITECTURE §6): owner-watchable, server-only writes ---
+const serverJob = (uid, id) => ({
+  id,
+  ownerId: uid,
+  projectId: 'proj_1',
+  type: 'frame',
+  status: 'generating',
+  result: null,
+  error: null,
+  createdAt: serverTimestamp(),
+  updatedAt: serverTimestamp(),
+});
+
+// 13. Ownership isolation on job docs: the owner can watch their own job; a
+//     different approved user cannot read it.
+test('13: job docs are owner-readable, isolated across owners', async () => {
+  await seed((db) => setDoc(doc(db, 'jobs', 'job_1'), serverJob('creatorUid', 'job_1')));
+
+  const owner = verified('creatorUid', 'creator@example.com').firestore();
+  await assertSucceeds(getDoc(doc(owner, 'jobs', 'job_1')));
+
+  await seed(async (db) => {
+    await setDoc(doc(db, 'allowedUsers', 'other@example.com'), {
+      email: 'other@example.com',
+      displayName: 'Other',
+      role: 'creator',
+      active: true,
+      addedBy: 'adminUid',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  });
+  const other = verified('otherUid', 'other@example.com').firestore();
+  await assertFails(getDoc(doc(other, 'jobs', 'job_1')));
+});
+
+// 14. Jobs are server-written only: a client cannot create, update, or delete a
+//     job doc (the Admin SDK, which bypasses rules, is the sole writer).
+test('14: clients cannot write job docs (server-only)', async () => {
+  await seed((db) => setDoc(doc(db, 'jobs', 'job_2'), serverJob('creatorUid', 'job_2')));
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+
+  await assertFails(setDoc(doc(db, 'jobs', 'job_3'), serverJob('creatorUid', 'job_3')));
+  await assertFails(updateDoc(doc(db, 'jobs', 'job_2'), { status: 'ready' }));
+  await assertFails(deleteDoc(doc(db, 'jobs', 'job_2')));
+});

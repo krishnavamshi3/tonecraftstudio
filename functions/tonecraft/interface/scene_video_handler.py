@@ -11,6 +11,7 @@ from ..application.scenes.generate_scene_use_case import (
     SceneCharacter,
 )
 from ..container import Container
+from ..domain.entities.job import JobType
 from ..domain.result import Err
 from .responses import error_response
 
@@ -73,10 +74,18 @@ def handle_generate_scene(
         project_id=_opt_str(body.get("projectId")),
     )
 
-    result = container.generate_scene_use_case().execute(request, user)
-    if isinstance(result, Err):
-        return error_response(result.failure)
-    return 200, result.value.to_contract()
+    # Long job: wrap scene-video generation in the watchable job lifecycle
+    # (ARCHITECTURE §6) — response carries the job id plus the clip result.
+    use_case = container.generate_scene_use_case()
+    outcome = container.job_coordinator().run(
+        owner_id=user.uid,
+        project_id=request.project_id or "project",
+        job_type=JobType.SCENE,
+        work=lambda: use_case.execute(request, user),
+    )
+    if isinstance(outcome, Err):
+        return error_response(outcome.failure)
+    return 200, outcome.value.to_contract()
 
 
 def _to_character(c: dict[str, Any]) -> SceneCharacter:

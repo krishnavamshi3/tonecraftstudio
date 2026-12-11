@@ -1,9 +1,17 @@
-"""In-memory ledger + budget reads (tests)."""
+"""In-memory ledger + budget reads + job store (tests)."""
 
 from __future__ import annotations
 
+from dataclasses import replace
+
+from ...domain.entities.job import Job, JobStatus
 from ...domain.entities.ledger import LedgerEntry
-from ...domain.ports import LedgerPort, LedgerReadPort, ProjectBudgetPort
+from ...domain.ports import (
+    JobStorePort,
+    LedgerPort,
+    LedgerReadPort,
+    ProjectBudgetPort,
+)
 
 
 class InMemoryLedger(LedgerPort):
@@ -41,3 +49,26 @@ class FakeProjectBudget(ProjectBudgetPort):
 
     def budget_for(self, owner_id: str, project_id: str) -> float | None:
         return self._budget
+
+
+class InMemoryJobStore(JobStorePort):
+    """Records job lifecycle transitions so tests can assert the generating ->
+    ready/error progression and the stored result/error payloads."""
+
+    def __init__(self) -> None:
+        self.jobs: dict[str, Job] = {}
+
+    def create(self, job: Job) -> None:
+        self.jobs[job.id] = job
+
+    def mark_ready(
+        self, job_id: str, owner_id: str, result: dict[str, object]
+    ) -> None:
+        self.jobs[job_id] = replace(
+            self.jobs[job_id], status=JobStatus.READY, result=result, error=None
+        )
+
+    def mark_error(self, job_id: str, owner_id: str, message: str) -> None:
+        self.jobs[job_id] = replace(
+            self.jobs[job_id], status=JobStatus.ERROR, error=message
+        )

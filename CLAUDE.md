@@ -71,13 +71,14 @@ ruff check . && mypy . && pytest
 # NB: the Firebase CLI serves/discovers functions from functions/venv/ (not .venv/).
 
 # Firebase emulators — firebase.json is at the REPO ROOT; run from there.
-# Emulators need Java 21+ (verified: Oracle JDK 21.0.2). The default `java` may be
-# Homebrew 17, so select 21 per run:
-export JAVA_HOME=$(/usr/libexec/java_home -v 21)
+# Emulators need a JDK. As of firebase-tools 15.39.0 (2026-12-12) the CLI REFUSES
+# JDK < 25 ("Please install a JDK at version 25 or above") — Phase A's JDK 21 path
+# no longer works. Install JDK 25, then select it per run (default `java` is Homebrew 17):
+export JAVA_HOME=$(/usr/libexec/java_home -v 25)
 firebase --project demo-tonecraft emulators:start            # all emulators (Functions discovery OK)
 # Security rules tests (install once: npm --prefix infra/firebase/test install):
 firebase --project demo-tonecraft emulators:exec --only firestore \
-  "node --test infra/firebase/test/firestore-rules.test.mjs"   # Dirty-Dozen (12) — green
+  "node --test infra/firebase/test/firestore-rules.test.mjs"   # 14 cases (12 Dirty-Dozen + 2 jobs)
 firebase --project demo-tonecraft emulators:exec --only storage \
   "node --test infra/firebase/test/storage-rules.test.mjs"      # storage rules (10) — green
 ```
@@ -87,7 +88,8 @@ JDK 21.0.2 · Node v24.18.0 · firebase-tools 15.39.0 ·
 `functions/venv` (Python 3.11.13): firebase-functions 0.7.0, firebase-admin 7.8.0, functions-framework 3.10.3 ·
 emulators: firestore-emulator v1.22.0, storage-rules-runtime v1.1.3 ·
 test harness: @firebase/rules-unit-testing 4.0.1, firebase 11.10.0.
-_Note:_ firebase-tools 16 will require JDK 25 — upgrade the JDK before bumping the CLI.
+_Note:_ **firebase-tools 15.39.0 now requires JDK 25** (2026-12-12): the emulator refuses JDK 21, so the
+Phase A toolchain above (JDK 21.0.2) no longer runs the emulators. Install JDK 25 to unblock emulator runs.
 
 ## Definition of Done (every capability)
 Contract entry → server domain+use case (tested) → port+adapter (contract‑tested) → handler wired →
