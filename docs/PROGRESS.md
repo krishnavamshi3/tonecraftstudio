@@ -8,9 +8,9 @@
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 3 — AI Director & Frames (in progress)
-- **Overall completion:** ~78% (Phase 0–2 done; Phase 3 — scene recommendation + starting-frame backends + full scenes/timeline client done)
-- **Current focus:** Phase 3 timeline review gate is complete. The project detail page now plans scenes (AI director), and each scene card generates a **draft** or **final** starting frame, **reprompts** a draft (dialog → refine using the current frame as base), previews the frame inline (16:9), and toggles **approval** — all wired to `generate_frame` via `FrameGenerationRepository` and persisted onto the scene (52 app tests green). Remaining Phase 3: director-memory persistence (project.agentMemory) + ffmpeg 640px draft compaction.
-- **Next up:** close out Phase 3 (memory persistence); then Phase 4 (video generation, assembly, exports).
+- **Overall completion:** ~80% (Phase 0–2 done; Phase 3 — AI director, starting frames, and the full scenes/timeline review gate done end-to-end)
+- **Current focus:** Phase 3 is effectively complete on the app side. The detail page plans scenes (AI director), persists the director's **memory** onto `project.agentMemory`, and each scene card generates **draft**/**final** frames, **reprompts** a draft, previews it inline (16:9), and toggles **approval**; the persisted world-bible now feeds `generate_frame` for cross-session continuity (56 app tests green). Only ffmpeg 640px draft compaction (Java/ffmpeg-blocked) remains deferred in Phase 3.
+- **Next up:** Phase 4 — video generation (`generate_scene`), assembly, and exports.
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
   2. **Functions emulator discovery times out** (`Cannot determine backend specification. Timeout after 10000`)
@@ -74,7 +74,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 16 | project:generate-song (Lyria) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page "Generate song" -> attaches AudioAsset; clip 6 / full 12 credits; live keys deferred)_ |
 | 17 | project:generate-voiceover (TTS) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page "Voice-over" -> attaches AudioAsset; single 2 / multi 4 credits; live keys deferred)_ |
 | 18 | project:transcribe-song | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page "Transcribe audio" -> persists transcriptText; live keys deferred)_ |
-| 19 | project:recommend-scenes | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn + Gemini director adapter; pure normalization tested; client: Scene domain + DTO + Firestore repo + recommend action + live timeline UI)_ |
+| 19 | project:recommend-scenes | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn + Gemini director adapter; pure normalization tested; client: Scene domain + DTO + Firestore repo + recommend action + live timeline UI + agentMemory persisted to project.agentMemory)_ |
 | 20 | project:agent-direct | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 21 | project:generate-frame | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; draft 2 / final by model+size; char-sheet + prev-frame refs + reprompt; client: per-scene draft/final/reprompt + frame preview + approval gate; ffmpeg 640px draft later)_ |
 | 22 | project:generate-scene (video) | 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -98,6 +98,14 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (17)** — Phase 3 **director-memory persistence** (Flutter): close out the AI director loop.
+  `Project` gains an optional `agentMemory` (ProjectMemory); `ProjectDto` reads/writes it as the
+  rules-compat `agentMemory` map (every isValidAgentMemory key, ISO-string `updatedAt` — not a Firestore
+  timestamp). `recommendScenes` now persists the director's memory onto the project alongside sceneCount,
+  and `generateFrame` forwards `project.agentMemory.worldBible` to `generate_frame` so keyframes get
+  world-bible continuity across sessions. 56 app tests green (DTO memory round-trip + required keys + ISO
+  updatedAt; memory persisted on recommend; world-bible forwarded on frame). analyze + format clean. Phase
+  3 app work complete; only ffmpeg 640px draft compaction stays deferred.
 - **2026-12-11 (16)** — Phase 3 **frame + approval client** (Flutter): the per-scene review gate. New
   `FrameGenerationRepository` port + `GeneratedFrame`; `ApiFrameGenerationRepository` → `generate_frame`
   (builds the scene/previousScene/characters/agentMemory body). Controller `generateFrame` (draft/final,

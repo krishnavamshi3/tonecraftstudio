@@ -2,6 +2,7 @@ import 'package:equatable/equatable.dart';
 
 import 'audio_asset.dart';
 import 'deliverables.dart';
+import 'scene.dart';
 
 /// Whether the song's vocals are offscreen, sung by on-screen characters, or mixed.
 enum VocalMode {
@@ -80,6 +81,7 @@ class Project extends Equatable {
     this.transcriptText,
     this.audio,
     this.approvedAt,
+    this.agentMemory,
   });
 
   final String id;
@@ -100,6 +102,7 @@ class Project extends Equatable {
   final bool approvedForGeneration;
   final String? approvedAt;
   final int sceneCount;
+  final ProjectMemory? agentMemory;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -122,6 +125,7 @@ class Project extends Equatable {
     bool? approvedForGeneration,
     String? approvedAt,
     int? sceneCount,
+    ProjectMemory? agentMemory,
     DateTime? updatedAt,
   }) {
     return Project(
@@ -140,9 +144,11 @@ class Project extends Equatable {
       transcriptText: transcriptText ?? this.transcriptText,
       audio: audio ?? this.audio,
       deliverables: deliverables ?? this.deliverables,
-      approvedForGeneration: approvedForGeneration ?? this.approvedForGeneration,
+      approvedForGeneration:
+          approvedForGeneration ?? this.approvedForGeneration,
       approvedAt: approvedAt ?? this.approvedAt,
       sceneCount: sceneCount ?? this.sceneCount,
+      agentMemory: agentMemory ?? this.agentMemory,
       createdAt: createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -150,25 +156,26 @@ class Project extends Equatable {
 
   @override
   List<Object?> get props => [
-        id,
-        ownerId,
-        title,
-        concept,
-        visualStyle,
-        targetAge,
-        vocalMode,
-        productionFlow,
-        entryMethod,
-        castCharacterIds,
-        creditBudget,
-        scriptText,
-        transcriptText,
-        audio,
-        deliverables,
-        approvedForGeneration,
-        approvedAt,
-        sceneCount,
-        createdAt,
-        updatedAt,
-      ];
+    id,
+    ownerId,
+    title,
+    concept,
+    visualStyle,
+    targetAge,
+    vocalMode,
+    productionFlow,
+    entryMethod,
+    castCharacterIds,
+    creditBudget,
+    scriptText,
+    transcriptText,
+    audio,
+    deliverables,
+    approvedForGeneration,
+    approvedAt,
+    sceneCount,
+    agentMemory,
+    createdAt,
+    updatedAt,
+  ];
 }

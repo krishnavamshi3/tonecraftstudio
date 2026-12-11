@@ -96,7 +96,9 @@ void main() {
 
   group('ProjectDto.toUpdateMap', () {
     test('only contains rules-allowed mutable keys', () {
-      final map = ProjectDto.toUpdateMap(_project(entryMethod: EntryMethod.fromSong));
+      final map = ProjectDto.toUpdateMap(
+        _project(entryMethod: EntryMethod.fromSong),
+      );
       const allowed = {
         'title',
         'concept',
@@ -154,6 +156,58 @@ void main() {
       expect(decoded.audio!.durationSec, 42);
       expect(decoded.deliverables.shortsMode, ShortsMode.reframeHighlights);
       expect(decoded.deliverables.resolution, VideoResolution.p1080);
+    });
+  });
+
+  group('ProjectDto agentMemory', () {
+    const memory = ProjectMemory(
+      worldBible: 'A felt world where stars hum.',
+      characterContinuity: 'Luna keeps her blue scarf.',
+      storyArcSummary: 'Bedtime journey.',
+      userDirectives: 'Keep it gentle.',
+      sceneContinuityLog: 'S1 sets the night.',
+      version: 2,
+    );
+
+    test('is omitted when null (optional field, not in hasAll)', () {
+      final map = ProjectDto.toUpdateMap(_project());
+      expect(map.containsKey('agentMemory'), isFalse);
+    });
+
+    test('writes every isValidAgentMemory key with an ISO updatedAt', () {
+      final map = ProjectDto.toUpdateMap(
+        _project().copyWith(agentMemory: memory),
+      );
+      final mem = map['agentMemory'] as Map<String, dynamic>;
+      for (final key in [
+        'worldBible',
+        'characterContinuity',
+        'storyArcSummary',
+        'userDirectives',
+        'sceneContinuityLog',
+        'updatedAt',
+        'version',
+      ]) {
+        expect(mem.containsKey(key), isTrue, reason: 'missing $key');
+      }
+      // The rules want a string updatedAt here, not a Firestore timestamp.
+      expect(mem['updatedAt'], isA<String>());
+      expect(DateTime.tryParse(mem['updatedAt'] as String), isNotNull);
+      expect(mem['version'], 2);
+    });
+
+    test('round-trips through fromFirestore', () {
+      final map = ProjectDto.toCreateMap(
+        _project().copyWith(agentMemory: memory),
+        'uid-1',
+      );
+      final decoded = ProjectDto.fromFirestore('proj_abc123', map);
+      expect(decoded.agentMemory?.worldBible, 'A felt world where stars hum.');
+      expect(
+        decoded.agentMemory?.characterContinuity,
+        'Luna keeps her blue scarf.',
+      );
+      expect(decoded.agentMemory?.version, 2);
     });
   });
 }

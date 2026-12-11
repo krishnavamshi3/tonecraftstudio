@@ -39,6 +39,9 @@ class ProjectDto {
       approvedForGeneration: data['approvedForGeneration'] as bool? ?? false,
       approvedAt: data['approvedAt'] as String?,
       sceneCount: (data['sceneCount'] as num?)?.toInt() ?? 0,
+      agentMemory: _memoryFromMap(
+        (data['agentMemory'] as Map?)?.cast<String, dynamic>(),
+      ),
       createdAt: _ts(data['createdAt']),
       updatedAt: _ts(data['updatedAt']),
     );
@@ -97,6 +100,36 @@ class ProjectDto {
     if (p.creditBudget != null) map['creditBudget'] = p.creditBudget;
     if (p.scriptText != null) map['scriptText'] = p.scriptText;
     if (p.transcriptText != null) map['transcriptText'] = p.transcriptText;
+    if (p.agentMemory != null) {
+      map['agentMemory'] = _memoryToMap(p.agentMemory!);
+    }
+  }
+
+  /// Director memory map for the project doc. Includes every key
+  /// firestore.rules `isValidAgentMemory` requires; `updatedAt` is an ISO
+  /// string (the rules want a string here, not a Firestore timestamp).
+  static Map<String, dynamic> _memoryToMap(ProjectMemory m) {
+    return {
+      'worldBible': m.worldBible,
+      'characterContinuity': m.characterContinuity,
+      'storyArcSummary': m.storyArcSummary,
+      'userDirectives': m.userDirectives,
+      'sceneContinuityLog': m.sceneContinuityLog,
+      'updatedAt': DateTime.now().toUtc().toIso8601String(),
+      'version': m.version,
+    };
+  }
+
+  static ProjectMemory? _memoryFromMap(Map<String, dynamic>? m) {
+    if (m == null) return null;
+    return ProjectMemory(
+      worldBible: m['worldBible'] as String? ?? '',
+      characterContinuity: m['characterContinuity'] as String? ?? '',
+      storyArcSummary: m['storyArcSummary'] as String? ?? '',
+      userDirectives: m['userDirectives'] as String? ?? '',
+      sceneContinuityLog: m['sceneContinuityLog'] as String? ?? '',
+      version: (m['version'] as num?)?.toInt() ?? 1,
+    );
   }
 
   static Map<String, dynamic> _deliverablesToMap(Deliverables d) {

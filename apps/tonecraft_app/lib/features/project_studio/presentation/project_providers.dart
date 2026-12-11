@@ -415,8 +415,12 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       if (saved case Err<void>(:final failure)) {
         return Result.err(failure);
       }
-      // Best-effort sceneCount sync; the timeline stream is the source of truth.
-      await _repo.updateProject(project.copyWith(sceneCount: scenes.length));
+      // Sync sceneCount + persist the director's memory onto the project, so
+      // frame generation gets world-bible continuity across sessions. The
+      // timeline stream remains the source of truth for the scenes themselves.
+      await _repo.updateProject(
+        project.copyWith(sceneCount: scenes.length, agentMemory: rec.memory),
+      );
       return Result.ok(scenes);
     });
   }
@@ -442,6 +446,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         visualStyle: project.visualStyle,
         projectTitle: project.title,
         projectId: project.id,
+        worldBible: project.agentMemory?.worldBible ?? '',
         previousScene: previousScene,
         characters: characters,
         imageModel: project.deliverables.imageModel,

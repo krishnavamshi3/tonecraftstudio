@@ -139,6 +139,27 @@ void main() {
     expect(frames.lastPreviousScene?.id, 'scene_1');
   });
 
+  test('world bible from project memory is forwarded', () async {
+    final scenes = FakeSceneRepository();
+    final frames = FakeFrameGenerationRepository();
+    final container = _container(scenes: scenes, frames: frames);
+    addTearDown(container.dispose);
+    await container.read(authStateProvider.future);
+
+    final withMemory = _project().copyWith(
+      agentMemory: const ProjectMemory(
+        worldBible: 'A moonlit felt nursery.',
+        characterContinuity: '',
+        storyArcSummary: '',
+      ),
+    );
+    await container
+        .read(projectStudioControllerProvider.notifier)
+        .generateFrame(scene: _scene(), project: withMemory, tier: 'draft');
+
+    expect(frames.lastWorldBible, 'A moonlit felt nursery.');
+  });
+
   test('a provider failure writes no scene', () async {
     final scenes = FakeSceneRepository();
     final frames = FakeFrameGenerationRepository(

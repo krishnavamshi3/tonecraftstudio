@@ -350,6 +350,7 @@ class FakeFrameGenerationRepository implements FrameGenerationRepository {
   String? lastRepromptInstruction;
   int lastCharacterCount = 0;
   Scene? lastPreviousScene;
+  String lastWorldBible = '';
 
   @override
   Future<Result<GeneratedFrame>> generate({
@@ -372,6 +373,7 @@ class FakeFrameGenerationRepository implements FrameGenerationRepository {
     lastRepromptInstruction = repromptInstruction;
     lastCharacterCount = characters.length;
     lastPreviousScene = previousScene;
+    lastWorldBible = worldBible;
     return result ??
         Result.ok(
           GeneratedFrame(

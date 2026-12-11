@@ -68,8 +68,12 @@ void main() {
       expect(saved, hasLength(2));
       expect(saved.every((s) => s.ownerId == 'uid-1'), isTrue);
       expect(saved.every((s) => s.projectId == 'proj_abc123'), isTrue);
-      // sceneCount is synced onto the project.
+      // sceneCount + the director's memory are synced onto the project.
       expect(repo.updated.single.sceneCount, 2);
+      expect(
+        repo.updated.single.agentMemory?.worldBible,
+        'A felt storybook world.',
+      );
     },
   );
 
