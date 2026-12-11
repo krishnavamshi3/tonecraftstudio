@@ -20,9 +20,12 @@
   of stretching edge-to-edge. The **responsive audit is done**: studio + vault grids flow columns by width
   (`maxCrossAxisExtent`, phone→wide desktop) instead of a fixed 1/2/3; create sheets are capped/centred;
   sign-in/access-denied/status already centre their content (sign-in verified live on web at 1280 + 375).
-  85 app tests + 126 pytest green; analyze clean. Next in Phase 5: `flutterfire configure` (needs a real
-  project), load/observability, then the **legacy/web-ts deletion** parity gate. Deferred: live
-  ffmpeg/Cloud Run image, an in-app video player, Files-API/ffmpeg video-extension fallbacks.
+  85 app tests + 126 pytest green; analyze clean. The **legacy deletion parity gate was run and did NOT
+  pass** (see the Phase 5 checklist audit): 18/23 legacy routes are resolved, but `analyze`'s non-AI local
+  beat-grid, `agent-direct` per-scene refinement, the `audio/sample` demo, and the characters/projects edit
+  UIs remain — so `legacy/web-ts/` is kept pending a port-or-descope decision. Also open in Phase 5:
+  `flutterfire configure` (needs a real project), load/observability. Deferred: live ffmpeg/Cloud Run
+  image, an in-app video player, Files-API/ffmpeg video-extension fallbacks.
 - **Next up:** the video client slice (per-scene generate + clip preview + status), then assembly (FFmpeg on Cloud Run) + exports.
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
@@ -61,6 +64,23 @@
 - [ ] `flutterfire configure` for a real project (web + native options) — deferred (needs a Firebase project)
 - [ ] Load/cost tests, observability, error budgets
 - [ ] **Delete `legacy/web-ts/`** once every capability is at parity and tested (the parity gate)
+
+### Legacy parity gate — audit (2026-12-11): **NOT PASSED**
+Mapped all 23 legacy `server.ts` API routes to migrated state. **18 of 23 resolved** (17 at parity +
+`local-media` superseded by GCS). **5 open**, so `legacy/web-ts/` is **kept** for now:
+- **`/api/projects/:id/analyze` (`local_grid`)** — legacy "Build Local Beat-Grid Timeline (0 credits,
+  instant)", a non-AI free fallback that lays scenes on audio beats. No migrated equivalent (we ported the
+  AI `recommend-scenes` only). Distinct capability, not superseded.
+- **`/api/projects/:id/agent-direct`** — per-scene agentic re-direction (refine one/all scenes with a
+  custom instruction). No migrated equivalent. Distinct capability.
+- **`/api/audio/sample`** — server-only demo WAV generator (`isSample`), not wired in the legacy UI;
+  safe to drop or reseed as a fixture. Not a parity blocker on its own.
+- **characters:update / projects:update edit UI** (matrix rows 4, 11) — Firestore-direct repos + DTOs
+  exist and rules allow the writes, but there is no edit screen and no update-path tests. Planned work;
+  legacy is the reference UI.
+Decision pending: either port the two distinct capabilities (local beat-grid + agent-direct) and finish
+the edit UIs, then delete; or consciously declare them out-of-scope for v1, reclassify as superseded, and
+delete. `audio/sample` is droppable either way. Not deleting until that call is made.
 
 ## Phase 0 checklist
 - [x] Clone + explore legacy app; map domain and backend surface
@@ -127,6 +147,12 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (26)** — Phase 5 **legacy parity gate run — NOT passed** (analysis only; nothing deleted).
+  Mapped all 23 `legacy/web-ts/server.ts` routes to migrated state: 18 resolved (17 at parity + local-media
+  superseded by GCS), 5 open. Blockers: `/analyze` local beat-grid (non-AI 0-credit timeline), `/agent-direct`
+  (per-scene agentic refinement) — both live legacy features with no migrated equivalent; `/audio/sample`
+  (demo WAV, not in legacy UI, droppable); characters/projects **edit UIs** (repos+rules ready, no screen/tests).
+  `legacy/web-ts/` kept until these are ported or consciously descoped. Audit recorded in the Phase 5 checklist.
 - **2026-12-11 (25)** — Phase 5 **responsive audit** across all screens. Studio + character-vault grids
   moved from fixed 1/2/3 columns (`SliverGridDelegateWithFixedCrossAxisCount` by `Breakpoints`) to
   `SliverGridDelegateWithMaxCrossAxisExtent` (380 / 420) so cards keep a readable width and flow 1→N
