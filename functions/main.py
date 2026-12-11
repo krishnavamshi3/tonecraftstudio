@@ -21,6 +21,7 @@ from tonecraft.interface.audio_handler import (
 )
 from tonecraft.interface.auth import bearer_token
 from tonecraft.interface.characters_handler import handle_characters_generate
+from tonecraft.interface.direct_scenes_handler import handle_direct_scenes
 from tonecraft.interface.frames_handler import handle_generate_frame
 from tonecraft.interface.scene_video_handler import handle_generate_scene
 from tonecraft.interface.scenes_handler import handle_recommend_scenes
@@ -217,6 +218,30 @@ def recommend_scenes(req: https_fn.Request) -> https_fn.Response:
         )
     body = req.get_json(silent=True) or {}
     code, payload = handle_recommend_scenes(
+        build_container(), bearer_token(req.headers), body
+    )
+    return https_fn.Response(
+        json.dumps(payload), status=code, mimetype="application/json"
+    )
+
+
+@https_fn.on_request()
+def direct_scenes(req: https_fn.Request) -> https_fn.Response:
+    """POST direct_scenes — Project Director Agent over an existing timeline
+    (docs/API_CONTRACT.md).
+
+    Body: { scope?: 'all'|'single', targetSceneId?, customInstruction?,
+    agentModel?, projectId?, scenes: [ScenePlan], project?: { title, visualStyle,
+    targetAge, concept, vocalMode, castCharacterIds, agentMemory }, characters? }.
+    """
+    if req.method != "POST":
+        return https_fn.Response(
+            json.dumps({"error": "Method not allowed.", "code": "validation_error"}),
+            status=405,
+            mimetype="application/json",
+        )
+    body = req.get_json(silent=True) or {}
+    code, payload = handle_direct_scenes(
         build_container(), bearer_token(req.headers), body
     )
     return https_fn.Response(

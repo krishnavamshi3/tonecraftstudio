@@ -168,3 +168,52 @@ class SceneRecommendationResult:
             "modelUsed": self.model_used,
             "creditsUsed": self.credits_used,
         }
+
+
+@dataclass(frozen=True)
+class RawScenePatch:
+    """One scene's direction patch as the Director Agent emitted it. Optional
+    fields are None when the model left them out, so the merge keeps the current
+    value instead of overwriting it with a blank."""
+
+    scene_id: str
+    title: str | None = None
+    section_type: str | None = None
+    character_ids: list[str] | None = None
+    singing_character_id: str | None = None
+    lip_sync_intensity: str | None = None
+    extend_previous_scene: bool | None = None
+    visual_prompt: str | None = None
+    camera_motion: str | None = None
+    short_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class RawDirectorResult:
+    """What a SceneRedirectorPort returns: agent notes, a memory patch, and the
+    per-scene patches to merge over the existing timeline."""
+
+    agent_notes: str = ""
+    world_bible: str = ""
+    character_continuity: str = ""
+    story_arc_summary: str = ""
+    scene_continuity_log: str = ""
+    scenes: list[RawScenePatch] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class SceneDirectionResult:
+    scenes: list[ScenePlan]
+    memory: ProjectMemory
+    agent_notes: str
+    model_used: str
+    credits_used: int
+
+    def to_contract(self) -> dict[str, object]:
+        return {
+            "scenes": [s.to_contract() for s in self.scenes],
+            "agentMemory": self.memory.to_contract(),
+            "agentNotes": self.agent_notes,
+            "modelUsed": self.model_used,
+            "creditsUsed": self.credits_used,
+        }

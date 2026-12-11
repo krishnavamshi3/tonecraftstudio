@@ -16,7 +16,7 @@ from .entities.audio import AudioMetadata, GeneratedAudio
 from .entities.authenticated_user import AccessGrant, AuthenticatedUser
 from .entities.ledger import LedgerEntry
 from .entities.media import FetchedMedia, GeneratedImage, GeneratedVideo
-from .entities.scene import RawSceneRecommendation
+from .entities.scene import RawDirectorResult, RawSceneRecommendation
 from .entities.studio_status import StudioModels
 from .entities.transcript import RawTranscription
 
@@ -155,6 +155,22 @@ class SceneDirectorPort(ABC):
 
     @abstractmethod
     def recommend(self, request: SceneDirectorRequest) -> RawSceneRecommendation: ...
+
+
+@dataclass(frozen=True)
+class SceneRedirectRequest:
+    """A per-scene re-direction request for the low-cost Director Agent."""
+
+    prompt: str
+    model: str
+
+
+class SceneRedirectorPort(ABC):
+    """Runs the Project Director Agent over an existing timeline: returns scene
+    patches + an updated memory file as provider-agnostic domain types."""
+
+    @abstractmethod
+    def direct(self, request: SceneRedirectRequest) -> RawDirectorResult: ...
 
 
 class AudioProbePort(ABC):

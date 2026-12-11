@@ -20,14 +20,15 @@
   of stretching edge-to-edge. The **responsive audit is done**: studio + vault grids flow columns by width
   (`maxCrossAxisExtent`, phone→wide desktop) instead of a fixed 1/2/3; create sheets are capped/centred;
   sign-in/access-denied/status already centre their content (sign-in verified live on web at 1280 + 375).
-  The **legacy parity gate** ran and did not pass; we're **porting the gaps first**. Done so far: gap #1,
-  the legacy non-AI "Build Local Beat-Grid Timeline" (now a pure Dart `buildLocalBeatGrid` + a "Free
-  timeline" button, 0 credits, persists via the scene repo); and gaps #2–3, the **characters/projects edit
-  UIs** (edit sheets on the vault cards and the project detail page — both non-AI Firestore-direct writes,
-  with the project sheet also editing the credit budget). Parity is now **21/23**; **1 real gap remains** —
-  `agent-direct` (per-scene agentic re-direction, an AI/Function slice); `audio/sample` is droppable. 92 app
-  tests + 13 domain (beat-grid) + 126 pytest green; analyze clean. `legacy/web-ts/` stays until agent-direct
-  lands and the gate is re-run. Also open in Phase 5: `flutterfire configure` (needs a real project),
+  The **legacy parity gate has been re-run and now PASSES** — all four gaps are ported: the non-AI
+  "Build Local Beat-Grid Timeline" (pure Dart `buildLocalBeatGrid` + "Free timeline" button, 0 credits);
+  the **characters/projects edit UIs** (edit sheets, Firestore-direct, incl. the project credit budget);
+  and the **Project Director Agent `agent-direct`** (the `direct_scenes` Function — scope all/single +
+  custom instruction, refines the timeline without re-timing it and versions the memory file; "Direct all"
+  + per-scene "Direct" UI). 22/23 routes at parity; the 23rd (`audio/sample`) is a dev-only demo,
+  reclassified out-of-scope. **96 app + 13 domain + 140 pytest green; ruff/mypy + analyze clean.**
+  `legacy/web-ts/` is ready to delete and waits only for the owner's explicit go-ahead (irreversible).
+  Also open in Phase 5: `flutterfire configure` (needs a real project),
   load/observability. Deferred: live ffmpeg/Cloud Run image, an in-app video player, Files-API/ffmpeg
   video-extension fallbacks.
 - **Next up:** the video client slice (per-scene generate + clip preview + status), then assembly (FFmpeg on Cloud Run) + exports.
@@ -49,7 +50,7 @@
 | 0 | Foundation: docs, agentic setup, monorepo + skeletons, reference slice | ✅ done |
 | 1 | Auth, allowlist/admin, Character Vault, rules + Dirty‑Dozen tests | ✅ done (rules run deferred) |
 | 2 | Projects, audio, scripts, song/voiceover, transcription | ⬜ pending |
-| 3 | AI Director (analyze/recommend/direct), starting frames, timeline review | 🟢 app complete (analyze/agent-direct optional) |
+| 3 | AI Director (analyze/recommend/direct), starting frames, timeline review | 🟢 complete (analyze + agent-direct ported) |
 | 4 | Video generation, Shorts, FFmpeg assembly/exports, ledger + estimates | 🟡 in progress |
 | 5 | Web target, hardening, **delete legacy/web-ts** at parity | 🟡 in progress |
 
@@ -69,23 +70,23 @@
 - [ ] Load/cost tests, observability, error budgets
 - [ ] **Delete `legacy/web-ts/`** once every capability is at parity and tested (the parity gate)
 
-### Legacy parity gate — audit (2026-12-11): **NOT PASSED** (closing the gaps)
-Mapped all 23 legacy `server.ts` API routes to migrated state. **21 of 23 resolved** (17 at parity +
-`local-media` superseded by GCS + `analyze`/local_grid ported + both edit UIs done). **2 open**, so
-`legacy/web-ts/` is still **kept**:
-- ~~`/api/projects/:id/analyze` (`local_grid`)~~ — **DONE (2026-12-11)**: ported as a pure Dart
-  `buildLocalBeatGrid` + "Free timeline" button (0 credits, no AI); the AI mode is superseded by
-  recommend-scenes.
-- ~~**characters:update / projects:update edit UI** (rows 4, 11)~~ — **DONE (2026-12-11)**: an edit sheet
-  on each vault card (`controller.updateDetails`) and on the project detail page (`controller.save`,
-  incl. the credit budget). Firestore-direct, rules-enforced; 3 app tests.
-- **`/api/projects/:id/agent-direct`** — per-scene agentic re-direction (refine one/all scenes with a
-  custom instruction). No migrated equivalent. Distinct capability — the last real gap.
-- **`/api/audio/sample`** — server-only demo WAV generator (`isSample`), not wired in the legacy UI;
-  safe to drop or reseed as a fixture. Not a parity blocker on its own.
-Decision (2026-12-11): **port the gaps first**, then delete. Progress: local beat-grid ✅, edit UIs ✅;
-remaining — `agent-direct` (last capability); `audio/sample` droppable. Not deleting until agent-direct
-lands and the gate is re-run.
+### Legacy parity gate — audit (2026-12-11, re-run): **PASSED** (pending deletion)
+Mapped all 23 legacy `server.ts` API routes to migrated state. **22 of 23 at parity**; the 23rd is a
+droppable demo. Every real capability is now ported + tested, so the gate **passes** — `legacy/web-ts/`
+can be deleted (held until explicit go-ahead, since deletion is irreversible):
+- ~~`/api/projects/:id/analyze` (`local_grid`)~~ — **DONE**: pure Dart `buildLocalBeatGrid` + "Free
+  timeline" button (0 credits, no AI); the AI mode is superseded by recommend-scenes.
+- ~~**characters:update / projects:update edit UI** (rows 4, 11)~~ — **DONE**: edit sheets on each vault
+  card (`controller.updateDetails`) and the project detail page (`controller.save`, incl. the credit
+  budget). Firestore-direct, rules-enforced; 3 app tests.
+- ~~`/api/projects/:id/agent-direct`~~ — **DONE (2026-12-11)**: the Project Director Agent
+  `direct_scenes` Function (scope all/single + custom instruction) refines the timeline without
+  re-timing it, versioning the memory file. Server use case + Gemini adapter + handler + Flutter repo +
+  controller + "Direct all" / per-scene "Direct" UI; 14 pytest + 4 app tests.
+- **`/api/audio/sample`** — server-only demo WAV generator (`isSample`), never wired in the legacy UI.
+  **Reclassified as out-of-scope for v1** (a dev-only demo, not a product capability); not a blocker.
+Decision (2026-12-11): all distinct capabilities ported; gate PASSED. Next: delete `legacy/web-ts/`
+(+ its doc references) on the owner's go-ahead — deletion is irreversible, so it waits for an explicit yes.
 
 ## Phase 0 checklist
 - [x] Clone + explore legacy app; map domain and backend surface
@@ -129,7 +130,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 17 | project:generate-voiceover (TTS) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page "Voice-over" -> attaches AudioAsset; single 2 / multi 4 credits; live keys deferred)_ |
 | 18 | project:transcribe-song | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page "Transcribe audio" -> persists transcriptText; live keys deferred)_ |
 | 19 | project:recommend-scenes | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn + Gemini director adapter; pure normalization tested; client: Scene domain + DTO + Firestore repo + recommend action + live timeline UI + agentMemory persisted to project.agentMemory)_ |
-| 20 | project:agent-direct | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 20 | project:agent-direct | 3 | ✅ | ✅ | ✅ | ✅ | ✅ | _(Director Agent `direct_scenes` Function: scope all/single + custom instruction; patches direction fields without re-timing; 14 pytest + 4 app tests)_ |
 | 21 | project:generate-frame | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; draft 2 / final by model+size; char-sheet + prev-frame refs + reprompt; client: per-scene draft/final/reprompt + frame preview + approval gate; ffmpeg 640px draft later)_ |
 | 22 | project:generate-scene (video) | 4 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; omni video from approved keyframe; lip-sync perf direction; 720p default, credits=dur×per-sec; native prev_interaction_id extension. Client: 16:9/9:16 buttons + clip preview + status persistence. Files-API/ffmpeg fallbacks + inline player later)_ |
 | 23 | project:assemble (ffmpeg) | 4 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; 16:9/9:16 export, Shorts selection + native_full, chorus reuse, karaoke SRT, animatic fallback; 0 extra credits; FfmpegMediaAssembler on Cloud Run. Client: Export section + outputs persisted to project.outputs. Live ffmpeg + in-app player later)_ |
@@ -152,6 +153,17 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (29)** — Phase 5 parity gap #4 (the **last capability**) **ported: the Project Director
+  Agent (`agent-direct`)**. Full vertical slice: domain types (`RawScenePatch` / `RawDirectorResult` /
+  `SceneDirectionResult`) + `SceneRedirectorPort`; a pure `DirectScenesUseCase` that refines the timeline
+  (scope all/single + optional custom instruction) **without re-timing** — it patches only direction
+  fields, versioning the Project Memory File and appending the instruction to `userDirectives`; a
+  `GeminiSceneRedirectorAdapter` + fake; container wiring; a `direct_scenes` handler + Function. Flutter:
+  `SceneDirectionRepository` + `ApiSceneDirectionRepository`, a `directScenes` controller action that
+  persists the patched timeline + memory, and UI — a "Direct all (AI)" button plus a per-scene "Direct"
+  action, both with an optional-instruction dialog. 14 pytest + 4 app tests; ruff/mypy + analyze clean.
+  **Parity gate re-run → PASSED** (22/23; `audio/sample` reclassified out-of-scope). `legacy/web-ts/`
+  can now be deleted on the owner's go-ahead.
 - **2026-12-11 (28)** — Phase 5 parity gaps #2–3 **ported: the characters/projects edit UIs**. Both are
   non-AI Firestore-direct writes, so they stay client-side (no Function). Character Vault cards get an
   edit (pencil) action opening an edit sheet → new `CharacterVaultController.updateDetails` (name / role /

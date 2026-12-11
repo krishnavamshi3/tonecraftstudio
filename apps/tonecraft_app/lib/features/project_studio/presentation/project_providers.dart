@@ -14,6 +14,7 @@ import '../data/api_assembly_repository.dart';
 import '../data/api_audio_generation_repository.dart';
 import '../data/api_audio_probe_repository.dart';
 import '../data/api_frame_generation_repository.dart';
+import '../data/api_scene_direction_repository.dart';
 import '../data/api_scene_recommendation_repository.dart';
 import '../data/api_script_generation_repository.dart';
 import '../data/api_transcription_repository.dart';
@@ -64,6 +65,12 @@ final sceneRecommendationRepositoryProvider =
     Provider<SceneRecommendationRepository>((ref) {
       return ApiSceneRecommendationRepository(ref.watch(apiClientProvider));
     });
+
+final sceneDirectionRepositoryProvider = Provider<SceneDirectionRepository>((
+  ref,
+) {
+  return ApiSceneDirectionRepository(ref.watch(apiClientProvider));
+});
 
 final frameGenerationRepositoryProvider = Provider<FrameGenerationRepository>((
   ref,
@@ -167,6 +174,8 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
   SceneRepository get _scenes => ref.read(sceneRepositoryProvider);
   SceneRecommendationRepository get _sceneRec =>
       ref.read(sceneRecommendationRepositoryProvider);
+  SceneDirectionRepository get _sceneDirection =>
+      ref.read(sceneDirectionRepositoryProvider);
   FrameGenerationRepository get _frameGen =>
       ref.read(frameGenerationRepositoryProvider);
   VideoGenerationRepository get _videoGen =>
@@ -489,6 +498,62 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       }
       await _repo.updateProject(project.copyWith(sceneCount: scenes.length));
       return Result.ok(scenes);
+    });
+  }
+
+  /// Run the server-side Project Director Agent over the current timeline (the
+  /// migrated `agent-direct`). [scope] is 'all' (re-direct every scene) or
+  /// 'single' (refine only [targetSceneId]); an optional [customInstruction]
+  /// steers the pass. The Function returns the full patched timeline + a
+  /// version-bumped memory, which we persist. Costs credits (AI).
+  Future<Result<SceneDirection>> directScenes({
+    required Project project,
+    required List<Scene> scenes,
+    List<Character> characters = const [],
+    String scope = 'all',
+    String? targetSceneId,
+    String customInstruction = '',
+  }) async {
+    final uid = ref.read(authStateProvider).valueOrNull?.uid;
+    if (uid == null) {
+      return const Result.err(AuthFailure('You must be signed in.'));
+    }
+    if (scenes.isEmpty) {
+      return const Result.err(
+        ValidationFailure(
+          'Build a scene timeline before running the Director Agent.',
+        ),
+      );
+    }
+    return _withState(() async {
+      final directed = await _sceneDirection.direct(
+        projectId: project.id,
+        scenes: scenes,
+        project: project,
+        characters: characters,
+        scope: scope,
+        targetSceneId: targetSceneId,
+        customInstruction: customInstruction,
+      );
+      if (directed case Err<SceneDirection>(:final failure)) {
+        return Result.err(failure);
+      }
+      final direction = (directed as Ok<SceneDirection>).value;
+      final patched = direction.scenes
+          .map((s) => s.copyWith(ownerId: uid, projectId: project.id))
+          .toList(growable: false);
+
+      final saved = await _scenes.replaceScenes(project.id, uid, patched);
+      if (saved case Err<void>(:final failure)) {
+        return Result.err(failure);
+      }
+      await _repo.updateProject(
+        project.copyWith(
+          sceneCount: patched.length,
+          agentMemory: direction.memory,
+        ),
+      );
+      return Result.ok(direction);
     });
   }
 

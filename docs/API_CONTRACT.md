@@ -119,6 +119,24 @@ reuse, and seeds the director memory. `ScenePlan` carries the planning fields of
 `gemini-4-hydrogen` (or `gemini-4-neon` when requested); bills 2 / 4 credits. Audio is attached inline
 to the model when `transcriptText` is shorter than 30 chars.
 
+`direct_scenes` (Bearer ID token) — the Project Director Agent (`agent-direct`):
+- request `{ scope?: 'all'|'single', targetSceneId?, customInstruction?, agentModel?, projectId?,
+  scenes: [ScenePlan], project?: { title, visualStyle, targetAge, concept, vocalMode,
+  castCharacterIds, agentMemory }, characters?: [{ id, name, role, styleDna }] }`
+- response `{ scenes: [ScenePlan], agentMemory: { worldBible, characterContinuity, storyArcSummary,
+  userDirectives, sceneContinuityLog, version }, agentNotes, modelUsed, creditsUsed }`
+
+Refines an existing timeline against the persistent Project Memory File — either one scene
+(`scope: 'single'` + `targetSceneId`) or all scenes (`scope: 'all'`), steered by an optional
+`customInstruction`. Unlike `recommend_scenes` it **never re-times** the timeline: each scene's
+`start/end/durationSec`, `lyrics` and `index` are preserved and only the direction fields
+(`title`, `sectionType`, `characterIds`, `singingCharacterId`, `lipSyncIntensity`,
+`extendPreviousScene`, `visualPrompt`, `cameraMotion`, `shortReason`) are patched — with the same
+valid-cast / section / singer / scene-1-never-extends rules as recommend. Returns the **full** merged
+timeline (both scopes), a version-bumped memory (the `customInstruction` is appended to
+`userDirectives`), and `agentNotes`. Low-cost agent models: `gemini-3.5-flash-lite` (default) /
+`gemini-4-hydrogen` / `gemini-4-neon`; bills per-batch for `all`, per-scene for `single` (1/2/4 vs 1/1/2).
+
 ## Starting-frame generation (Phase 3)
 
 `generate_frame` (Bearer ID token):

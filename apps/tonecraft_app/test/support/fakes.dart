@@ -344,6 +344,52 @@ class FakeSceneRecommendationRepository
   }
 }
 
+/// In-memory [SceneDirectionRepository] (the Director Agent).
+class FakeSceneDirectionRepository implements SceneDirectionRepository {
+  FakeSceneDirectionRepository({this.result});
+
+  Result<SceneDirection>? result;
+  String? lastScope;
+  String? lastTargetSceneId;
+  String? lastCustomInstruction;
+  int lastSceneCount = 0;
+
+  @override
+  Future<Result<SceneDirection>> direct({
+    required String projectId,
+    required List<Scene> scenes,
+    required Project project,
+    List<Character> characters = const [],
+    String scope = 'all',
+    String? targetSceneId,
+    String customInstruction = '',
+    String? agentModel,
+  }) async {
+    lastScope = scope;
+    lastTargetSceneId = targetSceneId;
+    lastCustomInstruction = customInstruction;
+    lastSceneCount = scenes.length;
+    return result ??
+        Result.ok(
+          SceneDirection(
+            scenes: [
+              fakeScene(id: 'scene_1', index: 0),
+              fakeScene(id: 'scene_2', index: 1, title: 'Directed Chorus'),
+            ],
+            memory: const ProjectMemory(
+              worldBible: 'A directed felt world.',
+              characterContinuity: '',
+              storyArcSummary: '',
+              version: 2,
+            ),
+            agentNotes: 'Directed all scenes.',
+            modelUsed: 'gemini-3.5-flash-lite',
+            creditsUsed: 1,
+          ),
+        );
+  }
+}
+
 /// In-memory [FrameGenerationRepository].
 class FakeFrameGenerationRepository implements FrameGenerationRepository {
   FakeFrameGenerationRepository({this.result});
@@ -522,25 +568,26 @@ class FakeLedgerRepository implements LedgerRepository {
 }
 
 /// A planning-only scene (no ownerId/projectId — as the director returns it).
-Scene fakeScene({required String id, required int index}) => Scene(
-  id: id,
-  projectId: '',
-  ownerId: '',
-  index: index,
-  title: 'Scene ${index + 1}',
-  startSec: index * 8,
-  endSec: index * 8 + 8,
-  durationSec: 8,
-  lyrics: 'la la la',
-  sectionType: 'Verse',
-  characterIds: const [],
-  lipSyncIntensity: 'full_singing',
-  visualPrompt: 'A cozy felt scene.',
-  cameraMotion: 'slow push in',
-  isRecommendedShort: false,
-  shortReason: '',
-  includeInShort: false,
-);
+Scene fakeScene({required String id, required int index, String? title}) =>
+    Scene(
+      id: id,
+      projectId: '',
+      ownerId: '',
+      index: index,
+      title: title ?? 'Scene ${index + 1}',
+      startSec: index * 8,
+      endSec: index * 8 + 8,
+      durationSec: 8,
+      lyrics: 'la la la',
+      sectionType: 'Verse',
+      characterIds: const [],
+      lipSyncIntensity: 'full_singing',
+      visualPrompt: 'A cozy felt scene.',
+      cameraMotion: 'slow push in',
+      isRecommendedShort: false,
+      shortReason: '',
+      includeInShort: false,
+    );
 
 const tUser = AuthUser(
   uid: 'uid-1',

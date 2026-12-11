@@ -176,6 +176,7 @@ class _Body extends ConsumerWidget {
           busy: busy,
           onRecommend: () => _recommendScenes(context, ref),
           onBeatGrid: () => _buildLocalTimeline(context, ref),
+          onDirect: () => _directAllScenes(context, ref),
         ),
         const SizedBox(height: 24),
         const Divider(),
@@ -233,6 +234,37 @@ class _Body extends ConsumerWidget {
           ),
         );
       case Err<List<Scene>>(:final failure):
+        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
+  }
+
+  Future<void> _directAllScenes(BuildContext context, WidgetRef ref) async {
+    final scenes =
+        ref.read(scenesStreamProvider(project.id)).valueOrNull ?? const [];
+    if (scenes.isEmpty) return;
+    final instruction = await _askDirectorInstruction(
+      context,
+      title: 'Direct all ${scenes.length} scenes',
+    );
+    if (instruction == null || !context.mounted) return; // cancelled
+    final characters =
+        ref.read(charactersStreamProvider).valueOrNull ?? const [];
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .directScenes(
+          project: project,
+          scenes: scenes,
+          characters: characters,
+          scope: 'all',
+          customInstruction: instruction,
+        );
+    if (!context.mounted) return;
+    switch (result) {
+      case Ok<SceneDirection>(:final value):
+        ref.invalidate(projectProvider(project.id));
+        messenger.showSnackBar(SnackBar(content: Text(value.agentNotes)));
+      case Err<SceneDirection>(:final failure):
         messenger.showSnackBar(SnackBar(content: Text(failure.message)));
     }
   }
@@ -356,6 +388,41 @@ String _mimeForExtension(String? ext) {
   }
 }
 
+/// Optional-instruction dialog shared by the all/single Director Agent actions.
+/// Returns the (possibly empty) instruction, or null when cancelled.
+Future<String?> _askDirectorInstruction(
+  BuildContext context, {
+  required String title,
+}) {
+  final controller = TextEditingController();
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(title),
+      content: TextField(
+        controller: controller,
+        autofocus: true,
+        minLines: 2,
+        maxLines: 4,
+        decoration: const InputDecoration(
+          labelText: 'Custom instruction (optional)',
+          hintText: 'e.g. make it cosier, add more owls, slower pacing…',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+          child: const Text('Run director'),
+        ),
+      ],
+    ),
+  );
+}
+
 /// Scene timeline: the AI director's plan, surfaced live from Firestore with a
 /// per-scene review gate (approval + frame status build in the next slice).
 class _ScenesSection extends ConsumerWidget {
@@ -364,12 +431,14 @@ class _ScenesSection extends ConsumerWidget {
     required this.busy,
     required this.onRecommend,
     required this.onBeatGrid,
+    required this.onDirect,
   });
 
   final Project project;
   final bool busy;
   final VoidCallback onRecommend;
   final VoidCallback onBeatGrid;
+  final VoidCallback onDirect;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -400,6 +469,15 @@ class _ScenesSection extends ConsumerWidget {
               icon: const Icon(Icons.auto_awesome_outlined),
               label: Text(hasScenes ? 'Re-plan (AI)' : 'Recommend scenes'),
             ),
+            if (hasScenes)
+              Tooltip(
+                message: 'Director Agent refines every scene + project memory',
+                child: FilledButton.tonalIcon(
+                  onPressed: busy ? null : onDirect,
+                  icon: const Icon(Icons.movie_filter_outlined),
+                  label: const Text('Direct all (AI)'),
+                ),
+              ),
           ],
         ),
         if (project.audio == null)
@@ -573,6 +651,11 @@ class _SceneTile extends ConsumerWidget {
                     icon: const Icon(Icons.edit_outlined, size: 18),
                     label: const Text('Reprompt'),
                   ),
+                TextButton.icon(
+                  onPressed: busy ? null : () => _directScene(context, ref),
+                  icon: const Icon(Icons.movie_filter_outlined, size: 18),
+                  label: const Text('Direct'),
+                ),
                 const Spacer(),
                 _ApproveButton(
                   approved: scene.sceneApproved,
@@ -639,6 +722,35 @@ class _SceneTile extends ConsumerWidget {
     if (instruction == null || instruction.trim().isEmpty) return;
     if (!context.mounted) return;
     await _frame(context, ref, 'draft', reprompt: instruction.trim());
+  }
+
+  Future<void> _directScene(BuildContext context, WidgetRef ref) async {
+    final allScenes =
+        ref.read(scenesStreamProvider(project.id)).valueOrNull ?? const [];
+    if (allScenes.isEmpty) return;
+    final instruction = await _askDirectorInstruction(
+      context,
+      title: 'Direct scene ${scene.index + 1}',
+    );
+    if (instruction == null || !context.mounted) return; // cancelled
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .directScenes(
+          project: project,
+          scenes: allScenes,
+          characters: allCharacters,
+          scope: 'single',
+          targetSceneId: scene.id,
+          customInstruction: instruction,
+        );
+    if (!context.mounted) return;
+    switch (result) {
+      case Ok<SceneDirection>(:final value):
+        messenger.showSnackBar(SnackBar(content: Text(value.agentNotes)));
+      case Err<SceneDirection>(:final failure):
+        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
   }
 
   Future<void> _approve(BuildContext context, WidgetRef ref) async {

@@ -1,5 +1,7 @@
 import 'package:tonecraft_core/tonecraft_core.dart';
 
+import '../entities/character.dart';
+import '../entities/project.dart';
 import '../entities/scene.dart';
 
 /// Read/write access to a project's scene timeline
@@ -49,6 +51,39 @@ abstract interface class SceneRecommendationRepository {
     String vocalMode = 'mixed',
     String title = 'ToneCraft Video',
     List<String> castCharacterIds = const [],
+    String? agentModel,
+  });
+}
+
+/// A re-direction returned by the Project Director Agent (Function): patched
+/// scenes, an updated (version-bumped) memory file, and the agent's notes.
+class SceneDirection {
+  const SceneDirection({
+    required this.scenes,
+    required this.memory,
+    required this.agentNotes,
+    required this.modelUsed,
+    required this.creditsUsed,
+  });
+
+  final List<Scene> scenes;
+  final ProjectMemory memory;
+  final String agentNotes;
+  final String modelUsed;
+  final int creditsUsed;
+}
+
+/// Port for the server-side Project Director Agent (agent-direct). Refines an
+/// existing timeline (one scene or all) without re-timing it.
+abstract interface class SceneDirectionRepository {
+  Future<Result<SceneDirection>> direct({
+    required String projectId,
+    required List<Scene> scenes,
+    required Project project,
+    List<Character> characters = const [],
+    String scope = 'all',
+    String? targetSceneId,
+    String customInstruction = '',
     String? agentModel,
   });
 }

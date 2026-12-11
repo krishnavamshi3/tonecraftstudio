@@ -19,6 +19,7 @@ from .application.characters.generate_character_image_use_case import (
 )
 from .application.credits.budget_guard import BudgetGuard
 from .application.frames.generate_frame_use_case import GenerateFrameUseCase
+from .application.scenes.direct_scenes_use_case import DirectScenesUseCase
 from .application.scenes.generate_scene_use_case import GenerateSceneUseCase
 from .application.scenes.recommend_scenes_use_case import RecommendScenesUseCase
 from .application.scripts.generate_script_use_case import GenerateScriptUseCase
@@ -30,6 +31,7 @@ from .domain.ports import (
     ImageGenerationPort,
     MusicGenerationPort,
     SceneDirectorPort,
+    SceneRedirectorPort,
     TextGenerationPort,
     TranscriptionPort,
     VideoGenerationPort,
@@ -40,6 +42,9 @@ from .infrastructure.ai.gemini.image_adapter import GeminiImageAdapter
 from .infrastructure.ai.gemini.lyria_adapter import GeminiLyriaAdapter
 from .infrastructure.ai.gemini.scene_director_adapter import (
     GeminiSceneDirectorAdapter,
+)
+from .infrastructure.ai.gemini.scene_redirector_adapter import (
+    GeminiSceneRedirectorAdapter,
 )
 from .infrastructure.ai.gemini.text_adapter import GeminiTextAdapter
 from .infrastructure.ai.gemini.transcription_adapter import (
@@ -93,6 +98,11 @@ class Container:
         )
         self._registry.register(
             "director", "gemini", lambda cfg: GeminiSceneDirectorAdapter(self._gemini)
+        )
+        self._registry.register(
+            "redirector",
+            "gemini",
+            lambda cfg: GeminiSceneRedirectorAdapter(self._gemini),
         )
         self._registry.register(
             "video", "gemini", lambda cfg: GeminiOmniVideoAdapter(self._gemini)
@@ -170,6 +180,12 @@ class Container:
         return RecommendScenesUseCase(
             director, self._media_fetch, self._ledger, self._budget
         )
+
+    def direct_scenes_use_case(self) -> DirectScenesUseCase:
+        redirector: SceneRedirectorPort = self._registry.resolve(
+            "redirector", "gemini"
+        )
+        return DirectScenesUseCase(redirector, self._ledger, self._budget)
 
     def generate_scene_use_case(self) -> GenerateSceneUseCase:
         video: VideoGenerationPort = self._registry.resolve("video", "gemini")
