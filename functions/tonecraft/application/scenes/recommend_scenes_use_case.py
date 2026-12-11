@@ -32,6 +32,7 @@ from ...domain.ports import (
 )
 from ...domain.result import Err, Ok, Result
 from ...infrastructure.ai.models import agent_credits, usd_for_credits
+from ..credits.budget_guard import BudgetGuard
 
 _STORY_FLOW = "story_voiceover"
 _PLANNER_NEON = "gemini-4-neon"
@@ -298,10 +299,12 @@ class RecommendScenesUseCase:
         director: SceneDirectorPort,
         media_fetch: MediaFetchPort,
         ledger: LedgerPort,
+        budget: BudgetGuard | None = None,
     ) -> None:
         self._director = director
         self._media = media_fetch
         self._ledger = ledger
+        self._budget = budget
 
     def execute(
         self, request: RecommendScenesRequest, user: AuthenticatedUser
@@ -319,6 +322,16 @@ class RecommendScenesUseCase:
         total_duration = resolve_total_duration(request.audio_duration_sec)
         model = planner_model(request.agent_model)
         prompt = build_director_prompt(request, total_duration)
+        credits = agent_credits(model, "all")
+
+        if self._budget is not None:
+            denied = self._budget.check(
+                owner_id=user.uid,
+                project_id=request.project_id,
+                planned_credits=credits,
+            )
+            if denied is not None:
+                return Err(denied)
 
         # Attach audio inline only when there is no usable transcript.
         audio = None
@@ -344,7 +357,6 @@ class RecommendScenesUseCase:
             raw.scenes, total_duration, list(request.cast), is_story, request.vocal_mode
         )
         memory = build_project_memory(raw, scenes, request)
-        credits = agent_credits(model, "all")
 
         self._ledger.append(
             LedgerEntry(

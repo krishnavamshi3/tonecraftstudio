@@ -21,6 +21,7 @@ from ...domain.failures import NotFoundFailure, ProviderFailure, ValidationFailu
 from ...domain.ports import LedgerPort, MediaFetchPort, TranscriptionPort
 from ...domain.result import Err, Ok, Result
 from ...infrastructure.ai.models import usd_for_credits
+from ..credits.budget_guard import BudgetGuard
 
 _TRANSCRIBE_CREDITS = 2
 _DEFAULT_DURATION_SEC = 32.0
@@ -99,10 +100,12 @@ class TranscribeSongUseCase:
         media: MediaFetchPort,
         transcription: TranscriptionPort,
         ledger: LedgerPort,
+        budget: BudgetGuard | None = None,
     ) -> None:
         self._media = media
         self._transcription = transcription
         self._ledger = ledger
+        self._budget = budget
 
     def execute(
         self, request: TranscribeSongRequest, user: AuthenticatedUser
@@ -111,6 +114,15 @@ class TranscribeSongUseCase:
             return Err(
                 ValidationFailure("Upload a song audio file first before transcribing.")
             )
+
+        if self._budget is not None:
+            denied = self._budget.check(
+                owner_id=user.uid,
+                project_id=request.project_id,
+                planned_credits=_TRANSCRIBE_CREDITS,
+            )
+            if denied is not None:
+                return Err(denied)
 
         try:
             media = self._media.fetch(request.audio_url)

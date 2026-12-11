@@ -17,6 +17,7 @@ from .application.auth.authorize_request_use_case import AuthorizeRequestUseCase
 from .application.characters.generate_character_image_use_case import (
     GenerateCharacterImageUseCase,
 )
+from .application.credits.budget_guard import BudgetGuard
 from .application.frames.generate_frame_use_case import GenerateFrameUseCase
 from .application.scenes.generate_scene_use_case import GenerateSceneUseCase
 from .application.scenes.recommend_scenes_use_case import RecommendScenesUseCase
@@ -56,6 +57,10 @@ from .infrastructure.media.ffmpeg_probe import FfmpegMediaProbe
 from .infrastructure.media.ffprobe_adapter import FfprobeAudioAdapter
 from .infrastructure.media.gcs_media_fetch import GcsMediaFetch
 from .infrastructure.persistence.firestore_ledger import FirestoreLedger
+from .infrastructure.persistence.firestore_ledger_read import FirestoreLedgerRead
+from .infrastructure.persistence.firestore_project_budget import (
+    FirestoreProjectBudget,
+)
 from .infrastructure.storage.gcs_audio_storage import GcsAudioStorage
 from .infrastructure.storage.gcs_image_storage import GcsImageStorage
 from .infrastructure.storage.gcs_video_storage import GcsVideoStorage
@@ -104,6 +109,11 @@ class Container:
         self._audio_probe = FfprobeAudioAdapter()
         self._assembler = FfmpegMediaAssembler()
         self._ledger = FirestoreLedger()
+        # Budget enforcement: reads the project's cap + its ledger spend so a
+        # billed action can be refused before any paid API call.
+        self._budget = BudgetGuard(
+            FirestoreProjectBudget(), FirestoreLedgerRead()
+        )
 
     @property
     def registry(self) -> AiProviderRegistry:
@@ -117,7 +127,9 @@ class Container:
 
     def generate_character_use_case(self) -> GenerateCharacterImageUseCase:
         image: ImageGenerationPort = self._registry.resolve("image", "gemini")
-        return GenerateCharacterImageUseCase(image, self._storage, self._ledger)
+        return GenerateCharacterImageUseCase(
+            image, self._storage, self._ledger, self._budget
+        )
 
     def manage_allowlist_use_case(self) -> ManageAllowlistUseCase:
         return ManageAllowlistUseCase(self._allowlist_admin, self._admin_email)
@@ -127,12 +139,12 @@ class Container:
             "transcription", "gemini"
         )
         return TranscribeSongUseCase(
-            self._media_fetch, transcription, self._ledger
+            self._media_fetch, transcription, self._ledger, self._budget
         )
 
     def generate_script_use_case(self) -> GenerateScriptUseCase:
         text_gen: TextGenerationPort = self._registry.resolve("text", "gemini")
-        return GenerateScriptUseCase(text_gen, self._ledger)
+        return GenerateScriptUseCase(text_gen, self._ledger, self._budget)
 
     def probe_audio_use_case(self) -> ProbeAudioUseCase:
         return ProbeAudioUseCase(self._media_fetch, self._audio_probe)
@@ -140,29 +152,35 @@ class Container:
     def generate_song_use_case(self) -> GenerateSongUseCase:
         music: MusicGenerationPort = self._registry.resolve("music", "lyria")
         return GenerateSongUseCase(
-            music, self._audio_storage, self._audio_probe, self._ledger
+            music, self._audio_storage, self._audio_probe, self._ledger, self._budget
         )
 
     def generate_voiceover_use_case(self) -> GenerateVoiceoverUseCase:
         voiceover: VoiceoverPort = self._registry.resolve("voiceover", "gemini-tts")
         return GenerateVoiceoverUseCase(
-            voiceover, self._audio_storage, self._audio_probe, self._ledger
+            voiceover,
+            self._audio_storage,
+            self._audio_probe,
+            self._ledger,
+            self._budget,
         )
 
     def recommend_scenes_use_case(self) -> RecommendScenesUseCase:
         director: SceneDirectorPort = self._registry.resolve("director", "gemini")
-        return RecommendScenesUseCase(director, self._media_fetch, self._ledger)
+        return RecommendScenesUseCase(
+            director, self._media_fetch, self._ledger, self._budget
+        )
 
     def generate_scene_use_case(self) -> GenerateSceneUseCase:
         video: VideoGenerationPort = self._registry.resolve("video", "gemini")
         return GenerateSceneUseCase(
-            video, self._video_storage, self._media_fetch, self._ledger
+            video, self._video_storage, self._media_fetch, self._ledger, self._budget
         )
 
     def generate_frame_use_case(self) -> GenerateFrameUseCase:
         image: ImageGenerationPort = self._registry.resolve("image", "gemini")
         return GenerateFrameUseCase(
-            image, self._storage, self._media_fetch, self._ledger
+            image, self._storage, self._media_fetch, self._ledger, self._budget
         )
 
     def assemble_video_use_case(self) -> AssembleVideoUseCase:

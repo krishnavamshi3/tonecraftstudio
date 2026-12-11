@@ -22,6 +22,7 @@ from ...infrastructure.ai.models import (
     select_agent_model,
     usd_for_credits,
 )
+from ..credits.budget_guard import BudgetGuard
 
 _DEFAULT_CAST = "Luna (Lead Character), Milo (Action Performer)"
 _FENCE_START = re.compile(r"^```[a-z]*\n?", re.IGNORECASE)
@@ -142,15 +143,31 @@ Rules:
 
 
 class GenerateScriptUseCase:
-    def __init__(self, text_gen: TextGenerationPort, ledger: LedgerPort) -> None:
+    def __init__(
+        self,
+        text_gen: TextGenerationPort,
+        ledger: LedgerPort,
+        budget: BudgetGuard | None = None,
+    ) -> None:
         self._text_gen = text_gen
         self._ledger = ledger
+        self._budget = budget
 
     def execute(
         self, request: GenerateScriptRequest, user: AuthenticatedUser
     ) -> Result[ScriptResult]:
         model = select_agent_model(request.agent_model)
         prompt = build_script_prompt(request)
+        credits = agent_credits(model, "batch")
+
+        if self._budget is not None:
+            denied = self._budget.check(
+                owner_id=user.uid,
+                project_id=request.project_id,
+                planned_credits=credits,
+            )
+            if denied is not None:
+                return Err(denied)
 
         try:
             raw = self._text_gen.generate(prompt, model)
@@ -161,7 +178,6 @@ class GenerateScriptUseCase:
         if not script_text:
             return Err(ProviderFailure("The AI model returned an empty script."))
 
-        credits = agent_credits(model, "batch")
         is_story = request.doc_type is ScriptDocType.storyscript
         self._ledger.append(
             LedgerEntry(

@@ -18,6 +18,7 @@ from ...domain.ports import (
 )
 from ...domain.result import Err, Ok, Result
 from ...infrastructure.ai.models import select_lyria_model, usd_for_credits
+from ..credits.budget_guard import BudgetGuard
 
 _FULL_TRACK = "full_track"
 
@@ -46,11 +47,13 @@ class GenerateSongUseCase:
         storage: AudioStoragePort,
         probe: AudioProbePort,
         ledger: LedgerPort,
+        budget: BudgetGuard | None = None,
     ) -> None:
         self._music = music
         self._storage = storage
         self._probe = probe
         self._ledger = ledger
+        self._budget = budget
 
     def execute(
         self, request: GenerateSongRequest, user: AuthenticatedUser
@@ -62,6 +65,15 @@ class GenerateSongUseCase:
 
         full_track = request.song_length == _FULL_TRACK
         selection = select_lyria_model(full_track)
+
+        if self._budget is not None:
+            denied = self._budget.check(
+                owner_id=user.uid,
+                project_id=request.project_id,
+                planned_credits=selection.credits,
+            )
+            if denied is not None:
+                return Err(denied)
 
         try:
             audio = self._music.generate(

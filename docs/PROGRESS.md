@@ -8,8 +8,8 @@
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 4 — Video, Assembly & Exports (started)
-- **Overall completion:** ~90% (Phase 0–3 done; Phase 4 nearly complete — video, assembly + credit ledger in)
-- **Current focus:** Phase 4 **credit ledger + cost estimates** (client) is in: a Firestore-direct, owner/project-scoped read of `/creditLedger` (entries the Functions already write server-side after every billed action) surfaces a per-project spend summary + charge list, and a pure `estimateProjectCost` (mirroring the backend credit rates: video per-sec by resolution, image/frame credits, agent batch, chorus-reuse dedup, free FFmpeg reframe/assembly) drives a projected render-cost card with a budget bar against `project.creditBudget`. New `CreditLedgerEntry`/`CreditSummary` + `LedgerRepository` + `FirestoreLedgerRepository`, a Credits section on the project page. 85 app tests + 114 pytest green; analyze/ruff/mypy clean. **Server-side budget enforcement** (block a billed call that would exceed the budget) is the remaining ledger piece. Next: Phase 5 (web, hardening, delete legacy/web-ts at parity). Deferred: live ffmpeg/Cloud Run image, an in-app video player, Files-API/ffmpeg video-extension fallbacks.
+- **Overall completion:** ~91% (Phase 0–3 done; Phase 4 nearly complete — video, assembly, credit ledger + budget enforcement in)
+- **Current focus:** Phase 4 **server-side budget enforcement** now closes the ledger loop. A new `BudgetGuard` (application/credits) reads a project's optional `creditBudget` (new `ProjectBudgetPort` → `FirestoreProjectBudget`, owner-checked) and its ledger spend (new `LedgerReadPort` → `FirestoreLedgerRead`), and every billed use case — frame, scene, character, song, voice-over, director, script, transcription — checks it *before* the paid AI call, returning a `BudgetFailure` (no generation, no storage, no ledger write) when the planned credits would exceed the cap. The guard is wired to all 8 use cases in `container.py`; it's an optional ctor arg (no guard = no cap) so existing wiring/tests are unaffected, and unscoped ids (global vault / no project) bypass it. 126 pytest (+12) + 85 app tests green; ruff/mypy/analyze clean. This completes the credit ledger (client read + estimates from the prior slice, server write + enforce here). Next: Phase 5 (web, hardening, delete legacy/web-ts at parity). Deferred: live ffmpeg/Cloud Run image, an in-app video player, Files-API/ffmpeg video-extension fallbacks.
 - **Next up:** the video client slice (per-scene generate + clip preview + status), then assembly (FFmpeg on Cloud Run) + exports.
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
@@ -79,7 +79,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 21 | project:generate-frame | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; draft 2 / final by model+size; char-sheet + prev-frame refs + reprompt; client: per-scene draft/final/reprompt + frame preview + approval gate; ffmpeg 640px draft later)_ |
 | 22 | project:generate-scene (video) | 4 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; omni video from approved keyframe; lip-sync perf direction; 720p default, credits=dur×per-sec; native prev_interaction_id extension. Client: 16:9/9:16 buttons + clip preview + status persistence. Files-API/ffmpeg fallbacks + inline player later)_ |
 | 23 | project:assemble (ffmpeg) | 4 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; 16:9/9:16 export, Shorts selection + native_full, chorus reuse, karaoke SRT, animatic fallback; 0 extra credits; FfmpegMediaAssembler on Cloud Run. Client: Export section + outputs persisted to project.outputs. Live ffmpeg + in-app player later)_ |
-| 24 | ledger + cost estimates | 4 | ➖ | ✅ | ✅ | ➖ | ✅ | _(server writes entries already; client: Firestore-direct owner/project ledger read + spend summary, pure credit estimator mirroring backend rates, budget bar. Server-side budget enforcement later)_ |
+| 24 | ledger + cost estimates | 4 | ➖ | ✅ | ✅ | ✅ | ✅ | _(server writes entries + enforces per-project budget before every billed action via BudgetGuard; client: Firestore-direct owner/project ledger read + spend summary, pure credit estimator mirroring backend rates, budget bar)_ |
 
 Cross‑cutting:
 | Item | Status |
@@ -98,6 +98,19 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (23)** — Phase 4 **server-side budget enforcement** (Functions): a billed action is
+  refused before any paid API call when it would exceed the project's credit budget. New `BudgetGuard`
+  (`application/credits/budget_guard.py`) + two ports — `ProjectBudgetPort` (→ `FirestoreProjectBudget`,
+  reads `projects/{id}.creditBudget`, owner-checked) and `LedgerReadPort` (→ `FirestoreLedgerRead`, sums
+  the project's ledger spend). All 8 billed use cases (frame, scene, character, song, voice-over, director,
+  script, transcribe) compute planned credits up front and call `guard.check(...)` before the AI call,
+  returning `BudgetFailure` on overrun (no generation, storage or ledger write). Wired to every use case in
+  `container.py`; guard is an optional ctor arg (absent = no cap) so existing tests are untouched, and
+  unscoped ids (`""`/`project`/`vault`/None, e.g. global character vault) bypass the cap. No-budget and
+  `≤0` budgets mean no cap; `==budget` is allowed, `>budget` refused. New `InMemoryLedgerRead` +
+  `FakeProjectBudget` fakes, `test_budget_guard.py` (7) + `test_budget_enforcement.py` (5, incl. "paid call
+  skipped" + prior-spend). 126 pytest green; ruff/mypy clean. Closes the ledger loop (client read/estimates
+  + server write/enforce).
 - **2026-12-11 (22)** — Phase 4 **credit ledger + estimates** (Flutter): surfaces spend + projected cost.
   New `CreditLedgerEntry` + `CreditSummary` + `LedgerRepository` (domain) and `FirestoreLedgerRepository`
   (owner/project-scoped read of `/creditLedger`, sorted newest-first in memory — no composite index); the

@@ -22,6 +22,7 @@ from ...infrastructure.ai.models import (
     select_tts_model,
     usd_for_credits,
 )
+from ..credits.budget_guard import BudgetGuard
 from .generate_song_use_case import _duration_of
 
 
@@ -41,11 +42,13 @@ class GenerateVoiceoverUseCase:
         storage: AudioStoragePort,
         probe: AudioProbePort,
         ledger: LedgerPort,
+        budget: BudgetGuard | None = None,
     ) -> None:
         self._voiceover = voiceover
         self._storage = storage
         self._probe = probe
         self._ledger = ledger
+        self._budget = budget
 
     def execute(
         self, request: GenerateVoiceoverRequest, user: AuthenticatedUser
@@ -59,6 +62,15 @@ class GenerateVoiceoverUseCase:
 
         selection = select_tts_model(request.multi_speaker)
         voice = normalize_voice(request.voice_name)
+
+        if self._budget is not None:
+            denied = self._budget.check(
+                owner_id=user.uid,
+                project_id=request.project_id,
+                planned_credits=selection.credits,
+            )
+            if denied is not None:
+                return Err(denied)
 
         try:
             audio = self._voiceover.synthesize(

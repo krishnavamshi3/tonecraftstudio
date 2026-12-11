@@ -74,6 +74,22 @@ class LedgerPort(ABC):
     def append(self, entry: LedgerEntry) -> None: ...
 
 
+class LedgerReadPort(ABC):
+    """Reads how many credits a project has already spent (ledger sum). Used by
+    budget enforcement before a billed action runs."""
+
+    @abstractmethod
+    def total_credits(self, owner_id: str, project_id: str) -> int: ...
+
+
+class ProjectBudgetPort(ABC):
+    """Reads a project's optional credit budget cap (None = no cap), scoped to
+    its owner so one user cannot probe another's budget."""
+
+    @abstractmethod
+    def budget_for(self, owner_id: str, project_id: str) -> float | None: ...
+
+
 # --- AI capabilities ----------------------------------------------------------
 @dataclass(frozen=True)
 class ImageGenerationRequest:

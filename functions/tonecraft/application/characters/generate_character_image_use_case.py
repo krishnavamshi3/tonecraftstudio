@@ -17,6 +17,7 @@ from ...domain.ports import (
 )
 from ...domain.result import Err, Ok, Result
 from ...infrastructure.ai.models import select_image_model, usd_for_credits
+from ..credits.budget_guard import BudgetGuard
 
 # Legacy prompt wrapper (server.ts) — kept faithful for visual consistency.
 _PROMPT_TEMPLATE = (
@@ -43,10 +44,12 @@ class GenerateCharacterImageUseCase:
         image: ImageGenerationPort,
         storage: ImageStoragePort,
         ledger: LedgerPort,
+        budget: BudgetGuard | None = None,
     ) -> None:
         self._image = image
         self._storage = storage
         self._ledger = ledger
+        self._budget = budget
 
     def execute(
         self, request: GenerateCharacterRequest, user: AuthenticatedUser
@@ -61,6 +64,15 @@ class GenerateCharacterImageUseCase:
         selection = select_image_model(
             request.image_model, request.image_size, quality=request.quality
         )
+
+        if self._budget is not None:
+            denied = self._budget.check(
+                owner_id=user.uid,
+                project_id=request.project_id,
+                planned_credits=selection.credits,
+            )
+            if denied is not None:
+                return Err(denied)
 
         try:
             image = self._image.generate(

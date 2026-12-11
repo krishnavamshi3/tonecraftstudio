@@ -24,6 +24,7 @@ from ...infrastructure.ai.models import (
     select_frame_size,
     usd_for_credits,
 )
+from ..credits.budget_guard import BudgetGuard
 
 _DEFAULT_STYLE = "3D Stop-Motion Felt Storybook"
 _MAX_PARTS = 6  # reference-image cap before the text prompt (mirrors legacy)
@@ -134,11 +135,13 @@ class GenerateFrameUseCase:
         storage: ImageStoragePort,
         media_fetch: MediaFetchPort,
         ledger: LedgerPort,
+        budget: BudgetGuard | None = None,
     ) -> None:
         self._image = image
         self._storage = storage
         self._media = media_fetch
         self._ledger = ledger
+        self._budget = budget
 
     def execute(
         self, request: GenerateFrameRequest, user: AuthenticatedUser
@@ -152,6 +155,16 @@ class GenerateFrameUseCase:
 
         model = select_frame_model(request.image_model, request.tier)
         size = select_frame_size(model, request.tier, request.image_size)
+        credits = frame_credits(model, request.tier, size)
+
+        if self._budget is not None:
+            denied = self._budget.check(
+                owner_id=user.uid,
+                project_id=request.project_id,
+                planned_credits=credits,
+            )
+            if denied is not None:
+                return Err(denied)
 
         ref_images, ref_notes = self._collect_references(request)
         singer = _singer_name(request)
@@ -175,7 +188,6 @@ class GenerateFrameUseCase:
         url = self._storage.save_image(
             image.data, image.mime_type, prefix=f"{request.tier}_frame"
         )
-        credits = frame_credits(model, request.tier, size)
 
         action = (
             f"Scene {request.scene_index} Low-Res Draft Starting Frame"

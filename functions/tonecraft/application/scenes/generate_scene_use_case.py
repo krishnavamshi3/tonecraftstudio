@@ -31,6 +31,7 @@ from ...infrastructure.ai.models import (
     usd_for_credits,
     video_credits,
 )
+from ..credits.budget_guard import BudgetGuard
 
 _DEFAULT_STYLE = "3D Stop-Motion Felt Storybook"
 
@@ -197,11 +198,13 @@ class GenerateSceneUseCase:
         storage: VideoStoragePort,
         media_fetch: MediaFetchPort,
         ledger: LedgerPort,
+        budget: BudgetGuard | None = None,
     ) -> None:
         self._video = video
         self._storage = storage
         self._media = media_fetch
         self._ledger = ledger
+        self._budget = budget
 
     def execute(
         self, request: GenerateSceneRequest, user: AuthenticatedUser
@@ -231,6 +234,16 @@ class GenerateSceneUseCase:
                     "off Extend Previous Scene."
                 )
             )
+
+        credits = video_credits(resolution, duration)
+        if self._budget is not None:
+            denied = self._budget.check(
+                owner_id=user.uid,
+                project_id=request.project_id,
+                planned_credits=credits,
+            )
+            if denied is not None:
+                return Err(denied)
 
         singer = _singer(request)
         perf = performance_instruction(request, singer, duration)
@@ -265,7 +278,6 @@ class GenerateSceneUseCase:
         url = self._storage.save_video(
             video.data, video.mime_type, prefix=f"scene_{ratio_slug}"
         )
-        credits = video_credits(resolution, duration)
 
         ext_label = " (Extended from prev)" if is_extension else ""
         self._ledger.append(
