@@ -30,6 +30,8 @@ from .application.transcription.transcribe_song_use_case import (
 )
 from .domain.ports import (
     ImageGenerationPort,
+    MediaAssemblyPort,
+    MediaProbePort,
     MusicGenerationPort,
     SceneDirectorPort,
     SceneRedirectorPort,
@@ -62,6 +64,8 @@ from .infrastructure.media.ffmpeg_assembler import FfmpegMediaAssembler
 from .infrastructure.media.ffmpeg_probe import FfmpegMediaProbe
 from .infrastructure.media.ffprobe_adapter import FfprobeAudioAdapter
 from .infrastructure.media.gcs_media_fetch import GcsMediaFetch
+from .infrastructure.media.remote_assembler import RemoteMediaAssembler
+from .infrastructure.media.remote_probe import RemoteMediaProbe
 from .infrastructure.persistence.firestore_jobs import FirestoreJobStore
 from .infrastructure.persistence.firestore_ledger import FirestoreLedger
 from .infrastructure.persistence.firestore_ledger_read import FirestoreLedgerRead
@@ -76,8 +80,22 @@ from .infrastructure.storage.gcs_video_storage import GcsVideoStorage
 class Container:
     def __init__(self) -> None:
         self._config = EnvStudioConfig()
-        self._media = FfmpegMediaProbe()
         self._gemini = GeminiClient()
+
+        # ffmpeg assembly runs on the dedicated Cloud Run render image (ADR-0002);
+        # the Functions runtime has no ffmpeg binary. When ASSEMBLY_SERVICE_URL is
+        # set we POST the resolved AssemblySpec to that service; otherwise we keep
+        # the in-process ffmpeg path (used only where ffmpeg is actually present —
+        # local/integration — and otherwise reported unavailable by the probe).
+        assembly_service_url = os.environ.get("ASSEMBLY_SERVICE_URL", "").strip()
+        self._media: MediaProbePort
+        self._assembler: MediaAssemblyPort
+        if assembly_service_url:
+            self._media = RemoteMediaProbe()
+            self._assembler = RemoteMediaAssembler(assembly_service_url)
+        else:
+            self._media = FfmpegMediaProbe()
+            self._assembler = FfmpegMediaAssembler()
 
         self._registry = AiProviderRegistry()
         # The one place AI providers are named. Add new providers here only.
@@ -119,7 +137,6 @@ class Container:
         self._video_storage = GcsVideoStorage()
         self._media_fetch = GcsMediaFetch()
         self._audio_probe = FfprobeAudioAdapter()
-        self._assembler = FfmpegMediaAssembler()
         self._ledger = FirestoreLedger()
         # Budget enforcement: reads the project's cap + its ledger spend so a
         # billed action can be refused before any paid API call.
