@@ -102,12 +102,21 @@ authoritative; findings cached in the doc so Phase C doesn't re-research.
       (25.0.5.1) + repointed `JAVA_HOME`; `emulators:exec` now runs **firestore 14/14 + storage 10/10**
       (the 2 new `jobs` cases included). firebase-tools 15.39.0's JDK < 25 refusal is cleared.
 
-## Phase E — Infra: Cloud Run ffmpeg image + CI  ⬜
-- [ ] Build the **Cloud Run ffmpeg** image (Dockerfile) implementing `MediaAssemblyPort`; wire
-      `ASSEMBLY_SERVICE_URL`. Functions enqueue/invoke it.
-- [ ] **CI pipeline**: Dart (`melos analyze/test`) + Python (`ruff/mypy/pytest`) + emulator rules tests,
-      on push/PR. (GitHub Actions.)
+## Phase E — Infra: Cloud Run ffmpeg image + CI  ✅ (2026-12-12)
+- [x] Built the **Cloud Run ffmpeg** image (`infra/cloudrun/`: Dockerfile + Flask `server.py`) running the
+      existing `FfmpegMediaAssembler` behind `POST /assemble`; added `RemoteMediaAssembler` (implements
+      `MediaAssemblyPort`) + `RemoteMediaProbe` + a shared `assembly_wire.py`, selected in `container.py` on
+      **`ASSEMBLY_SERVICE_URL`**. Assembly still runs through the Phase-D `JobCoordinator`. Built locally and
+      rendered a sample export — 1280×720 h264+aac MP4, ffprobe-verified (commands in `infra/cloudrun/README.md`).
+- [x] **CI pipeline** (`.github/workflows/ci.yml`, push/PR): Dart (`melos analyze/test`) + Python
+      (`ruff/mypy/pytest`, clean venv) + emulator rules tests (firestore 14 + storage 10 on **Temurin JDK 25**).
+      GitHub Actions. ffmpeg excluded (FakeMediaAssembler covers assembly).
+- Prereqs fixed for a genuinely-green CI: retyped `bearer_token` to a `HeaderLookup` protocol (py.typed
+  werkzeug broke mypy on a fresh venv); migrated the Dart workspace from legacy `melos.yaml` to a Dart pub
+  workspace (melos 8 / Dart 3.12).
 **Done when:** ffmpeg assembles a sample export; CI is green on a push.
+**Not done here (needs GCP creds):** deploy the image to Cloud Run + set `ASSEMBLY_SERVICE_URL`; wire the
+OIDC `token_provider`; flip the long jobs to true fire-and-return.
 
 ## Phase F — Phase 5 hardening  ⬜
 - [ ] **Admin allowlist UI** (backend done; cap #7 `ui` still 🟡) — invite/pause/revoke screen.

@@ -8,12 +8,32 @@
 - **Last updated:** 2026-12-12
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 5 — Web, Hardening & Legacy Removal (in progress)
-- **Overall completion:** ~93% of code ported (Phase 0–4 complete, legacy deleted). Remaining is
-  environment unblock (Java 21 + emulators), live-run verification (keys), infra (Cloud Run ffmpeg,
-  async jobs, `models.py`, CI), Phase 5 hardening, and deferred niceties — sequenced in
-  [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) as one-session-per-phase (A–G).
-- **Current focus:** **Phase D (infra: model catalog + async job pattern) is COMPLETE on the server side
-  (2026-12-12).** (1) **Model catalog** — recovered `models.ts` from git history and ported the full
+- **Overall completion:** ~95% of code ported (Phase 0–4 complete, legacy deleted). Infra is now in place
+  (Cloud Run ffmpeg render image + remote adapter, async jobs, `models.py`, GitHub Actions CI). Remaining is
+  Phase 5 hardening and deferred niceties — sequenced in
+  [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) as one-session-per-phase (A–G); A–E done.
+- **Current focus:** **Phase E (infra: Cloud Run ffmpeg render image + GitHub Actions CI) is COMPLETE
+  (2026-12-12).** (1) **Cloud Run render image** — `infra/cloudrun/` holds a `python:3.12-slim`+ffmpeg
+  Dockerfile and a small Flask service (`server.py`: `POST /assemble` wire-JSON → `AssemblySpec` →
+  `FfmpegMediaAssembler` → MP4 body; `GET /healthz`), shipping only the pure `tonecraft` media package (no
+  firebase/google-genai on the render path). **(2) Remote adapter** — `RemoteMediaAssembler` (implements
+  `MediaAssemblyPort`, POSTs the spec to the service via stdlib urllib, injectable transport + optional OIDC
+  `token_provider`) + `RemoteMediaProbe` (ffmpeg lives on the image) + a single shared wire contract
+  (`assembly_wire.py`, base64 media, imported by both sides). `container.py` selects remote vs in-process on
+  **`ASSEMBLY_SERVICE_URL`**; assembly still flows through the Phase-D `JobCoordinator` unchanged.
+  **Done-check:** built the image locally and rendered a **sample export** — two short test clips + a sine
+  track POSTed to the running container returned a valid **1280×720 h264+aac MP4** (ffprobe-verified); exact
+  commands in `infra/cloudrun/README.md`. **(3) GitHub Actions CI** (`.github/workflows/ci.yml`, push/PR):
+  `functions` (clean venv → ruff+mypy+pytest, Python 3.11), `flutter` (melos bootstrap/analyze/test), `rules`
+  (firestore 14 + storage 10 on the emulator, Temurin **JDK 25**). ffmpeg is NOT in CI (FakeMediaAssembler
+  covers assembly). **Two fixes this phase were needed for a genuinely-green CI:** (a) a fresh `pip install`
+  now pulls a py.typed werkzeug, so `bearer_token` was retyped against a `HeaderLookup` protocol (unblocks
+  mypy's 12 `req.headers` errors); (b) the Dart workspace used a legacy `melos.yaml` that melos 8 (the
+  installed version) can't read and melos 6 can't run on Dart 3.12 — **migrated to a Dart pub workspace**
+  (root `pubspec.yaml` with `workspace:`/`melos:`, `resolution: workspace` per member, single root lockfile).
+  **Gate:** ruff + mypy clean, **165 pytest** (+10); melos analyze 3/3 + test (app+domain) green. See
+  changelog (37). _Earlier:_ **Phase D (infra: model catalog + async job pattern) is COMPLETE on the server
+  side (2026-12-12).** (1) **Model catalog** — recovered `models.ts` from git history and ported the full
   descriptive catalog into `models.py`: `AgentModelOption`/`ImageModelOption`/`VideoModelProfile` dataclasses
   + the `AGENT_MODELS`/`IMAGE_MODELS`/`VIDEO_MODEL_PROFILES` lists + accessors/validators. Credit fields are
   **derived** from the existing tested credit dicts (one source of truth; a test asserts catalog == selection
@@ -70,13 +90,14 @@
   Also open in Phase 5: `flutterfire configure` (needs a real project),
   load/observability. Deferred: live ffmpeg/Cloud Run image, an in-app video player, Files-API/ffmpeg
   video-extension fallbacks.
-- **Next up:** **Phase E** of [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) — infra: Cloud Run ffmpeg image + CI.
-  _Emulator unblock DONE (2026-12-12)_ — JDK 25 installed + default; the 14 Firestore rules cases (incl. the 2
-  new `jobs` cases) + 10 storage cases run green. Phase D follow-ups (non-blocking): the Flutter
-  **job-doc watcher** UI (client watches `jobs/{jobId}` for live progress — the server writes the doc now) and
-  flipping the long-job Functions to true **fire-and-return** (Cloud Run always-on CPU or a Firestore-trigger
-  worker — couples to the Cloud Run image in Phase E). Also still optional: surface the voiceover fine-grained
-  controls (multi-voice/style) in the project detail UI — the backend contract already accepts them.
+- **Next up:** **Phase F** of [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) — Phase 5 hardening. Phase E done:
+  Cloud Run ffmpeg image + remote adapter wired, CI live on push/PR. Deferred/non-blocking follow-ups that
+  couple to Phase E: (1) deploy the render image to Cloud Run (needs GCP creds — the build/deploy/private-
+  invoker steps are documented in `infra/cloudrun/README.md`, not run here) and set `ASSEMBLY_SERVICE_URL`
+  on the Functions; (2) wire `RemoteMediaAssembler`'s `token_provider` to a real Google OIDC token for the
+  private service; (3) flip the long-job Functions to true **fire-and-return** (the Cloud Run image now
+  exists to host it); (4) the Flutter **job-doc watcher** UI (client watches `jobs/{jobId}` — the server
+  writes the doc); (5) surface the voiceover fine-grained controls (multi-voice/style) in the detail UI.
 - **Blockers (local testing):** **Phase A cleared both emulator blockers (2026-12-11).**
   1. ~~Firestore/Auth/Storage emulators need Java 21+~~ — **RESOLVED**: Oracle JDK 21.0.2 is installed; run
      the emulators with `JAVA_HOME=$(/usr/libexec/java_home -v 21)` (the default `java` is still Homebrew 17,
@@ -191,7 +212,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 20 | project:agent-direct | 3 | ✅ | ✅ | ✅ | ✅ | ✅ | _(Director Agent `direct_scenes` Function: scope all/single + custom instruction; patches direction fields without re-timing; 14 pytest + 4 app tests)_ |
 | 21 | project:generate-frame | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; draft 2 / final by model+size; char-sheet + prev-frame refs + reprompt; client: per-scene draft/final/reprompt + frame preview + approval gate; ffmpeg 640px draft later. **Phase C live: PASS** — `gemini-3.1-flash-lite-image` 1K returned a 924 KB JPEG decoding to GeneratedImage)_ |
 | 22 | project:generate-scene (video) | 4 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; omni video from approved keyframe; lip-sync perf direction; 720p default, credits=dur×per-sec; native prev_interaction_id extension. Client: 16:9/9:16 buttons + clip preview + status persistence. Files-API/ffmpeg fallbacks + inline player later. **Phase C live: PASS** — decodes to GeneratedVideo (1.4 MB mp4, 360p/3s) after fixing the model id `gemini-omni-1.2-flash` (404) → `gemini-omni-flash-preview`; `interactions.create` path confirmed correct)_ |
-| 23 | project:assemble (ffmpeg) | 4 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; 16:9/9:16 export, Shorts selection + native_full, chorus reuse, karaoke SRT, animatic fallback; 0 extra credits; FfmpegMediaAssembler on Cloud Run. Client: Export section + outputs persisted to project.outputs. Live ffmpeg + in-app player later)_ |
+| 23 | project:assemble (ffmpeg) | 4 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; 16:9/9:16 export, Shorts selection + native_full, chorus reuse, karaoke SRT, animatic fallback; 0 extra credits. **Phase E: the ffmpeg render now runs on the Cloud Run image** — `RemoteMediaAssembler` POSTs the `AssemblySpec` to the service (selected by `ASSEMBLY_SERVICE_URL`), still wrapped in the Phase-D job lifecycle; sample export ffprobe-verified in Docker. Client: Export section + outputs persisted to project.outputs. GCP deploy + in-app player later)_ |
 | 24 | ledger + cost estimates | 4 | ➖ | ✅ | ✅ | ✅ | ✅ | _(server writes entries + enforces per-project budget before every billed action via BudgetGuard; client: Firestore-direct owner/project ledger read + spend summary, pure credit estimator mirroring backend rates, budget bar)_ |
 
 Cross‑cutting:
@@ -203,14 +224,49 @@ Cross‑cutting:
 | Admin access management | ✅ ManageAllowlistUseCase + admin_allowlist function (admin-gated); 8 tests |
 | Dirty-Dozen rules tests | ✅ 12/12 green on the emulator (Java 21, 2026-12-11) + storage rules 10/10 |
 | firestore.rules ported + Dirty‑Dozen tests | ✅ ported; 12 Dirty-Dozen cases pass on the emulator |
-| Cloud Run ffmpeg image | ⬜ |
-| Async job pattern (jobs collection + watchers) | 🟡 server done (Job entity + `JobStorePort`/`FirestoreJobStore` + `JobCoordinator`, wired into frames/scenes/assembly; `jobs/{jobId}` rules owner-read + server-only-write; coordinator tests). Client watcher UI + fire-and-return flip = follow-ups; rules emulator run blocked (JDK 25) |
+| Cloud Run ffmpeg image | ✅ `infra/cloudrun/` Dockerfile (python:3.12-slim + ffmpeg) + Flask `server.py` (`/assemble`, `/healthz`); `RemoteMediaAssembler` + `RemoteMediaProbe` + shared `assembly_wire.py`; container selects on `ASSEMBLY_SERVICE_URL`. Built + sample export ffprobe-verified (1280×720 h264+aac). GCP deploy documented, not run (no creds) |
+| Async job pattern (jobs collection + watchers) | 🟡 server done (Job entity + `JobStorePort`/`FirestoreJobStore` + `JobCoordinator`, wired into frames/scenes/assembly; `jobs/{jobId}` rules owner-read + server-only-write; coordinator tests; rules suite now green on JDK 25). Assembly runs through the Cloud Run image via `RemoteMediaAssembler`. Client watcher UI + true fire-and-return flip = follow-ups |
 | Model catalog `models.py` (from models.ts) | ✅ full descriptive catalog ported (options/profiles + accessors/validators); credits derived from the tested dicts; live ids; 9 tests |
-| CI (Dart + Python + emulator) | ⬜ |
+| CI (Dart + Python + emulator) | ✅ `.github/workflows/ci.yml` on push/PR — functions (ruff+mypy+pytest, clean venv, py3.11), flutter (melos analyze+test, Dart 3.12), rules (firestore 14 + storage 10 on the emulator, Temurin JDK 25). ffmpeg excluded (FakeMediaAssembler) |
 
 ---
 
 ## Changelog (newest first)
+- **2026-12-12 (37)** — **Phase E (infra: Cloud Run ffmpeg image + CI) DONE.**
+  **(1) Cloud Run render image.** `infra/cloudrun/`: a `python:3.12-slim` + ffmpeg Dockerfile and a tiny
+  Flask service (`server.py` — `POST /assemble` reconstructs the `AssemblySpec` from the posted wire JSON and
+  runs the existing `FfmpegMediaAssembler`, returning the MP4 as the raw body; `GET /healthz`). The image
+  ships only the pure `tonecraft` media package — the assembly path imports no firebase/google-genai — so it
+  stays slim; build context is the repo root with a `.dockerignore` allowlisting that package + this dir;
+  runs unprivileged under gunicorn. **(2) Remote adapter + wiring.** `RemoteMediaAssembler` (implements
+  `MediaAssemblyPort`; POSTs the serialized spec to `{ASSEMBLY_SERVICE_URL}/assemble` via stdlib urllib —
+  no new runtime dep — with an injectable transport for tests and an optional OIDC `token_provider` for a
+  private service; non-200 → RuntimeError → mapped to `ProviderFailure`). `RemoteMediaProbe` reports ffmpeg
+  available (it lives on the image) so `AssembleVideoUseCase` renders remotely instead of short-circuiting on
+  the "ffmpeg unavailable" deferral. One shared pure wire contract, `assembly_wire.py`
+  (`spec_to_payload`/`payload_to_spec`, media inline as base64, version-checked), is imported by both the
+  adapter and the service. `container.py` selects `RemoteMediaAssembler`+`RemoteMediaProbe` when
+  `ASSEMBLY_SERVICE_URL` is set, else the in-process ffmpeg path; assembly still flows through the Phase-D
+  `JobCoordinator` unchanged (the domain stays pure — HTTP only in the adapter). **Done-check:** built the
+  image and rendered a sample export — two short lavfi test clips + a sine track POSTed to the running
+  container returned a valid **1280×720 h264+aac MP4** (ffprobe-verified); exact build/run/ffprobe commands in
+  `infra/cloudrun/README.md`. CI does **not** run ffmpeg (FakeMediaAssembler covers assembly in pytest).
+  **(3) GitHub Actions CI** (`.github/workflows/ci.yml`, push/PR, 3 jobs): *functions* — Python 3.11 (matches
+  the python311 deploy runtime), clean venv from `requirements-dev.txt`, then ruff + mypy + pytest; *flutter* —
+  Flutter 3.44.1 (Dart 3.12), melos 8.1.0, `melos bootstrap` + `run analyze` + `run test`; *rules* —
+  firebase-tools 15.39.0 `emulators:exec` for firestore (14) + storage (10), on actions/setup-java **Temurin
+  25** (the CLI refuses JDK < 25). **Two fixes required for a genuinely-green CI, not cosmetic:** (a) a fresh
+  `pip install -r requirements.txt` now pulls a py.typed werkzeug, so mypy rejected all 12
+  `bearer_token(req.headers)` call sites (`Headers` is not `Mapping[str,str]`) — retyped `bearer_token` to a
+  structural `HeaderLookup` protocol (both a dict and werkzeug Headers satisfy it); (b) the Dart workspace used
+  a legacy `melos.yaml` that **melos 8 (the installed version) ignores** and **melos 6 can't run on Dart 3.12**
+  (it prompts about the unsupported SDK and aborts with no TTY), i.e. the workspace was unbuildable — migrated
+  it to a **Dart pub workspace** (root `pubspec.yaml` with `workspace:` + the `melos:` config, `resolution:
+  workspace` on each member, a single committed root lockfile; legacy `melos.yaml` removed). **Gate:** ruff +
+  mypy clean, **165 pytest** (+10: wire round-trip/rejection, adapter post/error/auth, use-case-through-remote);
+  `melos run analyze` 3/3 clean + `melos run test` (app + domain) green. **Follow-ups (non-blocking, need GCP
+  creds):** deploy the image to Cloud Run + set `ASSEMBLY_SERVICE_URL`; wire the OIDC `token_provider`; flip the
+  long jobs to true fire-and-return; the Flutter job-doc watcher UI. **Next: Phase F** (Phase 5 hardening).
 - **2026-12-12 (36)** — **Emulator unblock (Phase E prerequisite) DONE.** firebase-tools 15.39.0 was
   `fail fast`-refusing JDK < 25 ("Please install a JDK at version 25 or above"), so the 14 Phase-D Firestore
   rules cases (incl. the 2 new `jobs` cases) couldn't run. Installed Homebrew **`openjdk@25`** (25.0.5.1,
