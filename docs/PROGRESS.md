@@ -8,8 +8,19 @@
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 4 — Video, Assembly & Exports (started)
-- **Overall completion:** ~91% (Phase 0–3 done; Phase 4 nearly complete — video, assembly, credit ledger + budget enforcement in)
-- **Current focus:** Phase 4 **server-side budget enforcement** now closes the ledger loop. A new `BudgetGuard` (application/credits) reads a project's optional `creditBudget` (new `ProjectBudgetPort` → `FirestoreProjectBudget`, owner-checked) and its ledger spend (new `LedgerReadPort` → `FirestoreLedgerRead`), and every billed use case — frame, scene, character, song, voice-over, director, script, transcription — checks it *before* the paid AI call, returning a `BudgetFailure` (no generation, no storage, no ledger write) when the planned credits would exceed the cap. The guard is wired to all 8 use cases in `container.py`; it's an optional ctor arg (no guard = no cap) so existing wiring/tests are unaffected, and unscoped ids (global vault / no project) bypass it. 126 pytest (+12) + 85 app tests green; ruff/mypy/analyze clean. This completes the credit ledger (client read + estimates from the prior slice, server write + enforce here). Next: Phase 5 (web, hardening, delete legacy/web-ts at parity). Deferred: live ffmpeg/Cloud Run image, an in-app video player, Files-API/ffmpeg video-extension fallbacks.
+- **Overall completion:** ~92% (Phase 0–4 effectively complete; Phase 5 started — web target enabled)
+- **Current focus:** Phase 5 kicked off with the **Flutter web target**. The `web/` shell is scaffolded and
+  branded (ToneCraft title, manifest, theme `#2563EB`), web is enabled, and `flutter build web --release`
+  compiles clean — including a passing Wasm dry run — because the app was already web-safe (no
+  `dart:io`/`File`/`Platform` anywhere in `lib/` or the shared packages; tests run on fakes). Removed the
+  `flutter create` counter-app boilerplate test and documented the Firebase bootstrap as web-safe (the UI
+  runs on fakes until `flutterfire configure` supplies `firebase_options.dart`, which stays deferred).
+  Started the responsive audit: the studio list already adapts its grid (1/2/3 columns via `Breakpoints`),
+  and the project detail page now caps + centers its content column (~820px) on tablet/web widths instead
+  of stretching edge-to-edge. 85 app tests + 126 pytest green; analyze clean. Next in Phase 5: finish the
+  responsive audit on the remaining screens (live web run), `flutterfire configure`, load/observability,
+  then the **legacy/web-ts deletion** parity gate. Deferred: live ffmpeg/Cloud Run image, an in-app video
+  player, Files-API/ffmpeg video-extension fallbacks.
 - **Next up:** the video client slice (per-scene generate + clip preview + status), then assembly (FFmpeg on Cloud Run) + exports.
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
@@ -31,7 +42,20 @@
 | 2 | Projects, audio, scripts, song/voiceover, transcription | ⬜ pending |
 | 3 | AI Director (analyze/recommend/direct), starting frames, timeline review | 🟢 app complete (analyze/agent-direct optional) |
 | 4 | Video generation, Shorts, FFmpeg assembly/exports, ledger + estimates | 🟡 in progress |
-| 5 | Web target, hardening, **delete legacy/web-ts** at parity | ⬜ pending |
+| 5 | Web target, hardening, **delete legacy/web-ts** at parity | 🟡 in progress |
+
+## Phase 5 checklist
+- [x] Enable Flutter **web** target: `web/` shell scaffolded + branded (ToneCraft title/manifest/theme
+      `#2563EB`), `flutter config --enable-web`. `flutter build web --release` compiles clean (Wasm dry
+      run passes too) — the app was already web-safe (no `dart:io`/`File`/`Platform` in `lib/` or packages).
+      Removed the `flutter create` counter-app boilerplate test; Firebase bootstrap documented web-safe
+      (runs on fakes until `flutterfire configure` supplies `firebase_options.dart`).
+- [~] Responsive audit across phone/tablet/web — studio list already adapts columns (1/2/3 via
+      `Breakpoints`); detail page now caps + centers its content column (~820px) on wide viewports.
+      Remaining screens (sign-in, character vault, status) still to audit in a live web run.
+- [ ] `flutterfire configure` for a real project (web + native options) — deferred (needs a Firebase project)
+- [ ] Load/cost tests, observability, error budgets
+- [ ] **Delete `legacy/web-ts/`** once every capability is at parity and tested (the parity gate)
 
 ## Phase 0 checklist
 - [x] Clone + explore legacy app; map domain and backend surface
@@ -98,6 +122,16 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (24)** — Phase 5 start: **Flutter web target enabled**. Scaffolded `web/` (index.html +
+  manifest + icons) via `flutter create --platforms web`, branded for ToneCraft (title, description,
+  theme `#2563EB`, `orientation: any`), and ran `flutter config --enable-web`. `flutter build web
+  --release` compiles clean and the Wasm dry run passes — the codebase was already web-safe (no
+  `dart:io`/`File`/`Platform` in `lib/` or packages). Deleted the `flutter create` boilerplate
+  `widget_test.dart` (counter template, would have failed), and documented `FirebaseBootstrap` as
+  web-safe (web always needs explicit options, so it runs on fakes until `firebase_options.dart` exists).
+  Responsive: project detail page now caps + centers its content column (~820px) on wide viewports
+  (`MediaQuery` width → symmetric padding) instead of full-bleed; studio grid already adapted columns.
+  85 app tests green (boilerplate removed); analyze clean.
 - **2026-12-11 (23)** — Phase 4 **server-side budget enforcement** (Functions): a billed action is
   refused before any paid API call when it would exceed the project's credit budget. New `BudgetGuard`
   (`application/credits/budget_guard.py`) + two ports — `ProjectBudgetPort` (→ `FirestoreProjectBudget`,

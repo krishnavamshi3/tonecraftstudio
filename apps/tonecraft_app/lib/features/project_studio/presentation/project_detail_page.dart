@@ -46,9 +46,13 @@ class _Body extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final isLyric = project.productionFlow != ProductionFlow.storyVoiceover;
+    // Keep text measures comfortable on tablet/web: cap the content column and
+    // center it instead of letting cards stretch edge-to-edge on wide viewports.
+    final width = MediaQuery.sizeOf(context).width;
+    final horizontal = width > 860 ? (width - 820) / 2 : 20.0;
 
     return ListView(
-      padding: const EdgeInsets.all(20),
+      padding: EdgeInsets.symmetric(horizontal: horizontal, vertical: 20),
       children: [
         Text(project.title, style: theme.textTheme.headlineSmall),
         const SizedBox(height: 8),
