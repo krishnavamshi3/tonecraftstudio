@@ -7,6 +7,11 @@ from __future__ import annotations
 import os
 
 from .application.admin.manage_allowlist_use_case import ManageAllowlistUseCase
+from .application.audio.generate_song_use_case import GenerateSongUseCase
+from .application.audio.generate_voiceover_use_case import (
+    GenerateVoiceoverUseCase,
+)
+from .application.audio.probe_audio_use_case import ProbeAudioUseCase
 from .application.auth.authorize_request_use_case import AuthorizeRequestUseCase
 from .application.characters.generate_character_image_use_case import (
     GenerateCharacterImageUseCase,
@@ -18,23 +23,29 @@ from .application.transcription.transcribe_song_use_case import (
 )
 from .domain.ports import (
     ImageGenerationPort,
+    MusicGenerationPort,
     TextGenerationPort,
     TranscriptionPort,
+    VoiceoverPort,
 )
 from .infrastructure.ai.gemini.client import GeminiClient
 from .infrastructure.ai.gemini.image_adapter import GeminiImageAdapter
+from .infrastructure.ai.gemini.lyria_adapter import GeminiLyriaAdapter
 from .infrastructure.ai.gemini.text_adapter import GeminiTextAdapter
 from .infrastructure.ai.gemini.transcription_adapter import (
     GeminiTranscriptionAdapter,
 )
+from .infrastructure.ai.gemini.tts_adapter import GeminiTtsAdapter
 from .infrastructure.ai.registry import AiProviderRegistry
 from .infrastructure.auth.firebase_token_verifier import FirebaseTokenVerifier
 from .infrastructure.auth.firestore_allowlist import FirestoreAllowlist
 from .infrastructure.auth.firestore_allowlist_admin import FirestoreAllowlistAdmin
 from .infrastructure.config.env_config import EnvStudioConfig
 from .infrastructure.media.ffmpeg_probe import FfmpegMediaProbe
+from .infrastructure.media.ffprobe_adapter import FfprobeAudioAdapter
 from .infrastructure.media.gcs_media_fetch import GcsMediaFetch
 from .infrastructure.persistence.firestore_ledger import FirestoreLedger
+from .infrastructure.storage.gcs_audio_storage import GcsAudioStorage
 from .infrastructure.storage.gcs_image_storage import GcsImageStorage
 
 
@@ -57,13 +68,21 @@ class Container:
         self._registry.register(
             "text", "gemini", lambda cfg: GeminiTextAdapter(self._gemini)
         )
+        self._registry.register(
+            "music", "lyria", lambda cfg: GeminiLyriaAdapter(self._gemini)
+        )
+        self._registry.register(
+            "voiceover", "gemini-tts", lambda cfg: GeminiTtsAdapter(self._gemini)
+        )
 
         self._admin_email = os.environ.get("STUDIO_ADMIN_EMAIL", "")
         self._verifier = FirebaseTokenVerifier()
         self._allowlist = FirestoreAllowlist(self._admin_email)
         self._allowlist_admin = FirestoreAllowlistAdmin()
         self._storage = GcsImageStorage()
+        self._audio_storage = GcsAudioStorage()
         self._media_fetch = GcsMediaFetch()
+        self._audio_probe = FfprobeAudioAdapter()
         self._ledger = FirestoreLedger()
 
     @property
@@ -94,6 +113,21 @@ class Container:
     def generate_script_use_case(self) -> GenerateScriptUseCase:
         text_gen: TextGenerationPort = self._registry.resolve("text", "gemini")
         return GenerateScriptUseCase(text_gen, self._ledger)
+
+    def probe_audio_use_case(self) -> ProbeAudioUseCase:
+        return ProbeAudioUseCase(self._media_fetch, self._audio_probe)
+
+    def generate_song_use_case(self) -> GenerateSongUseCase:
+        music: MusicGenerationPort = self._registry.resolve("music", "lyria")
+        return GenerateSongUseCase(
+            music, self._audio_storage, self._audio_probe, self._ledger
+        )
+
+    def generate_voiceover_use_case(self) -> GenerateVoiceoverUseCase:
+        voiceover: VoiceoverPort = self._registry.resolve("voiceover", "gemini-tts")
+        return GenerateVoiceoverUseCase(
+            voiceover, self._audio_storage, self._audio_probe, self._ledger
+        )
 
 
 def build_container() -> Container:

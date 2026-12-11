@@ -91,6 +91,18 @@ Builds a doc-type-specific prompt (ported verbatim), runs the selected agent mod
 and bills the agent model's batch credits (flash-lite 1 / hydrogen 2 / neon 4). The client persists
 `scriptText` onto the project.
 
+## Audio: probe + generation (Phase 2)
+
+The client uploads the audio file straight to Cloud Storage, then calls these (all Bearer ID token):
+
+- `audio_probe` — request `{ url, mimeType? }` → `{ durationSec, mimeType, sampleRate, channels }`
+  (ffprobe metadata to complete the project's `AudioAsset`).
+- `generate_song` — request `{ lyrics, songLength?: 'clip'|'full_track', style?, projectId?, title? }` →
+  `{ audio: { url, mimeType, durationSec }, modelUsed, creditsUsed }`. Lyria; clip=6 / full=12 credits.
+- `generate_voiceover` — request `{ scriptText, voiceName?, multiSpeaker?, projectId?, title? }` →
+  `{ audio: { url, mimeType, durationSec }, modelUsed, creditsUsed }`. TTS; single=2 / multi=4 credits.
+  `voiceName` ∈ {Kore, Puck, Zephyr, Charon, Fenrir} (defaults to Kore).
+
 ## Transcription (Phase 2)
 
 `transcribe_song` (Bearer ID token):

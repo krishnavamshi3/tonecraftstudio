@@ -12,6 +12,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 from .entities.allowed_user import AllowedUser
+from .entities.audio import AudioMetadata, GeneratedAudio
 from .entities.authenticated_user import AccessGrant, AuthenticatedUser
 from .entities.ledger import LedgerEntry
 from .entities.media import FetchedMedia, GeneratedImage
@@ -116,6 +117,49 @@ class TextGenerationPort(ABC):
 
     @abstractmethod
     def generate(self, prompt: str, model: str) -> str: ...
+
+
+class AudioProbePort(ABC):
+    """Probes audio bytes for duration/sample-rate/channels (ffprobe)."""
+
+    @abstractmethod
+    def probe(self, data: bytes, mime_type: str) -> AudioMetadata: ...
+
+
+class AudioStoragePort(ABC):
+    """Persists generated audio bytes and returns a servable URL."""
+
+    @abstractmethod
+    def save_audio(self, data: bytes, mime_type: str, *, prefix: str) -> str: ...
+
+
+@dataclass(frozen=True)
+class MusicGenerationRequest:
+    lyrics: str
+    model: str
+    style: str = ""
+    duration_sec: int | None = None
+
+
+class MusicGenerationPort(ABC):
+    """Generates a song/music track (e.g. Lyria). Returns domain bytes."""
+
+    @abstractmethod
+    def generate(self, request: MusicGenerationRequest) -> GeneratedAudio: ...
+
+
+@dataclass(frozen=True)
+class VoiceoverRequest:
+    text: str
+    model: str
+    voice: str = ""
+
+
+class VoiceoverPort(ABC):
+    """Synthesizes speech/voiceover (TTS). Returns domain bytes."""
+
+    @abstractmethod
+    def synthesize(self, request: VoiceoverRequest) -> GeneratedAudio: ...
 
 
 # --- AI capability ports added per phase --------------------------------------

@@ -105,3 +105,34 @@ def select_agent_model(requested: str | None) -> str:
 def agent_credits(model: str, scope: str = "batch") -> int:
     profile = _AGENT_MODELS.get(model, _AGENT_MODELS[DEFAULT_AGENT_MODEL])
     return profile["scene"] if scope == "single" else profile["batch"]
+
+
+# --- Song (Lyria) + Voiceover (TTS) selection (ported from server.ts) ---------
+VALID_TTS_VOICES = ("Kore", "Puck", "Zephyr", "Charon", "Fenrir")
+_DEFAULT_VOICE = "Kore"
+
+
+@dataclass(frozen=True)
+class AudioModelSelection:
+    model_id: str
+    credits: int
+
+
+def select_lyria_model(full_track: bool) -> AudioModelSelection:
+    return (
+        AudioModelSelection("lyria-3-pro-preview", 12)
+        if full_track
+        else AudioModelSelection("lyria-3-clip-preview", 6)
+    )
+
+
+def select_tts_model(multi_speaker: bool) -> AudioModelSelection:
+    return (
+        AudioModelSelection("gemini-3.8-flash-tts", 4)
+        if multi_speaker
+        else AudioModelSelection("gemini-3.8-flash-lite-tts", 2)
+    )
+
+
+def normalize_voice(name: str | None) -> str:
+    return name if name in VALID_TTS_VOICES else _DEFAULT_VOICE

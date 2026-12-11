@@ -8,9 +8,9 @@
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 0 — Foundation
-- **Overall completion:** ~48% (Phase 0 + 1 done; Phase 2 — Projects CRUD + transcription + script-gen backend done)
-- **Current focus:** Phase 2 — generate-script backend done (43 pytest green). Remaining Phase 2: audio upload (+ffprobe), generate-song (Lyria), generate-voiceover (TTS), + client wiring for audio/transcription/script.
-- **Next up:** audio upload storage + ffprobe metadata; then song/voiceover generation ports.
+- **Overall completion:** ~56% (Phase 0 + 1 done; Phase 2 backend complete — projects, audio probe, transcription, script, song, voiceover)
+- **Current focus:** Phase 2 backend done (59 pytest + 25 Flutter green). Remaining Phase 2: client wiring (project detail UI calling transcribe/script/song/voiceover + audio upload), audio:sample.
+- **Next up:** Flutter project-detail slice wiring the Phase 2 AI functions; then Phase 3 (AI director + frames).
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
   2. **Functions emulator discovery times out** (`Cannot determine backend specification. Timeout after 10000`)
@@ -62,7 +62,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 5 | characters:delete | 1 | ✅ | ➖ | ✅ | ✅ | ✅ |
 | 6 | characters:generate (AI) | 1 | ✅ | ✅ | ✅ | ✅ | ✅ | _(fn + Gemini adapter + ledger; live keys deferred)_ |
 | 7 | admin:allowlist (list/upsert/remove) | 1 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(backend done + tested; admin UI later)_ |
-| 7 | audio:upload (+ffprobe) | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 7 | audio:upload (+ffprobe) | 2 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(audio_probe fn; client uploads to Storage direct; ffprobe live deferred)_ |
 | 8 | audio:sample | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 9 | projects:list | 2 | ✅ | ➖ | ✅ | ✅ | ✅ | _(Firestore-direct + rules)_ |
 | 10 | projects:create | 2 | ✅ | ➖ | ✅ | ✅ | ✅ | _(Firestore-direct; full isValidProject shape)_ |
@@ -71,8 +71,8 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 13 | projects:local-media | 2 | ➖ | ➖ | ➖ | ➖ | ➖ | _(superseded — local-FS recovery not needed with GCS/Firestore)_ |
 | 14 | project:analyze | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 15 | project:generate-script | 2 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(fn + Gemini text adapter; pure prompt build tested; client UI later)_ |
-| 16 | project:generate-song (Lyria) | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| 17 | project:generate-voiceover (TTS) | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 16 | project:generate-song (Lyria) | 2 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(fn + Lyria adapter; clip 6 / full 12 credits; live keys deferred)_ |
+| 17 | project:generate-voiceover (TTS) | 2 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(fn + TTS adapter; single 2 / multi 4 credits; live keys deferred)_ |
 | 18 | project:transcribe-song | 2 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(fn + two-step Gemini adapter + ledger; pure normalization tested; client UI later)_ |
 | 19 | project:recommend-scenes | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 20 | project:agent-direct | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -98,6 +98,12 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (8)** — Phase 2 **audio backend** complete: audio_probe (MediaFetch→ffprobe metadata;
+  client uploads to Storage direct), generate_song (Lyria: clip-preview 6 / pro-preview 12 credits,
+  streaming adapter), generate_voiceover (TTS: lite 2 / multi 4 credits, voice allowlist Kore/Puck/Zephyr/
+  Charon/Fenrir). New ports: AudioProbe, AudioStorage, MusicGeneration, Voiceover + StoredAudioResult/
+  AudioMetadata/GeneratedAudio domain. Gemini Lyria + TTS adapters, GcsAudioStorage, ffprobe adapter,
+  in-memory fakes. 3 functions wired. 59 pytest green, ruff + mypy clean. (ffprobe + live model keys deferred.)
 - **2026-12-11 (7)** — Phase 2 **generate-script** (backend): Script domain (ScriptDocType lyric/
   storyscript, ScriptResult); GenerateScriptUseCase with pure, unit-tested prompt building (lyric vs
   storyscript templates ported verbatim, cast list w/ styleDna cap, user notes) + fence cleaning + agent-

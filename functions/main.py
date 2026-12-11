@@ -13,6 +13,11 @@ from firebase_functions import https_fn, options
 
 from tonecraft.container import build_container
 from tonecraft.interface.admin_handler import handle_admin_allowlist
+from tonecraft.interface.audio_handler import (
+    handle_audio_probe,
+    handle_generate_song,
+    handle_generate_voiceover,
+)
 from tonecraft.interface.auth import bearer_token
 from tonecraft.interface.characters_handler import handle_characters_generate
 from tonecraft.interface.scripts_handler import handle_generate_script
@@ -123,6 +128,72 @@ def generate_script(req: https_fn.Request) -> https_fn.Response:
         json.dumps(payload),
         status=code,
         mimetype="application/json",
+    )
+
+
+@https_fn.on_request()
+def audio_probe(req: https_fn.Request) -> https_fn.Response:
+    """POST audio_probe — ffprobe metadata for an uploaded audio asset.
+
+    Body: { url, mimeType? }. Client uploads to Storage first, then calls this to
+    fill in durationSec/sampleRate/channels for the project's AudioAsset.
+    """
+    if req.method != "POST":
+        return https_fn.Response(
+            json.dumps({"error": "Method not allowed.", "code": "validation_error"}),
+            status=405,
+            mimetype="application/json",
+        )
+    body = req.get_json(silent=True) or {}
+    code, payload = handle_audio_probe(
+        build_container(), bearer_token(req.headers), body
+    )
+    return https_fn.Response(
+        json.dumps(payload),
+        status=code,
+        mimetype="application/json",
+    )
+
+
+@https_fn.on_request()
+def generate_song(req: https_fn.Request) -> https_fn.Response:
+    """POST generate_song — Lyria song from lyrics (docs/API_CONTRACT.md).
+
+    Body: { lyrics, songLength?: 'clip'|'full_track', style?, projectId?, title? }.
+    """
+    if req.method != "POST":
+        return https_fn.Response(
+            json.dumps({"error": "Method not allowed.", "code": "validation_error"}),
+            status=405,
+            mimetype="application/json",
+        )
+    body = req.get_json(silent=True) or {}
+    code, payload = handle_generate_song(
+        build_container(), bearer_token(req.headers), body
+    )
+    return https_fn.Response(
+        json.dumps(payload), status=code, mimetype="application/json"
+    )
+
+
+@https_fn.on_request()
+def generate_voiceover(req: https_fn.Request) -> https_fn.Response:
+    """POST generate_voiceover — TTS story voice-over (docs/API_CONTRACT.md).
+
+    Body: { scriptText, voiceName?, multiSpeaker?, projectId?, title? }.
+    """
+    if req.method != "POST":
+        return https_fn.Response(
+            json.dumps({"error": "Method not allowed.", "code": "validation_error"}),
+            status=405,
+            mimetype="application/json",
+        )
+    body = req.get_json(silent=True) or {}
+    code, payload = handle_generate_voiceover(
+        build_container(), bearer_token(req.headers), body
+    )
+    return https_fn.Response(
+        json.dumps(payload), status=code, mimetype="application/json"
     )
 
 
