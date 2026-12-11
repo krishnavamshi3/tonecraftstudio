@@ -4,7 +4,6 @@ import 'package:go_router/go_router.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
-import '../../../design_system/breakpoints.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../../character_vault/presentation/character_vault_page.dart';
 import 'project_providers.dart';
@@ -20,7 +19,6 @@ class ProjectStudioPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final projectsAsync = ref.watch(projectsStreamProvider);
-    final formFactor = Breakpoints.of(context);
 
     return Scaffold(
       appBar: AppBar(
@@ -51,15 +49,12 @@ class ProjectStudioPage extends ConsumerWidget {
         ),
         data: (projects) {
           if (projects.isEmpty) return const _EmptyStudio();
-          final columns = switch (formFactor) {
-            FormFactor.compact => 1,
-            FormFactor.medium => 2,
-            FormFactor.expanded => 3,
-          };
+          // Flow columns by available width so cards keep a readable size from
+          // phone (1 col) through tablet to a wide desktop/web window (4+).
           return GridView.builder(
             padding: const EdgeInsets.all(16),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: columns,
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 380,
               mainAxisExtent: 128,
               crossAxisSpacing: 12,
               mainAxisSpacing: 12,
@@ -77,6 +72,8 @@ class ProjectStudioPage extends ConsumerWidget {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
+      // Center + cap the sheet on tablet/web instead of a full-width strip.
+      constraints: const BoxConstraints(maxWidth: 640),
       builder: (_) => const _CreateProjectSheet(),
     );
   }

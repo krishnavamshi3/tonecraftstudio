@@ -17,10 +17,12 @@
   runs on fakes until `flutterfire configure` supplies `firebase_options.dart`, which stays deferred).
   Started the responsive audit: the studio list already adapts its grid (1/2/3 columns via `Breakpoints`),
   and the project detail page now caps + centers its content column (~820px) on tablet/web widths instead
-  of stretching edge-to-edge. 85 app tests + 126 pytest green; analyze clean. Next in Phase 5: finish the
-  responsive audit on the remaining screens (live web run), `flutterfire configure`, load/observability,
-  then the **legacy/web-ts deletion** parity gate. Deferred: live ffmpeg/Cloud Run image, an in-app video
-  player, Files-API/ffmpeg video-extension fallbacks.
+  of stretching edge-to-edge. The **responsive audit is done**: studio + vault grids flow columns by width
+  (`maxCrossAxisExtent`, phone→wide desktop) instead of a fixed 1/2/3; create sheets are capped/centred;
+  sign-in/access-denied/status already centre their content (sign-in verified live on web at 1280 + 375).
+  85 app tests + 126 pytest green; analyze clean. Next in Phase 5: `flutterfire configure` (needs a real
+  project), load/observability, then the **legacy/web-ts deletion** parity gate. Deferred: live
+  ffmpeg/Cloud Run image, an in-app video player, Files-API/ffmpeg video-extension fallbacks.
 - **Next up:** the video client slice (per-scene generate + clip preview + status), then assembly (FFmpeg on Cloud Run) + exports.
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
@@ -50,9 +52,12 @@
       run passes too) — the app was already web-safe (no `dart:io`/`File`/`Platform` in `lib/` or packages).
       Removed the `flutter create` counter-app boilerplate test; Firebase bootstrap documented web-safe
       (runs on fakes until `flutterfire configure` supplies `firebase_options.dart`).
-- [~] Responsive audit across phone/tablet/web — studio list already adapts columns (1/2/3 via
-      `Breakpoints`); detail page now caps + centers its content column (~820px) on wide viewports.
-      Remaining screens (sign-in, character vault, status) still to audit in a live web run.
+- [x] Responsive audit across phone/tablet/web. Sign-in / access-denied / status already centre + cap
+      their content (verified sign-in live on web at 1280 and 375 widths). Studio + vault grids switched
+      from fixed 1/2/3 columns to `maxCrossAxisExtent` so cards keep a readable size and flow 1→N columns
+      (phone → wide desktop); create bottom sheets capped at 640px (centred, not a full-width strip);
+      detail page content column capped ~820px. Authed screens (grids, detail, sheets) audited in code —
+      a live check needs Firebase auth, still deferred.
 - [ ] `flutterfire configure` for a real project (web + native options) — deferred (needs a Firebase project)
 - [ ] Load/cost tests, observability, error budgets
 - [ ] **Delete `legacy/web-ts/`** once every capability is at parity and tested (the parity gate)
@@ -122,6 +127,15 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (25)** — Phase 5 **responsive audit** across all screens. Studio + character-vault grids
+  moved from fixed 1/2/3 columns (`SliverGridDelegateWithFixedCrossAxisCount` by `Breakpoints`) to
+  `SliverGridDelegateWithMaxCrossAxisExtent` (380 / 420) so cards keep a readable width and flow 1→N
+  columns from phone to a wide desktop/web window; the now-unused `Breakpoints` import dropped from both.
+  Create bottom sheets (new project / new character) capped at 640px so they centre on web instead of a
+  full-width strip. Sign-in / access-denied / status were already centred + capped. Verified the web app
+  boots and sign-in renders correctly in-browser at 1280 and 375 widths (served the release build; auth is
+  invite-only so deeper screens need Firebase config, still deferred — audited in code). 85 app tests
+  green; analyze clean; `flutter build web --release` clean.
 - **2026-12-11 (24)** — Phase 5 start: **Flutter web target enabled**. Scaffolded `web/` (index.html +
   manifest + icons) via `flutter create --platforms web`, branded for ToneCraft (title, description,
   theme `#2563EB`, `orientation: any`), and ran `flutter config --enable-web`. `flutter build web

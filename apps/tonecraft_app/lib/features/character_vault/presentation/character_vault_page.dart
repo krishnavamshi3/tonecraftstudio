@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
-import '../../../design_system/breakpoints.dart';
 import '../../auth/presentation/auth_providers.dart';
 import 'character_providers.dart';
 
@@ -18,7 +17,6 @@ class CharacterVaultPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final charactersAsync = ref.watch(charactersStreamProvider);
-    final formFactor = Breakpoints.of(context);
 
     return Scaffold(
       appBar: AppBar(
@@ -44,15 +42,12 @@ class CharacterVaultPage extends ConsumerWidget {
         ),
         data: (characters) {
           if (characters.isEmpty) return const _EmptyVault();
-          final columns = switch (formFactor) {
-            FormFactor.compact => 1,
-            FormFactor.medium => 2,
-            FormFactor.expanded => 3,
-          };
+          // Flow columns by available width (phone 1 col → wide web 4+) so each
+          // character card keeps a comfortable size.
           return GridView.builder(
             padding: const EdgeInsets.all(16),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: columns,
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 420,
               mainAxisExtent: 104,
               crossAxisSpacing: 12,
               mainAxisSpacing: 12,
@@ -71,6 +66,8 @@ class CharacterVaultPage extends ConsumerWidget {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
+      // Center + cap the sheet on tablet/web instead of a full-width strip.
+      constraints: const BoxConstraints(maxWidth: 640),
       builder: (_) => const _CreateCharacterSheet(),
     );
   }
@@ -96,9 +93,11 @@ class _CharacterCard extends ConsumerWidget {
               foregroundColor: color,
               child: hasImage
                   ? const Icon(Icons.image)
-                  : Text(character.name.isNotEmpty
-                      ? character.name.characters.first.toUpperCase()
-                      : '?'),
+                  : Text(
+                      character.name.isNotEmpty
+                          ? character.name.characters.first.toUpperCase()
+                          : '?',
+                    ),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -106,10 +105,12 @@ class _CharacterCard extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(character.name,
-                      style: Theme.of(context).textTheme.titleMedium,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis),
+                  Text(
+                    character.name,
+                    style: Theme.of(context).textTheme.titleMedium,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   Text(
                     '${character.role.wire}${character.isGlobal ? ' · Global' : ''}',
                     style: Theme.of(context).textTheme.bodySmall,
@@ -136,16 +137,20 @@ class _CharacterCard extends ConsumerWidget {
         content: Text('Remove "${character.name}" from your vault?'),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Delete')),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
         ],
       ),
     );
     if (ok == true) {
-      await ref.read(characterVaultControllerProvider.notifier).delete(character.id);
+      await ref
+          .read(characterVaultControllerProvider.notifier)
+          .delete(character.id);
     }
   }
 
@@ -167,8 +172,10 @@ class _EmptyVault extends StatelessWidget {
         children: [
           const Icon(Icons.groups_outlined, size: 48),
           const SizedBox(height: 12),
-          Text('No characters yet',
-              style: Theme.of(context).textTheme.titleMedium),
+          Text(
+            'No characters yet',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
           const SizedBox(height: 4),
           const Text('Add a reusable character to start building your cast.'),
         ],
@@ -207,20 +214,23 @@ class _CreateCharacterSheetState extends ConsumerState<_CreateCharacterSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('New character',
-              style: Theme.of(context).textTheme.titleLarge),
+          Text('New character', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 16),
           TextField(
             controller: _name,
             decoration: const InputDecoration(
-                labelText: 'Name', border: OutlineInputBorder()),
+              labelText: 'Name',
+              border: OutlineInputBorder(),
+            ),
             textInputAction: TextInputAction.next,
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<CharacterRole>(
             initialValue: _role,
             decoration: const InputDecoration(
-                labelText: 'Role', border: OutlineInputBorder()),
+              labelText: 'Role',
+              border: OutlineInputBorder(),
+            ),
             items: [
               for (final r in CharacterRole.values)
                 DropdownMenuItem(value: r, child: Text(r.wire)),
@@ -245,7 +255,8 @@ class _CreateCharacterSheetState extends ConsumerState<_CreateCharacterSheet> {
                 ? const SizedBox(
                     height: 18,
                     width: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2))
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
                 : const Text('Add to vault'),
           ),
         ],
@@ -269,8 +280,9 @@ class _CreateCharacterSheetState extends ConsumerState<_CreateCharacterSheet> {
     if (!mounted) return;
     setState(() => _submitting = false);
     result.fold(
-      (f) => ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(f.message))),
+      (f) => ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(f.message))),
       (_) => Navigator.of(context).pop(),
     );
   }
