@@ -187,6 +187,82 @@ class FakeAudioProbeRepository implements AudioProbeRepository {
   }
 }
 
+/// In-memory [TranscriptionRepository].
+class FakeTranscriptionRepository implements TranscriptionRepository {
+  FakeTranscriptionRepository({this.result});
+
+  Result<GeneratedTranscript>? result;
+  AudioAsset? lastAudio;
+
+  @override
+  Future<Result<GeneratedTranscript>> transcribe({
+    required AudioAsset audio,
+    String? projectId,
+    String? title,
+  }) async {
+    lastAudio = audio;
+    return result ??
+        Result.ok(
+          const GeneratedTranscript(
+            transcriptText: 'Twinkle twinkle little star',
+            modelUsed: 'gemini-fake',
+            creditsUsed: 2,
+          ),
+        );
+  }
+}
+
+/// In-memory [AudioGenerationRepository].
+class FakeAudioGenerationRepository implements AudioGenerationRepository {
+  FakeAudioGenerationRepository({this.songResult, this.voiceoverResult});
+
+  Result<GeneratedAudioAsset>? songResult;
+  Result<GeneratedAudioAsset>? voiceoverResult;
+  final List<String> calls = [];
+
+  @override
+  Future<Result<GeneratedAudioAsset>> generateSong({
+    required String lyrics,
+    String songLength = 'clip',
+    String style = '',
+    String? projectId,
+    String? title,
+  }) async {
+    calls.add('song:$songLength');
+    return songResult ??
+        const Result.ok(
+          GeneratedAudioAsset(
+            url: 'https://fake.store/song.mp3',
+            mimeType: 'audio/mpeg',
+            durationSec: 30,
+            modelUsed: 'lyria-3-clip-preview',
+            creditsUsed: 6,
+          ),
+        );
+  }
+
+  @override
+  Future<Result<GeneratedAudioAsset>> generateVoiceover({
+    required String scriptText,
+    String voiceName = 'Kore',
+    bool multiSpeaker = false,
+    String? projectId,
+    String? title,
+  }) async {
+    calls.add('voiceover:$voiceName');
+    return voiceoverResult ??
+        const Result.ok(
+          GeneratedAudioAsset(
+            url: 'https://fake.store/voice.wav',
+            mimeType: 'audio/wav',
+            durationSec: 12,
+            modelUsed: 'gemini-3.8-flash-lite-tts',
+            creditsUsed: 2,
+          ),
+        );
+  }
+}
+
 const tUser = AuthUser(
   uid: 'uid-1',
   email: 'creator@example.com',

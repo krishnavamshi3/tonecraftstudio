@@ -10,8 +10,10 @@ import 'package:tonecraft_domain/tonecraft_domain.dart';
 
 import '../../../core/di/core_providers.dart';
 import '../../auth/presentation/auth_providers.dart';
+import '../data/api_audio_generation_repository.dart';
 import '../data/api_audio_probe_repository.dart';
 import '../data/api_script_generation_repository.dart';
+import '../data/api_transcription_repository.dart';
 import '../data/firebase_audio_uploader.dart';
 import '../data/firestore_project_repository.dart';
 
@@ -34,6 +36,18 @@ final audioUploaderProvider = Provider<AudioUploader>((ref) {
 
 final audioProbeRepositoryProvider = Provider<AudioProbeRepository>((ref) {
   return ApiAudioProbeRepository(ref.watch(apiClientProvider));
+});
+
+final transcriptionRepositoryProvider = Provider<TranscriptionRepository>((
+  ref,
+) {
+  return ApiTranscriptionRepository(ref.watch(apiClientProvider));
+});
+
+final audioGenerationRepositoryProvider = Provider<AudioGenerationRepository>((
+  ref,
+) {
+  return ApiAudioGenerationRepository(ref.watch(apiClientProvider));
 });
 
 /// Live list of the signed-in owner's projects, newest first.
@@ -93,6 +107,10 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
   AudioUploader get _audioUploader => ref.read(audioUploaderProvider);
   AudioProbeRepository get _audioProbe =>
       ref.read(audioProbeRepositoryProvider);
+  TranscriptionRepository get _transcription =>
+      ref.read(transcriptionRepositoryProvider);
+  AudioGenerationRepository get _audioGen =>
+      ref.read(audioGenerationRepositoryProvider);
 
   /// Create a new project from the minimum a creator supplies; the rest falls
   /// back to studio defaults (matching the legacy POST /api/projects shape).
@@ -223,6 +241,105 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       isSample: false,
     );
     return _repo.updateProject(project.copyWith(audio: asset));
+  }
+
+  /// Transcribe the project's attached audio and persist `transcriptText`.
+  Future<Result<Project>> transcribe(Project project) async {
+    final audio = project.audio;
+    if (audio == null) {
+      return const Result.err(
+        ValidationFailure('Upload audio before transcribing.'),
+      );
+    }
+    return _withState(() async {
+      final result = await _transcription.transcribe(
+        audio: audio,
+        projectId: project.id,
+        title: project.title,
+      );
+      return switch (result) {
+        Ok<GeneratedTranscript>(:final value) => await _repo.updateProject(
+          project.copyWith(transcriptText: value.transcriptText),
+        ),
+        Err<GeneratedTranscript>(:final failure) => Result.err(failure),
+      };
+    });
+  }
+
+  /// Generate a song from the project's lyrics (scriptText) and attach it.
+  Future<Result<Project>> generateSong(
+    Project project, {
+    String songLength = 'clip',
+  }) async {
+    final lyrics = project.scriptText?.trim() ?? '';
+    if (lyrics.isEmpty) {
+      return const Result.err(ValidationFailure('Generate song lyrics first.'));
+    }
+    return _withState(() async {
+      final result = await _audioGen.generateSong(
+        lyrics: lyrics,
+        songLength: songLength,
+        style: project.visualStyle,
+        projectId: project.id,
+        title: project.title,
+      );
+      return _attachGeneratedAudio(
+        project,
+        result,
+        originalName: 'Generated song',
+      );
+    });
+  }
+
+  /// Generate a voice-over from the project's story script and attach it.
+  Future<Result<Project>> generateVoiceover(
+    Project project, {
+    String voiceName = 'Kore',
+    bool multiSpeaker = false,
+  }) async {
+    final script = project.scriptText?.trim() ?? '';
+    if (script.isEmpty) {
+      return const Result.err(
+        ValidationFailure('Generate a story script first.'),
+      );
+    }
+    return _withState(() async {
+      final result = await _audioGen.generateVoiceover(
+        scriptText: script,
+        voiceName: voiceName,
+        multiSpeaker: multiSpeaker,
+        projectId: project.id,
+        title: project.title,
+      );
+      return _attachGeneratedAudio(
+        project,
+        result,
+        originalName: 'Generated voice-over',
+      );
+    });
+  }
+
+  Future<Result<Project>> _attachGeneratedAudio(
+    Project project,
+    Result<GeneratedAudioAsset> result, {
+    required String originalName,
+  }) async {
+    return switch (result) {
+      Err<GeneratedAudioAsset>(:final failure) => Result.err(failure),
+      Ok<GeneratedAudioAsset>(:final value) => await _repo.updateProject(
+        project.copyWith(
+          audio: AudioAsset(
+            id: newAudioId(),
+            filename: value.url.split('/').last,
+            originalName: originalName,
+            url: value.url,
+            durationSec: value.durationSec,
+            mimeType: value.mimeType,
+            isSample: false,
+          ),
+        ),
+      ),
+    };
   }
 
   Future<Result<void>> delete(String id) {

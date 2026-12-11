@@ -60,6 +60,17 @@ class _Body extends ConsumerWidget {
           busy: busy,
           onUpload: () => _upload(context, ref),
         ),
+        if (project.audio != null) ...[
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              onPressed: busy ? null : () => _transcribe(context, ref),
+              icon: const Icon(Icons.subtitles_outlined),
+              label: const Text('Transcribe audio'),
+            ),
+          ),
+        ],
         const SizedBox(height: 24),
         Row(
           children: [
@@ -106,6 +117,39 @@ class _Body extends ConsumerWidget {
                   style: theme.textTheme.bodyMedium,
                 ),
         ),
+        if (project.scriptText?.trim().isNotEmpty == true) ...[
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: busy ? null : () => _generateSong(context, ref),
+                  icon: const Icon(Icons.library_music_outlined),
+                  label: const Text('Generate song'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () => _generateVoiceover(context, ref),
+                  icon: const Icon(Icons.record_voice_over_outlined),
+                  label: const Text('Voice-over'),
+                ),
+              ),
+            ],
+          ),
+        ],
+        if (project.transcriptText?.trim().isNotEmpty == true) ...[
+          const SizedBox(height: 24),
+          Text('Transcript', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 8),
+          SelectableText(
+            project.transcriptText!.trim(),
+            style: theme.textTheme.bodyMedium,
+          ),
+        ],
       ],
     );
   }
@@ -162,6 +206,53 @@ class _Body extends ConsumerWidget {
         messenger.showSnackBar(
           const SnackBar(content: Text('Audio uploaded.')),
         );
+      case Err<Project>(:final failure):
+        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
+  }
+
+  Future<void> _transcribe(BuildContext context, WidgetRef ref) {
+    return _handle(
+      context,
+      ref,
+      ref.read(projectStudioControllerProvider.notifier).transcribe(project),
+      'Transcribed.',
+    );
+  }
+
+  Future<void> _generateSong(BuildContext context, WidgetRef ref) {
+    return _handle(
+      context,
+      ref,
+      ref.read(projectStudioControllerProvider.notifier).generateSong(project),
+      'Song generated.',
+    );
+  }
+
+  Future<void> _generateVoiceover(BuildContext context, WidgetRef ref) {
+    return _handle(
+      context,
+      ref,
+      ref
+          .read(projectStudioControllerProvider.notifier)
+          .generateVoiceover(project),
+      'Voice-over generated.',
+    );
+  }
+
+  Future<void> _handle(
+    BuildContext context,
+    WidgetRef ref,
+    Future<Result<Project>> action,
+    String successMessage,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await action;
+    if (!context.mounted) return;
+    switch (result) {
+      case Ok<Project>():
+        ref.invalidate(projectProvider(project.id));
+        messenger.showSnackBar(SnackBar(content: Text(successMessage)));
       case Err<Project>(:final failure):
         messenger.showSnackBar(SnackBar(content: Text(failure.message)));
     }

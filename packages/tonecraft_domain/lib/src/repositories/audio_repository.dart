@@ -37,3 +37,40 @@ abstract interface class AudioProbeRepository {
     String? mimeType,
   });
 }
+
+/// A generated-and-stored audio asset (song or voiceover) from a Function.
+class GeneratedAudioAsset {
+  const GeneratedAudioAsset({
+    required this.url,
+    required this.mimeType,
+    required this.durationSec,
+    required this.modelUsed,
+    required this.creditsUsed,
+  });
+
+  final String url;
+  final String mimeType;
+  final double durationSec;
+  final String modelUsed;
+  final int creditsUsed;
+}
+
+/// Server-side AI audio generation (Lyria song + TTS voiceover). Keys live in
+/// the Function; the client sends lyrics/script and gets back a stored URL.
+abstract interface class AudioGenerationRepository {
+  Future<Result<GeneratedAudioAsset>> generateSong({
+    required String lyrics,
+    String songLength = 'clip', // 'clip' | 'full_track'
+    String style = '',
+    String? projectId,
+    String? title,
+  });
+
+  Future<Result<GeneratedAudioAsset>> generateVoiceover({
+    required String scriptText,
+    String voiceName = 'Kore',
+    bool multiSpeaker = false,
+    String? projectId,
+    String? title,
+  });
+}
