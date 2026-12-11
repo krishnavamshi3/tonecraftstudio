@@ -1,0 +1,205 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tonecraft_core/tonecraft_core.dart';
+import 'package:tonecraft_domain/tonecraft_domain.dart';
+import 'package:tonecraft_app/features/auth/presentation/auth_providers.dart';
+import 'package:tonecraft_app/features/project_studio/presentation/project_providers.dart';
+
+import '../../support/fakes.dart';
+
+Project _project({Deliverables deliverables = const Deliverables()}) => Project(
+  id: 'proj_abc123',
+  ownerId: 'uid-1',
+  title: 'Twinkle',
+  concept: '',
+  visualStyle: '3D Stop-Motion Felt Storybook',
+  targetAge: 'Toddlers 2–5 yrs',
+  castCharacterIds: const [],
+  deliverables: deliverables,
+  approvedForGeneration: false,
+  sceneCount: 2,
+  createdAt: DateTime(2026),
+  updatedAt: DateTime(2026),
+);
+
+Scene _scene({
+  String id = 'scene_1',
+  int index = 0,
+  String? finalFrameUrl = 'https://fake.store/scene_1_final.png',
+  String? videoInteractionId16x9,
+}) => Scene(
+  id: id,
+  projectId: 'proj_abc123',
+  ownerId: 'uid-1',
+  index: index,
+  title: 'Scene ${index + 1}',
+  startSec: index * 8,
+  endSec: index * 8 + 8,
+  durationSec: 8,
+  lyrics: 'la',
+  sectionType: 'Verse',
+  characterIds: const ['char_luna'],
+  lipSyncIntensity: 'full_singing',
+  visualPrompt: 'A cozy scene.',
+  cameraMotion: 'push in',
+  isRecommendedShort: false,
+  shortReason: '',
+  includeInShort: false,
+  finalFrameUrl: finalFrameUrl,
+  videoInteractionId16x9: videoInteractionId16x9,
+);
+
+ProviderContainer _container({
+  required FakeSceneRepository scenes,
+  required FakeVideoGenerationRepository videos,
+}) {
+  return ProviderContainer(
+    overrides: [
+      authStateProvider.overrideWith((ref) => Stream.value(tUser)),
+      sceneRepositoryProvider.overrideWithValue(scenes),
+      videoGenerationRepositoryProvider.overrideWithValue(videos),
+    ],
+  );
+}
+
+void main() {
+  test(
+    'generateScene (16:9) persists clip url + interaction id + status',
+    () async {
+      final scenes = FakeSceneRepository();
+      final videos = FakeVideoGenerationRepository();
+      final container = _container(scenes: scenes, videos: videos);
+      addTearDown(container.dispose);
+      await container.read(authStateProvider.future);
+
+      final result = await container
+          .read(projectStudioControllerProvider.notifier)
+          .generateScene(
+            scene: _scene(),
+            project: _project(),
+            aspectRatio: '16:9',
+          );
+
+      expect(result.isOk, isTrue);
+      expect(videos.aspectRatios.single, '16:9');
+      final saved = scenes.updated.single;
+      expect(saved.clip16x9Url, 'https://fake.store/scene_1_16x9.mp4');
+      expect(saved.videoInteractionId16x9, 'int_scene_1_wide');
+      expect(saved.status16x9, 'ready');
+      // The 9:16 side is untouched.
+      expect(saved.clip9x16Url, isNull);
+      expect(saved.status9x16, 'pending');
+    },
+  );
+
+  test('generateScene (9:16) writes only the tall fields', () async {
+    final scenes = FakeSceneRepository();
+    final videos = FakeVideoGenerationRepository();
+    final container = _container(scenes: scenes, videos: videos);
+    addTearDown(container.dispose);
+    await container.read(authStateProvider.future);
+
+    await container
+        .read(projectStudioControllerProvider.notifier)
+        .generateScene(
+          scene: _scene(),
+          project: _project(),
+          aspectRatio: '9:16',
+        );
+
+    final saved = scenes.updated.single;
+    expect(saved.clip9x16Url, 'https://fake.store/scene_1_9x16.mp4');
+    expect(saved.videoInteractionId9x16, 'int_scene_1_tall');
+    expect(saved.status9x16, 'ready');
+    expect(saved.clip16x9Url, isNull);
+    expect(saved.status16x9, 'pending');
+  });
+
+  test('project deliverables pick the resolution + video model', () async {
+    final scenes = FakeSceneRepository();
+    final videos = FakeVideoGenerationRepository();
+    final container = _container(scenes: scenes, videos: videos);
+    addTearDown(container.dispose);
+    await container.read(authStateProvider.future);
+
+    await container
+        .read(projectStudioControllerProvider.notifier)
+        .generateScene(
+          scene: _scene(),
+          project: _project(
+            deliverables: const Deliverables(resolution: VideoResolution.p720),
+          ),
+          aspectRatio: '16:9',
+        );
+
+    expect(videos.lastResolution, '720p');
+    expect(videos.lastVideoModel, 'gemini-omni-1.2-flash');
+  });
+
+  test('the previous scene is forwarded so a continuation can chain', () async {
+    final scenes = FakeSceneRepository();
+    final videos = FakeVideoGenerationRepository();
+    final container = _container(scenes: scenes, videos: videos);
+    addTearDown(container.dispose);
+    await container.read(authStateProvider.future);
+
+    await container
+        .read(projectStudioControllerProvider.notifier)
+        .generateScene(
+          scene: _scene(id: 'scene_2', index: 1),
+          project: _project(),
+          aspectRatio: '16:9',
+          previousScene: _scene(videoInteractionId16x9: 'int_prev_wide'),
+        );
+
+    expect(videos.lastPreviousScene?.videoInteractionId16x9, 'int_prev_wide');
+  });
+
+  test('world bible from project memory is forwarded', () async {
+    final scenes = FakeSceneRepository();
+    final videos = FakeVideoGenerationRepository();
+    final container = _container(scenes: scenes, videos: videos);
+    addTearDown(container.dispose);
+    await container.read(authStateProvider.future);
+
+    final withMemory = _project().copyWith(
+      agentMemory: const ProjectMemory(
+        worldBible: 'A moonlit felt nursery.',
+        characterContinuity: '',
+        storyArcSummary: '',
+      ),
+    );
+    await container
+        .read(projectStudioControllerProvider.notifier)
+        .generateScene(
+          scene: _scene(),
+          project: withMemory,
+          aspectRatio: '16:9',
+        );
+
+    expect(videos.lastWorldBible, 'A moonlit felt nursery.');
+  });
+
+  test('a provider failure writes no scene', () async {
+    final scenes = FakeSceneRepository();
+    final videos = FakeVideoGenerationRepository(
+      result: const Result.err(
+        ValidationFailure('Render Scene 1\'s clip first.'),
+      ),
+    );
+    final container = _container(scenes: scenes, videos: videos);
+    addTearDown(container.dispose);
+    await container.read(authStateProvider.future);
+
+    final result = await container
+        .read(projectStudioControllerProvider.notifier)
+        .generateScene(
+          scene: _scene(),
+          project: _project(),
+          aspectRatio: '16:9',
+        );
+
+    expect(result.isErr, isTrue);
+    expect(scenes.updated, isEmpty);
+  });
+}

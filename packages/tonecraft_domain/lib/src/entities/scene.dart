@@ -32,6 +32,10 @@ class Scene extends Equatable {
     this.repromptHistoryCount = 0,
     this.reuseSourceSceneId,
     this.sceneApproved = false,
+    this.clip16x9Url,
+    this.clip9x16Url,
+    this.videoInteractionId16x9,
+    this.videoInteractionId9x16,
     this.status16x9 = 'pending',
     this.status9x16 = 'pending',
   });
@@ -64,11 +68,17 @@ class Scene extends Equatable {
   final bool includeInShort;
   final String? reuseSourceSceneId;
   final bool sceneApproved;
+  final String? clip16x9Url;
+  final String? clip9x16Url;
+  final String? videoInteractionId16x9;
+  final String? videoInteractionId9x16;
   final String status16x9;
   final String status9x16;
 
   bool get hasDraftFrame => (draftFrameUrl ?? '').isNotEmpty;
   bool get hasFinalFrame => (finalFrameUrl ?? '').isNotEmpty;
+  bool get hasClip16x9 => (clip16x9Url ?? '').isNotEmpty;
+  bool get hasClip9x16 => (clip9x16Url ?? '').isNotEmpty;
 
   Scene copyWith({
     String? ownerId,
@@ -80,6 +90,12 @@ class Scene extends Equatable {
     String? finalFrameSize,
     int? repromptHistoryCount,
     bool? sceneApproved,
+    String? clip16x9Url,
+    String? clip9x16Url,
+    String? videoInteractionId16x9,
+    String? videoInteractionId9x16,
+    String? status16x9,
+    String? status9x16,
   }) {
     return Scene(
       id: id,
@@ -110,8 +126,14 @@ class Scene extends Equatable {
       includeInShort: includeInShort,
       reuseSourceSceneId: reuseSourceSceneId,
       sceneApproved: sceneApproved ?? this.sceneApproved,
-      status16x9: status16x9,
-      status9x16: status9x16,
+      clip16x9Url: clip16x9Url ?? this.clip16x9Url,
+      clip9x16Url: clip9x16Url ?? this.clip9x16Url,
+      videoInteractionId16x9:
+          videoInteractionId16x9 ?? this.videoInteractionId16x9,
+      videoInteractionId9x16:
+          videoInteractionId9x16 ?? this.videoInteractionId9x16,
+      status16x9: status16x9 ?? this.status16x9,
+      status9x16: status9x16 ?? this.status9x16,
     );
   }
 
@@ -137,6 +159,12 @@ class Scene extends Equatable {
     finalFrameUrl,
     finalFrameStatus,
     sceneApproved,
+    clip16x9Url,
+    clip9x16Url,
+    videoInteractionId16x9,
+    videoInteractionId9x16,
+    status16x9,
+    status9x16,
     isRecommendedShort,
   ];
 }

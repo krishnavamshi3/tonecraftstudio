@@ -16,6 +16,7 @@ import '../data/api_frame_generation_repository.dart';
 import '../data/api_scene_recommendation_repository.dart';
 import '../data/api_script_generation_repository.dart';
 import '../data/api_transcription_repository.dart';
+import '../data/api_video_generation_repository.dart';
 import '../data/firebase_audio_uploader.dart';
 import '../data/firestore_project_repository.dart';
 import '../data/firestore_scene_repository.dart';
@@ -66,6 +67,12 @@ final frameGenerationRepositoryProvider = Provider<FrameGenerationRepository>((
   ref,
 ) {
   return ApiFrameGenerationRepository(ref.watch(apiClientProvider));
+});
+
+final videoGenerationRepositoryProvider = Provider<VideoGenerationRepository>((
+  ref,
+) {
+  return ApiVideoGenerationRepository(ref.watch(apiClientProvider));
 });
 
 /// Live scene timeline for a project, ordered by index.
@@ -142,6 +149,8 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       ref.read(sceneRecommendationRepositoryProvider);
   FrameGenerationRepository get _frameGen =>
       ref.read(frameGenerationRepositoryProvider);
+  VideoGenerationRepository get _videoGen =>
+      ref.read(videoGenerationRepositoryProvider);
 
   /// Create a new project from the minimum a creator supplies; the rest falls
   /// back to studio defaults (matching the legacy POST /api/projects shape).
@@ -472,6 +481,50 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
               draftFrameUrl: frame.frameUrl,
               draftFrameStatus: 'ready',
               repromptHistoryCount: history,
+            );
+      return _scenes.updateScene(updated);
+    });
+  }
+
+  /// Render a per-scene video clip for the given [aspectRatio] ('16:9' or
+  /// '9:16'), then persist the clip URL + native interaction id + status onto
+  /// the scene. A continuation scene chains seamlessly from [previousScene]'s
+  /// interaction id (the server requires the previous clip to exist first).
+  Future<Result<Scene>> generateScene({
+    required Scene scene,
+    required Project project,
+    required String aspectRatio,
+    Scene? previousScene,
+    List<Character> characters = const [],
+  }) async {
+    final tall = aspectRatio == '9:16';
+    return _withState(() async {
+      final res = await _videoGen.generate(
+        scene: scene,
+        aspectRatio: aspectRatio,
+        visualStyle: project.visualStyle,
+        projectTitle: project.title,
+        projectId: project.id,
+        worldBible: project.agentMemory?.worldBible ?? '',
+        previousScene: previousScene,
+        characters: characters,
+        videoModel: project.deliverables.videoModel,
+        resolution: project.deliverables.resolution.wire,
+      );
+      if (res case Err<GeneratedSceneVideo>(:final failure)) {
+        return Result.err(failure);
+      }
+      final video = (res as Ok<GeneratedSceneVideo>).value;
+      final updated = tall
+          ? scene.copyWith(
+              clip9x16Url: video.clipUrl,
+              videoInteractionId9x16: video.interactionId,
+              status9x16: 'ready',
+            )
+          : scene.copyWith(
+              clip16x9Url: video.clipUrl,
+              videoInteractionId16x9: video.interactionId,
+              status16x9: 'ready',
             );
       return _scenes.updateScene(updated);
     });

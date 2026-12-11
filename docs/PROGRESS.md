@@ -8,8 +8,8 @@
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 4 — Video, Assembly & Exports (started)
-- **Overall completion:** ~82% (Phase 0–3 done; Phase 4 started — per-scene video backend)
-- **Current focus:** Phase 4 video generation (backend) is in: `generate_scene` renders a per-scene omni clip from the approved starting keyframe, with character references, lip-sync performance direction (reaction-only / off-screen action / gentle hum / full singing), aspect-aware framing, and seamless multi-turn extension via `previous_interaction_id`. 720p default; credits = duration × per-sec (360p 2 / 720p 4 / 1080p 7 / 4k 12); extension turns clamp 3–10s, fresh 3–15s (99 pytest green). The legacy Files-API + ffmpeg last-frame extension fallbacks and the client slice (generate buttons + clip preview) are deferred.
+- **Overall completion:** ~84% (Phase 0–3 done; Phase 4 in progress — per-scene video end-to-end)
+- **Current focus:** Phase 4 per-scene video is now **end-to-end**: the `generate_scene` backend renders an omni clip from the approved starting keyframe (character references, lip-sync performance direction, aspect-aware framing, seamless multi-turn extension via `previous_interaction_id`; 720p default, credits = duration × per-sec, extension 3–10s / fresh 3–15s), and the Flutter client now wires it — per-scene 16:9 / 9:16 "clip" buttons gated on a starting frame, a clip-ready preview, and persistence of `clip{16x9,9x16}Url` + `videoInteractionId{16x9,9x16}` + `status{16x9,9x16}` onto the scene so a continuation chains from the prior clip (62 app tests green). Next: FFmpeg assembly + exports, Shorts modes, ledger/estimates, and the deferred Files-API/ffmpeg extension fallbacks. An inline video player (vs. the keyframe-with-play preview) is a later refinement.
 - **Next up:** the video client slice (per-scene generate + clip preview + status), then assembly (FFmpeg on Cloud Run) + exports.
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
@@ -77,7 +77,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 19 | project:recommend-scenes | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn + Gemini director adapter; pure normalization tested; client: Scene domain + DTO + Firestore repo + recommend action + live timeline UI + agentMemory persisted to project.agentMemory)_ |
 | 20 | project:agent-direct | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 21 | project:generate-frame | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; draft 2 / final by model+size; char-sheet + prev-frame refs + reprompt; client: per-scene draft/final/reprompt + frame preview + approval gate; ffmpeg 640px draft later)_ |
-| 22 | project:generate-scene (video) | 4 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(fn; omni video from approved keyframe; lip-sync perf direction; 720p default, credits=dur×per-sec; native prev_interaction_id extension; Files-API/ffmpeg fallbacks + client UI later)_ |
+| 22 | project:generate-scene (video) | 4 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; omni video from approved keyframe; lip-sync perf direction; 720p default, credits=dur×per-sec; native prev_interaction_id extension. Client: 16:9/9:16 buttons + clip preview + status persistence. Files-API/ffmpeg fallbacks + inline player later)_ |
 | 23 | project:assemble (ffmpeg) | 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 24 | ledger | 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 
@@ -98,6 +98,18 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (19)** — Phase 4 **video client slice** (Flutter): wires the `generate_scene` backend.
+  New `VideoGenerationRepository` port + `GeneratedSceneVideo` (domain) and `ApiVideoGenerationRepository`
+  (posts scene/previousScene/characters/agentMemory + resolution/videoModel from deliverables). `Scene`
+  gains `clip{16x9,9x16}Url` + `videoInteractionId{16x9,9x16}` (+ `hasClip*` getters, copyWith, props);
+  `SceneDto` reads/writes them (rules already allow the keys). `ProjectStudioController.generateScene`
+  renders one aspect ratio and persists clip URL + native interaction id + `status*: ready`, leaving the
+  other ratio untouched; a continuation forwards the previous scene so the server chains from its
+  interaction id. UI: per-scene 16:9 / 9:16 clip buttons (gated on a starting frame, "Re-render" once a
+  clip exists) + a clip-ready preview (keyframe with a play affordance). New `FakeVideoGenerationRepository`
+  + `video_generation_test.dart` (9 cases: per-ratio persistence, resolution/model from deliverables,
+  previous-scene chaining, world-bible forward, failure writes nothing). 62 app tests green; analyze clean.
+  Deferred: an inline mp4 player (needs a video_player dep).
 - **2026-12-11 (18)** — Phase 4 **generate-scene** (backend): per-scene video generation. New
   VideoGenerationPort + VideoGenerationRequest + VideoStoragePort + GeneratedVideo entity; GeminiOmni
   video adapter (v1beta `interactions`, maps inline bytes + interaction id, chains extensions via

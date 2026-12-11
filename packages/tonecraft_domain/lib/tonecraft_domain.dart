@@ -23,3 +23,4 @@ export 'src/repositories/scene_repository.dart';
 export 'src/repositories/script_repository.dart';
 export 'src/repositories/studio_repository.dart';
 export 'src/repositories/transcript_repository.dart';
+export 'src/repositories/video_repository.dart';

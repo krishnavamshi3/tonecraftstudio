@@ -516,6 +516,13 @@ class _SceneTile extends ConsumerWidget {
                 ),
               ],
             ),
+            _ClipControls(
+              scene: scene,
+              project: project,
+              busy: busy,
+              hasFrame: hasFrame,
+              onGenerate: (ratio) => _clip(context, ref, ratio),
+            ),
           ],
         ),
       ),
@@ -578,6 +585,246 @@ class _SceneTile extends ConsumerWidget {
     if (result case Err<Scene>(:final failure)) {
       messenger.showSnackBar(SnackBar(content: Text(failure.message)));
     }
+  }
+
+  Future<void> _clip(
+    BuildContext context,
+    WidgetRef ref,
+    String aspectRatio,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .generateScene(
+          scene: scene,
+          project: project,
+          aspectRatio: aspectRatio,
+          previousScene: previousScene,
+          characters: _sceneCharacters(),
+        );
+    if (!context.mounted) return;
+    switch (result) {
+      case Ok<Scene>():
+        messenger.showSnackBar(
+          SnackBar(content: Text('$aspectRatio clip ready.')),
+        );
+      case Err<Scene>(:final failure):
+        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
+  }
+}
+
+/// Per-scene video rendering: a 16:9 / 9:16 generate control for each enabled
+/// deliverable, plus a status line and a clip-ready preview (keyframe thumbnail
+/// with a play affordance — an inline player is a later refinement).
+class _ClipControls extends StatelessWidget {
+  const _ClipControls({
+    required this.scene,
+    required this.project,
+    required this.busy,
+    required this.hasFrame,
+    required this.onGenerate,
+  });
+
+  final Scene scene;
+  final Project project;
+  final bool busy;
+  final bool hasFrame;
+  final void Function(String aspectRatio) onGenerate;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final wants16x9 = project.deliverables.generate16x9;
+    final wants9x16 = project.deliverables.generate9x16;
+    if (!wants16x9 && !wants9x16) return const SizedBox.shrink();
+
+    final keyframe = scene.finalFrameUrl?.isNotEmpty == true
+        ? scene.finalFrameUrl
+        : (scene.draftFrameUrl?.isNotEmpty == true
+              ? scene.draftFrameUrl
+              : null);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 10),
+        const Divider(height: 1),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Icon(
+              Icons.movie_creation_outlined,
+              size: 16,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 6),
+            Text('Video clips', style: theme.textTheme.labelLarge),
+          ],
+        ),
+        if (!hasFrame)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              'Generate a starting frame first — the clip animates from it.',
+              style: theme.textTheme.bodySmall,
+            ),
+          ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            if (wants16x9)
+              _ClipButton(
+                label: scene.hasClip16x9 ? 'Re-render 16:9' : '16:9 clip',
+                icon: Icons.crop_16_9_outlined,
+                status: scene.status16x9,
+                hasClip: scene.hasClip16x9,
+                enabled: !busy && hasFrame,
+                onPressed: () => onGenerate('16:9'),
+              ),
+            if (wants9x16)
+              _ClipButton(
+                label: scene.hasClip9x16 ? 'Re-render 9:16' : '9:16 clip',
+                icon: Icons.crop_portrait_outlined,
+                status: scene.status9x16,
+                hasClip: scene.hasClip9x16,
+                enabled: !busy && hasFrame,
+                onPressed: () => onGenerate('9:16'),
+              ),
+          ],
+        ),
+        if (scene.hasClip16x9 && keyframe != null) ...[
+          const SizedBox(height: 10),
+          _ClipPreview(
+            keyframeUrl: keyframe,
+            aspectRatio: 16 / 9,
+            label: '16:9 clip ready',
+          ),
+        ],
+        if (scene.hasClip9x16 && keyframe != null) ...[
+          const SizedBox(height: 10),
+          _ClipPreview(
+            keyframeUrl: keyframe,
+            aspectRatio: 9 / 16,
+            label: '9:16 clip ready',
+            compact: true,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _ClipButton extends StatelessWidget {
+  const _ClipButton({
+    required this.label,
+    required this.icon,
+    required this.status,
+    required this.hasClip,
+    required this.enabled,
+    required this.onPressed,
+  });
+
+  final String label;
+  final IconData icon;
+  final String status;
+  final bool hasClip;
+  final bool enabled;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final button = hasClip
+        ? OutlinedButton.icon(
+            onPressed: enabled ? onPressed : null,
+            icon: Icon(icon, size: 18),
+            label: Text(label),
+          )
+        : FilledButton.tonalIcon(
+            onPressed: enabled ? onPressed : null,
+            icon: Icon(icon, size: 18),
+            label: Text(label),
+          );
+    if (!hasClip) return button;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        button,
+        const SizedBox(width: 6),
+        Icon(Icons.check_circle, size: 16, color: theme.colorScheme.primary),
+      ],
+    );
+  }
+}
+
+class _ClipPreview extends StatelessWidget {
+  const _ClipPreview({
+    required this.keyframeUrl,
+    required this.aspectRatio,
+    required this.label,
+    this.compact = false,
+  });
+
+  final String keyframeUrl;
+  final double aspectRatio;
+  final String label;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final frame = ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: AspectRatio(
+        aspectRatio: aspectRatio,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Image.network(
+              keyframeUrl,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) =>
+                  Container(color: theme.colorScheme.surfaceContainerHighest),
+            ),
+            Container(color: Colors.black26),
+            Center(
+              child: Icon(
+                Icons.play_circle_fill,
+                size: 40,
+                color: Colors.white.withValues(alpha: 0.92),
+              ),
+            ),
+            Positioned(
+              left: 6,
+              bottom: 6,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.black54,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  label,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    // Keep a 9:16 preview from dominating the card width.
+    return compact
+        ? Align(
+            alignment: Alignment.centerLeft,
+            child: SizedBox(width: 120, child: frame),
+          )
+        : frame;
   }
 }
 

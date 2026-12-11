@@ -387,6 +387,55 @@ class FakeFrameGenerationRepository implements FrameGenerationRepository {
   }
 }
 
+/// In-memory [VideoGenerationRepository].
+class FakeVideoGenerationRepository implements VideoGenerationRepository {
+  FakeVideoGenerationRepository({this.result});
+
+  Result<GeneratedSceneVideo>? result;
+  final List<String> aspectRatios = [];
+  Scene? lastPreviousScene;
+  String lastWorldBible = '';
+  String? lastResolution;
+  String? lastVideoModel;
+  int lastCharacterCount = 0;
+
+  @override
+  Future<Result<GeneratedSceneVideo>> generate({
+    required Scene scene,
+    required String aspectRatio,
+    required String visualStyle,
+    required String projectTitle,
+    required String projectId,
+    Scene? previousScene,
+    String worldBible = '',
+    List<Character> characters = const [],
+    String? videoModel,
+    String? resolution,
+  }) async {
+    aspectRatios.add(aspectRatio);
+    lastPreviousScene = previousScene;
+    lastWorldBible = worldBible;
+    lastResolution = resolution;
+    lastVideoModel = videoModel;
+    lastCharacterCount = characters.length;
+    final tall = aspectRatio == '9:16';
+    return result ??
+        Result.ok(
+          GeneratedSceneVideo(
+            clipUrl:
+                'https://fake.store/${scene.id}_${tall ? "9x16" : "16x9"}'
+                '.mp4',
+            interactionId: 'int_${scene.id}_${tall ? "tall" : "wide"}',
+            extendedFromPrevious: previousScene != null,
+            creditsUsed: 32,
+            durationSec: 8,
+            modelUsed: 'gemini-omni-1.2-flash',
+            resolutionUsed: resolution ?? '720p',
+          ),
+        );
+  }
+}
+
 /// A planning-only scene (no ownerId/projectId — as the director returns it).
 Scene fakeScene({required String id, required int index}) => Scene(
   id: id,
