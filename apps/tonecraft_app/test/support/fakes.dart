@@ -491,6 +491,32 @@ class FakeAssemblyRepository implements AssemblyRepository {
   }
 }
 
+/// In-memory [LedgerRepository].
+class FakeLedgerRepository implements LedgerRepository {
+  FakeLedgerRepository({this.entries = const []});
+
+  final List<CreditLedgerEntry> entries;
+  String? lastOwnerId;
+  String? lastProjectId;
+
+  @override
+  Stream<List<CreditLedgerEntry>> watchLedger(
+    String ownerId, {
+    String? projectId,
+  }) {
+    lastOwnerId = ownerId;
+    lastProjectId = projectId;
+    final filtered = entries
+        .where(
+          (e) =>
+              e.ownerId == ownerId &&
+              (projectId == null || e.projectId == projectId),
+        )
+        .toList();
+    return Stream.value(filtered);
+  }
+}
+
 /// A planning-only scene (no ownerId/projectId — as the director returns it).
 Scene fakeScene({required String id, required int index}) => Scene(
   id: id,

@@ -164,6 +164,10 @@ class _Body extends ConsumerWidget {
         const Divider(),
         const SizedBox(height: 12),
         _ExportSection(project: project, busy: busy),
+        const SizedBox(height: 24),
+        const Divider(),
+        const SizedBox(height: 12),
+        _CreditsSection(project: project),
       ],
     );
   }
@@ -1075,6 +1079,202 @@ class _OutputCard extends StatelessWidget {
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+/// Credits: a projected render cost from the current timeline + settings, a
+/// budget bar when a `creditBudget` is set, and the live per-project ledger of
+/// what has actually been spent (written server-side after each billed action).
+class _CreditsSection extends ConsumerWidget {
+  const _CreditsSection({required this.project});
+
+  final Project project;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scenes =
+        ref.watch(scenesStreamProvider(project.id)).valueOrNull ??
+        const <Scene>[];
+    final ledgerAsync = ref.watch(projectLedgerStreamProvider(project.id));
+    final estimate = estimateProjectCost(
+      scenes: scenes,
+      deliverables: project.deliverables,
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Credits', style: theme.textTheme.titleMedium),
+        const SizedBox(height: 10),
+        _EstimateCard(
+          estimate: estimate,
+          budget: project.creditBudget,
+          spent: ledgerAsync.valueOrNull == null
+              ? null
+              : CreditSummary.of(ledgerAsync.value!).totalCredits,
+        ),
+        const SizedBox(height: 12),
+        Text('Spent so far', style: theme.textTheme.titleSmall),
+        const SizedBox(height: 6),
+        ledgerAsync.when(
+          loading: () => const Padding(
+            padding: EdgeInsets.all(12),
+            child: Center(child: CircularProgressIndicator()),
+          ),
+          error: (e, _) => Text(
+            e is Failure ? e.message : 'Could not load the ledger.',
+            style: theme.textTheme.bodySmall,
+          ),
+          data: (entries) {
+            if (entries.isEmpty) {
+              return Text(
+                'No charges yet — generating frames, scenes and songs records '
+                'credits here.',
+                style: theme.textTheme.bodySmall,
+              );
+            }
+            final summary = CreditSummary.of(entries);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${summary.totalCredits} credits spent · '
+                  '~\$${summary.totalUsd.toStringAsFixed(2)} '
+                  '(${summary.entryCount} charge(s))',
+                  style: theme.textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 8),
+                for (final e in entries.take(12)) _LedgerTile(entry: e),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _EstimateCard extends StatelessWidget {
+  const _EstimateCard({
+    required this.estimate,
+    required this.budget,
+    required this.spent,
+  });
+
+  final CreditEstimate estimate;
+  final double? budget;
+  final int? spent;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final overBudget =
+        budget != null && estimate.totalCredits.toDouble() > budget!;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Projected render cost',
+                    style: theme.textTheme.titleSmall,
+                  ),
+                ),
+                Text(
+                  '${estimate.totalCredits} cr · '
+                  '~\$${estimate.totalUsd.toStringAsFixed(2)}',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: theme.colorScheme.primary,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            for (final line in estimate.lines)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 2),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(line.label, style: theme.textTheme.bodySmall),
+                    ),
+                    Text(
+                      line.credits == 0 ? 'free' : '${line.credits} cr',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+            if (budget != null) ...[
+              const SizedBox(height: 10),
+              LinearProgressIndicator(
+                value: budget! <= 0
+                    ? 0
+                    : (estimate.totalCredits / budget!).clamp(0.0, 1.0),
+                color: overBudget ? theme.colorScheme.error : null,
+                backgroundColor: theme.colorScheme.surfaceContainerHighest,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                overBudget
+                    ? 'Over the ${budget!.round()}-credit budget by '
+                          '${estimate.totalCredits - budget!.round()} cr'
+                    : 'Budget: ${estimate.totalCredits}/${budget!.round()} cr'
+                          '${spent != null ? ' · $spent spent' : ''}',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: overBudget ? theme.colorScheme.error : null,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LedgerTile extends StatelessWidget {
+  const _LedgerTile({required this.entry});
+
+  final CreditLedgerEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  entry.action.isEmpty ? 'Charge' : entry.action,
+                  style: theme.textTheme.bodySmall,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  entry.model,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text('${entry.credits} cr', style: theme.textTheme.labelMedium),
+        ],
       ),
     );
   }

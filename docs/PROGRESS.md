@@ -8,8 +8,8 @@
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 4 — Video, Assembly & Exports (started)
-- **Overall completion:** ~88% (Phase 0–3 done; Phase 4 in progress — per-scene video + assembly end-to-end)
-- **Current focus:** Phase 4 **video assembly** is now **end-to-end**: the `assemble_video` backend stitches approved scene clips + master audio into one finished MP4 (16:9 long or 9:16 Shorts; Shorts selection, chorus reuse, karaoke SRT, animatic fallback; no extra credits; ffmpeg on Cloud Run), and the Flutter client now wires it — an Export section with per-ratio Export/Re-export buttons, an "allow animatic preview" toggle, and a produced-outputs list (mode · duration · copy-link). Deliverable flags (subtitles, upscale, Shorts mode) flow from the project; the result persists onto `project.outputs.{long16x9,short9x16}` (new `ProjectOutput`/`ProjectOutputs`; DTO reads/writes the rules-limited `outputs` map). 72 app tests + 114 pytest green; analyze/ruff/mypy clean. Next: Shorts native modes, credit ledger/estimates + budget enforcement, then Phase 5 (web, hardening, legacy removal). The live ffmpeg/Cloud Run image + an in-app video player stay deferred.
+- **Overall completion:** ~90% (Phase 0–3 done; Phase 4 nearly complete — video, assembly + credit ledger in)
+- **Current focus:** Phase 4 **credit ledger + cost estimates** (client) is in: a Firestore-direct, owner/project-scoped read of `/creditLedger` (entries the Functions already write server-side after every billed action) surfaces a per-project spend summary + charge list, and a pure `estimateProjectCost` (mirroring the backend credit rates: video per-sec by resolution, image/frame credits, agent batch, chorus-reuse dedup, free FFmpeg reframe/assembly) drives a projected render-cost card with a budget bar against `project.creditBudget`. New `CreditLedgerEntry`/`CreditSummary` + `LedgerRepository` + `FirestoreLedgerRepository`, a Credits section on the project page. 85 app tests + 114 pytest green; analyze/ruff/mypy clean. **Server-side budget enforcement** (block a billed call that would exceed the budget) is the remaining ledger piece. Next: Phase 5 (web, hardening, delete legacy/web-ts at parity). Deferred: live ffmpeg/Cloud Run image, an in-app video player, Files-API/ffmpeg video-extension fallbacks.
 - **Next up:** the video client slice (per-scene generate + clip preview + status), then assembly (FFmpeg on Cloud Run) + exports.
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
@@ -79,7 +79,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 21 | project:generate-frame | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; draft 2 / final by model+size; char-sheet + prev-frame refs + reprompt; client: per-scene draft/final/reprompt + frame preview + approval gate; ffmpeg 640px draft later)_ |
 | 22 | project:generate-scene (video) | 4 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; omni video from approved keyframe; lip-sync perf direction; 720p default, credits=dur×per-sec; native prev_interaction_id extension. Client: 16:9/9:16 buttons + clip preview + status persistence. Files-API/ffmpeg fallbacks + inline player later)_ |
 | 23 | project:assemble (ffmpeg) | 4 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; 16:9/9:16 export, Shorts selection + native_full, chorus reuse, karaoke SRT, animatic fallback; 0 extra credits; FfmpegMediaAssembler on Cloud Run. Client: Export section + outputs persisted to project.outputs. Live ffmpeg + in-app player later)_ |
-| 24 | ledger | 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 24 | ledger + cost estimates | 4 | ➖ | ✅ | ✅ | ➖ | ✅ | _(server writes entries already; client: Firestore-direct owner/project ledger read + spend summary, pure credit estimator mirroring backend rates, budget bar. Server-side budget enforcement later)_ |
 
 Cross‑cutting:
 | Item | Status |
@@ -98,6 +98,16 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (22)** — Phase 4 **credit ledger + estimates** (Flutter): surfaces spend + projected cost.
+  New `CreditLedgerEntry` + `CreditSummary` + `LedgerRepository` (domain) and `FirestoreLedgerRepository`
+  (owner/project-scoped read of `/creditLedger`, sorted newest-first in memory — no composite index); the
+  Functions already append entries server-side via the Admin SDK. New pure `estimateProjectCost` in
+  `credit.dart` mirrors the backend rates exactly (video per-sec by resolution, `_IMAGE_CREDITS`,
+  draft/agent credits, chorus-reuse dedup, free reframe + assembly) and returns line-by-line credits +
+  USD. UI: a Credits section with a projected-render-cost card (budget bar vs `project.creditBudget`) and
+  the live per-project ledger (spend summary + charge list). New `FakeLedgerRepository` +
+  `credit_estimate_test.dart` (11 cases) + `ledger_stream_test.dart` (2). 85 app tests green; analyze
+  clean. Server-side budget enforcement deferred (the `BudgetFailure` type already exists for it).
 - **2026-12-11 (21)** — Phase 4 **assembly client slice** (Flutter): wires the `assemble_video`
   backend. New `AssemblyRepository` port + `AssembledVideo` (domain) and `ApiAssemblyRepository`
   (posts format/audio/scenes/characters + deliverable flags). `Project` gains an `outputs`

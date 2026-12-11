@@ -19,6 +19,7 @@ import '../data/api_script_generation_repository.dart';
 import '../data/api_transcription_repository.dart';
 import '../data/api_video_generation_repository.dart';
 import '../data/firebase_audio_uploader.dart';
+import '../data/firestore_ledger_repository.dart';
 import '../data/firestore_project_repository.dart';
 import '../data/firestore_scene_repository.dart';
 
@@ -79,6 +80,20 @@ final videoGenerationRepositoryProvider = Provider<VideoGenerationRepository>((
 final assemblyRepositoryProvider = Provider<AssemblyRepository>((ref) {
   return ApiAssemblyRepository(ref.watch(apiClientProvider));
 });
+
+final ledgerRepositoryProvider = Provider<LedgerRepository>((ref) {
+  return FirestoreLedgerRepository(FirebaseFirestore.instance);
+});
+
+/// Live credit-ledger entries for one project (owner-scoped), newest first.
+final projectLedgerStreamProvider = StreamProvider.autoDispose
+    .family<List<CreditLedgerEntry>, String>((ref, projectId) {
+      final uid = ref.watch(authStateProvider).valueOrNull?.uid;
+      if (uid == null) return Stream.value(const []);
+      return ref
+          .watch(ledgerRepositoryProvider)
+          .watchLedger(uid, projectId: projectId);
+    });
 
 /// Live scene timeline for a project, ordered by index.
 final scenesStreamProvider = StreamProvider.autoDispose
