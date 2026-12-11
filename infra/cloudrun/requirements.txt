@@ -1,0 +1,5 @@
+# Cloud Run render service deps — deliberately minimal. The assembly path imports
+# only the pure tonecraft media package (stdlib + ffmpeg via subprocess), so no
+# firebase-admin / google-genai is needed here.
+flask>=3.0,<4
+gunicorn>=23.0,<24
