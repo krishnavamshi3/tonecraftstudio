@@ -15,6 +15,14 @@ class GeneratedImage:
 
 
 @dataclass(frozen=True)
+class FetchedMedia:
+    """Bytes read back from storage (e.g. an uploaded song)."""
+
+    data: bytes
+    mime_type: str
+
+
+@dataclass(frozen=True)
 class GeneratedCharacterResult:
     """What the character generator returns to the client (post-storage)."""
 

@@ -8,9 +8,9 @@
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 0 — Foundation
-- **Overall completion:** ~40% (Phase 0 + 1 done; Phase 2 in progress — Projects CRUD client slice done)
-- **Current focus:** Phase 2 — Projects CRUD (Firestore-direct, full isValidProject shape) done; 25 Flutter + 24 pytest green. Next: transcription + script-generation backend, audio upload.
-- **Next up:** transcribe-song (function + Gemini two-step adapter), generate-script, audio upload (+ffprobe).
+- **Overall completion:** ~44% (Phase 0 + 1 done; Phase 2 — Projects CRUD + transcription backend done)
+- **Current focus:** Phase 2 — transcribe-song backend done (33 pytest green). Next: generate-script backend, audio upload (+ffprobe), then client wiring for audio/transcription.
+- **Next up:** generate-script (LLM port + function), audio upload storage + ffprobe metadata.
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
   2. **Functions emulator discovery times out** (`Cannot determine backend specification. Timeout after 10000`)
@@ -73,7 +73,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 15 | project:generate-script | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 16 | project:generate-song (Lyria) | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 17 | project:generate-voiceover (TTS) | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| 18 | project:transcribe-song | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 18 | project:transcribe-song | 2 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(fn + two-step Gemini adapter + ledger; pure normalization tested; client UI later)_ |
 | 19 | project:recommend-scenes | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 20 | project:agent-direct | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 21 | project:generate-frame | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -98,6 +98,12 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (6)** — Phase 2 **transcribe-song** (backend): Transcript domain (RawSegment/
+  RawTranscription → normalized TranscriptSegment/TranscriptResult); TranscribeSongUseCase with pure,
+  unit-tested segment normalization (contiguous, clamped, 0..total) + mm:ss transcript formatting + 2-credit
+  ledger. MediaFetchPort + TranscriptionPort; two-step Gemini adapter (gemini-3.5-transcribe + gemini-4-
+  hydrogen w/ JSON schema), GcsMediaFetch (http + gs://), in-memory fakes. transcribe_song function wired.
+  33 pytest green, ruff + mypy clean.
 - **2026-12-11 (5)** — Phase 2 **Projects CRUD** (client): shared domain Project + Deliverables + AudioAsset
   value objects and ProjectRepository port (mirrors isValidProject); Firestore-direct repo + DTO (full
   create shape, update-key discipline, optional-enum omission so null never fails an enum rule), providers

@@ -14,8 +14,9 @@ from dataclasses import dataclass
 from .entities.allowed_user import AllowedUser
 from .entities.authenticated_user import AccessGrant, AuthenticatedUser
 from .entities.ledger import LedgerEntry
-from .entities.media import GeneratedImage
+from .entities.media import FetchedMedia, GeneratedImage
 from .entities.studio_status import StudioModels
+from .entities.transcript import RawTranscription
 
 
 class StudioConfigPort(ABC):
@@ -92,6 +93,22 @@ class ImageStoragePort(ABC):
 
     @abstractmethod
     def save_image(self, data: bytes, mime_type: str, *, prefix: str) -> str: ...
+
+
+class MediaFetchPort(ABC):
+    """Reads previously-stored media (e.g. an uploaded song) back as bytes."""
+
+    @abstractmethod
+    def fetch(self, url: str) -> FetchedMedia: ...
+
+
+class TranscriptionPort(ABC):
+    """Transcribes a song to verbatim text + loosely-timed raw segments."""
+
+    @abstractmethod
+    def transcribe(
+        self, audio: bytes, mime_type: str, duration_hint_sec: int
+    ) -> RawTranscription: ...
 
 
 # --- AI capability ports added per phase --------------------------------------

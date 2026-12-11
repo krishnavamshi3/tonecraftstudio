@@ -16,6 +16,7 @@ from tonecraft.interface.admin_handler import handle_admin_allowlist
 from tonecraft.interface.auth import bearer_token
 from tonecraft.interface.characters_handler import handle_characters_generate
 from tonecraft.interface.status_handler import handle_status
+from tonecraft.interface.transcription_handler import handle_transcribe_song
 
 options.set_global_options(region="us-central1")
 
@@ -67,6 +68,31 @@ def admin_allowlist(req: https_fn.Request) -> https_fn.Response:
     body = req.get_json(silent=True) or {}
     code, payload = handle_admin_allowlist(
         build_container(), req.method, bearer_token(req.headers), body
+    )
+    return https_fn.Response(
+        json.dumps(payload),
+        status=code,
+        mimetype="application/json",
+    )
+
+
+@https_fn.on_request()
+def transcribe_song(req: https_fn.Request) -> https_fn.Response:
+    """POST transcribe_song — timestamped lyric transcription (docs/API_CONTRACT.md).
+
+    Body: { audio: { url, mimeType, durationSec, originalName? }, title?, projectId? }.
+    Verifies the Firebase ID token + allowlist, reads the audio, runs the two-step
+    Gemini transcription, and records a ledger entry.
+    """
+    if req.method != "POST":
+        return https_fn.Response(
+            json.dumps({"error": "Method not allowed.", "code": "validation_error"}),
+            status=405,
+            mimetype="application/json",
+        )
+    body = req.get_json(silent=True) or {}
+    code, payload = handle_transcribe_song(
+        build_container(), bearer_token(req.headers), body
     )
     return https_fn.Response(
         json.dumps(payload),

@@ -12,15 +12,22 @@ from .application.characters.generate_character_image_use_case import (
     GenerateCharacterImageUseCase,
 )
 from .application.status.get_status_use_case import GetStatusUseCase
-from .domain.ports import ImageGenerationPort
+from .application.transcription.transcribe_song_use_case import (
+    TranscribeSongUseCase,
+)
+from .domain.ports import ImageGenerationPort, TranscriptionPort
 from .infrastructure.ai.gemini.client import GeminiClient
 from .infrastructure.ai.gemini.image_adapter import GeminiImageAdapter
+from .infrastructure.ai.gemini.transcription_adapter import (
+    GeminiTranscriptionAdapter,
+)
 from .infrastructure.ai.registry import AiProviderRegistry
 from .infrastructure.auth.firebase_token_verifier import FirebaseTokenVerifier
 from .infrastructure.auth.firestore_allowlist import FirestoreAllowlist
 from .infrastructure.auth.firestore_allowlist_admin import FirestoreAllowlistAdmin
 from .infrastructure.config.env_config import EnvStudioConfig
 from .infrastructure.media.ffmpeg_probe import FfmpegMediaProbe
+from .infrastructure.media.gcs_media_fetch import GcsMediaFetch
 from .infrastructure.persistence.firestore_ledger import FirestoreLedger
 from .infrastructure.storage.gcs_image_storage import GcsImageStorage
 
@@ -36,12 +43,18 @@ class Container:
         self._registry.register(
             "image", "gemini", lambda cfg: GeminiImageAdapter(self._gemini)
         )
+        self._registry.register(
+            "transcription",
+            "gemini",
+            lambda cfg: GeminiTranscriptionAdapter(self._gemini),
+        )
 
         self._admin_email = os.environ.get("STUDIO_ADMIN_EMAIL", "")
         self._verifier = FirebaseTokenVerifier()
         self._allowlist = FirestoreAllowlist(self._admin_email)
         self._allowlist_admin = FirestoreAllowlistAdmin()
         self._storage = GcsImageStorage()
+        self._media_fetch = GcsMediaFetch()
         self._ledger = FirestoreLedger()
 
     @property
@@ -60,6 +73,14 @@ class Container:
 
     def manage_allowlist_use_case(self) -> ManageAllowlistUseCase:
         return ManageAllowlistUseCase(self._allowlist_admin, self._admin_email)
+
+    def transcribe_song_use_case(self) -> TranscribeSongUseCase:
+        transcription: TranscriptionPort = self._registry.resolve(
+            "transcription", "gemini"
+        )
+        return TranscribeSongUseCase(
+            self._media_fetch, transcription, self._ledger
+        )
 
 
 def build_container() -> Container:

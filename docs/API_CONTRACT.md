@@ -80,6 +80,18 @@ scriptText / transcriptText` only when set (a null would fail the enum rules). S
 `/projects/{id}/scenes` subcollection (Phase 3), not on the project doc. `local-media` (legacy #13) is
 superseded — it recovered assets from the local filesystem, irrelevant with GCS + Firestore.
 
+## Transcription (Phase 2)
+
+`transcribe_song` (Bearer ID token):
+- request `{ audio: { url, mimeType, durationSec, originalName? }, title?, projectId? }`
+- response `{ transcriptText, segments: [{ startSec, endSec, section, text }], rawTranscript,
+  modelUsed, creditsUsed }`
+
+Reads the audio via `MediaFetchPort`, runs a two-step Gemini flow (transcribe → timestamp align),
+normalizes to contiguous non-overlapping segments spanning `0..totalDur`, and bills 2 credits. The
+client then persists `transcriptText` onto the project (and the segments feed scene recommendation in
+Phase 3).
+
 ## Admin — allowlist (Phase 1)
 
 `admin_allowlist` (Bearer ID token; **admin only** — verified via `authorize_admin`):
