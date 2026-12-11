@@ -83,10 +83,16 @@ class FirestoreCharacterRepository implements CharacterRepository {
 
   Failure _map(FirebaseException e) {
     if (e.code == 'permission-denied') {
-      return PermissionFailure('You do not have access to this character.',
-          code: e.code, cause: e);
+      return PermissionFailure(
+        'You do not have access to this character.',
+        code: e.code,
+        cause: e,
+      );
     }
-    return ServerFailure(e.message ?? 'Character store error.',
-        code: e.code, cause: e);
+    return ServerFailure(
+      e.message ?? 'Character store error.',
+      code: e.code,
+      cause: e,
+    );
   }
 }

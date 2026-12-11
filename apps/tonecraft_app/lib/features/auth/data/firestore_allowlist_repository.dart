@@ -21,15 +21,18 @@ class FirestoreAllowlistRepository implements AllowlistRepository {
       return const Result.ok(AccessDecision.admin());
     }
     try {
-      final snap =
-          await _db.collection('allowedUsers').doc(user.emailLower).get();
+      final snap = await _db
+          .collection('allowedUsers')
+          .doc(user.emailLower)
+          .get();
       if (!snap.exists) {
         return const Result.ok(AccessDecision.notApproved());
       }
       final data = snap.data() ?? const {};
       final active = data['active'] == true;
-      final role =
-          data['role'] == 'viewer' ? UserRole.viewer : UserRole.creator;
+      final role = data['role'] == 'viewer'
+          ? UserRole.viewer
+          : UserRole.creator;
       return Result.ok(
         AccessDecision(
           status: active ? AccessStatus.approved : AccessStatus.paused,
@@ -38,8 +41,11 @@ class FirestoreAllowlistRepository implements AllowlistRepository {
       );
     } on FirebaseException catch (e) {
       return Result.err(
-        PermissionFailure('Could not verify studio access.',
-            code: e.code, cause: e),
+        PermissionFailure(
+          'Could not verify studio access.',
+          code: e.code,
+          cause: e,
+        ),
       );
     }
   }

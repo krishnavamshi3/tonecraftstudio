@@ -54,7 +54,19 @@ class _Body extends ConsumerWidget {
     return ListView(
       padding: EdgeInsets.symmetric(horizontal: horizontal, vertical: 20),
       children: [
-        Text(project.title, style: theme.textTheme.headlineSmall),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(project.title, style: theme.textTheme.headlineSmall),
+            ),
+            IconButton(
+              tooltip: 'Edit project',
+              onPressed: busy ? null : () => _editProject(context, ref),
+              icon: const Icon(Icons.edit_outlined),
+            ),
+          ],
+        ),
         const SizedBox(height: 8),
         Text(
           project.concept.isEmpty ? 'No concept yet.' : project.concept,
@@ -192,6 +204,16 @@ class _Body extends ConsumerWidget {
       case Err<List<Scene>>(:final failure):
         messenger.showSnackBar(SnackBar(content: Text(failure.message)));
     }
+  }
+
+  Future<void> _editProject(BuildContext context, WidgetRef ref) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      constraints: const BoxConstraints(maxWidth: 640),
+      builder: (_) => _EditProjectSheet(project: project),
+    );
   }
 
   Future<void> _buildLocalTimeline(BuildContext context, WidgetRef ref) async {
@@ -1364,6 +1386,159 @@ class _AudioCard extends StatelessWidget {
           onPressed: busy ? null : onUpload,
           icon: const Icon(Icons.upload_file_outlined),
           label: Text(audio == null ? 'Upload' : 'Replace'),
+        ),
+      ),
+    );
+  }
+}
+
+/// Edit a project's core details (title, concept, visual style, target age and
+/// optional credit budget). Persists via the controller's `save`.
+class _EditProjectSheet extends ConsumerStatefulWidget {
+  const _EditProjectSheet({required this.project});
+
+  final Project project;
+
+  @override
+  ConsumerState<_EditProjectSheet> createState() => _EditProjectSheetState();
+}
+
+class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
+  late final TextEditingController _title;
+  late final TextEditingController _concept;
+  late final TextEditingController _visualStyle;
+  late final TextEditingController _targetAge;
+  late final TextEditingController _budget;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final p = widget.project;
+    _title = TextEditingController(text: p.title);
+    _concept = TextEditingController(text: p.concept);
+    _visualStyle = TextEditingController(text: p.visualStyle);
+    _targetAge = TextEditingController(text: p.targetAge);
+    _budget = TextEditingController(
+      text: p.creditBudget != null && p.creditBudget! > 0
+          ? p.creditBudget!.toStringAsFixed(0)
+          : '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _concept.dispose();
+    _visualStyle.dispose();
+    _targetAge.dispose();
+    _budget.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final title = _title.text.trim();
+    if (title.isEmpty) {
+      setState(() => _error = 'Title is required.');
+      return;
+    }
+    final budgetText = _budget.text.trim();
+    final budget = budgetText.isEmpty ? null : double.tryParse(budgetText);
+    if (budgetText.isNotEmpty && (budget == null || budget < 0)) {
+      setState(() => _error = 'Credit budget must be a positive number.');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final updated = widget.project.copyWith(
+      title: title,
+      concept: _concept.text.trim(),
+      visualStyle: _visualStyle.text.trim(),
+      targetAge: _targetAge.text.trim(),
+      creditBudget: budget ?? 0,
+      updatedAt: DateTime.now(),
+    );
+    final result = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .save(updated);
+    if (!mounted) return;
+    switch (result) {
+      case Ok<Project>():
+        ref.invalidate(projectProvider(widget.project.id));
+        Navigator.pop(context);
+      case Err<Project>(:final failure):
+        setState(() {
+          _saving = false;
+          _error = failure.message;
+        });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final insets = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + insets),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Edit project', style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _title,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(labelText: 'Title'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _concept,
+              minLines: 2,
+              maxLines: 4,
+              decoration: const InputDecoration(labelText: 'Concept'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _visualStyle,
+              decoration: const InputDecoration(labelText: 'Visual style'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _targetAge,
+              decoration: const InputDecoration(labelText: 'Target age'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _budget,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Credit budget (optional)',
+                hintText: 'Cap total credits for this project — blank for none',
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+            const SizedBox(height: 20),
+            FilledButton(
+              onPressed: _saving ? null : _submit,
+              child: _saving
+                  ? const SizedBox(
+                      height: 18,
+                      width: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Save changes'),
+            ),
+          ],
         ),
       ),
     );

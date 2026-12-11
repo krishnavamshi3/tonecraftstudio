@@ -24,8 +24,11 @@ class AccessDeniedPage extends ConsumerWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.lock_outline,
-                    size: 56, color: theme.colorScheme.error),
+                Icon(
+                  Icons.lock_outline,
+                  size: 56,
+                  color: theme.colorScheme.error,
+                ),
                 const SizedBox(height: 16),
                 Text('Access pending', style: theme.textTheme.headlineSmall),
                 const SizedBox(height: 8),

@@ -6,7 +6,8 @@ import '../../../core/network/api_client.dart';
 /// Calls the server-side AI character generator (Function `characters_generate`,
 /// which holds the Gemini key). Returns a draft the caller then persists via the
 /// [CharacterRepository].
-class ApiCharacterGenerationRepository implements CharacterGenerationRepository {
+class ApiCharacterGenerationRepository
+    implements CharacterGenerationRepository {
   ApiCharacterGenerationRepository(this._api);
 
   final ApiClient _api;
@@ -19,20 +20,22 @@ class ApiCharacterGenerationRepository implements CharacterGenerationRepository 
     String? imageSize,
     String? projectId,
   }) async {
-    final res = await _api.postJson('characters_generate', body: {
-      'name': name,
-      'prompt': prompt,
-      if (imageModel != null) 'imageModel': imageModel,
-      if (imageSize != null) 'imageSize': imageSize,
-      if (projectId != null) 'projectId': projectId,
-    });
+    final res = await _api.postJson(
+      'characters_generate',
+      body: {
+        'name': name,
+        'prompt': prompt,
+        if (imageModel != null) 'imageModel': imageModel,
+        if (imageSize != null) 'imageSize': imageSize,
+        if (projectId != null) 'projectId': projectId,
+      },
+    );
 
     return res.flatMap((json) {
       final url = json['referenceImageUrl'] as String?;
       if (url == null || url.isEmpty) {
         return const Result.err(
-          ServerFailure('Generator did not return an image.',
-              code: 'no_image'),
+          ServerFailure('Generator did not return an image.', code: 'no_image'),
         );
       }
       return Result.ok(

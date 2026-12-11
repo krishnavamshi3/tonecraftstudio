@@ -17,12 +17,13 @@ final characterRepositoryProvider = Provider<CharacterRepository>((ref) {
 
 final characterGenerationRepositoryProvider =
     Provider<CharacterGenerationRepository>((ref) {
-  return ApiCharacterGenerationRepository(ref.watch(apiClientProvider));
-});
+      return ApiCharacterGenerationRepository(ref.watch(apiClientProvider));
+    });
 
 /// Live list of the signed-in owner's characters.
-final charactersStreamProvider =
-    StreamProvider.autoDispose<List<Character>>((ref) {
+final charactersStreamProvider = StreamProvider.autoDispose<List<Character>>((
+  ref,
+) {
   final uid = ref.watch(authStateProvider).valueOrNull?.uid;
   if (uid == null) return Stream.value(const []);
   return ref.watch(characterRepositoryProvider).watchCharacters(uid);
@@ -31,7 +32,10 @@ final charactersStreamProvider =
 /// Generate a URL-safe character id (matches firestore.rules `isValidId`).
 String newCharacterId() {
   final rand = Random.secure();
-  final hex = List.generate(5, (_) => rand.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+  final hex = List.generate(
+    5,
+    (_) => rand.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
   return 'char_$hex';
 }
 
@@ -120,6 +124,33 @@ class CharacterVaultController extends AutoDisposeAsyncNotifier<void> {
     });
   }
 
+  /// Edit an existing character's details (name, role, style DNA). Ownership is
+  /// enforced by firestore.rules; the entity keeps its id, source and images.
+  Future<Result<Character>> updateDetails({
+    required Character character,
+    required String name,
+    required CharacterRole role,
+    required String styleDna,
+  }) async {
+    final trimmedName = name.trim();
+    final trimmedDna = styleDna.trim();
+    if (trimmedName.isEmpty || trimmedDna.isEmpty) {
+      return const Result.err(
+        ValidationFailure('Name and description are required.'),
+      );
+    }
+    return _withState(
+      () => _repo.updateCharacter(
+        character.copyWith(
+          name: trimmedName,
+          role: role,
+          styleDna: trimmedDna,
+          updatedAt: DateTime.now(),
+        ),
+      ),
+    );
+  }
+
   Future<Result<void>> delete(String id) async {
     return _withState(() => _repo.deleteCharacter(id));
   }
@@ -137,7 +168,8 @@ class CharacterVaultController extends AutoDisposeAsyncNotifier<void> {
 
 final characterVaultControllerProvider =
     AutoDisposeAsyncNotifierProvider<CharacterVaultController, void>(
-        CharacterVaultController.new);
+      CharacterVaultController.new,
+    );
 
 /// Small async chaining helper over [Result].
 extension on Result<GeneratedCharacter> {

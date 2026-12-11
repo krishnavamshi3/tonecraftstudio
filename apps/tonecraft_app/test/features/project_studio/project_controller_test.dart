@@ -151,4 +151,35 @@ void main() {
       expect(repo.updated, isEmpty);
     },
   );
+
+  test(
+    'save persists edited project fields (title, concept, budget)',
+    () async {
+      final repo = FakeProjectRepository();
+      final container = ProviderContainer(
+        overrides: [
+          authStateProvider.overrideWith((ref) => Stream.value(tUser)),
+          projectRepositoryProvider.overrideWithValue(repo),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(authStateProvider.future);
+
+      final edited = _project().copyWith(
+        title: 'Twinkle, Revised',
+        concept: 'A sleepier star',
+        creditBudget: 150,
+      );
+      final result = await container
+          .read(projectStudioControllerProvider.notifier)
+          .save(edited);
+
+      expect(result.isOk, isTrue);
+      final saved = repo.updated.single;
+      expect(saved.id, 'proj_abc123'); // id preserved
+      expect(saved.title, 'Twinkle, Revised');
+      expect(saved.concept, 'A sleepier star');
+      expect(saved.creditBudget, 150);
+    },
+  );
 }

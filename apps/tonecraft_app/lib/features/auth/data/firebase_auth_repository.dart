@@ -40,7 +40,10 @@ class FirebaseAuthRepository implements AuthRepository {
       final idToken = account.authentication.idToken;
       if (idToken == null) {
         return const Result.err(
-          AuthFailure('Google did not return an ID token.', code: 'no_id_token'),
+          AuthFailure(
+            'Google did not return an ID token.',
+            code: 'no_id_token',
+          ),
         );
       }
       final credential = fb.GoogleAuthProvider.credential(idToken: idToken);
@@ -52,12 +55,19 @@ class FirebaseAuthRepository implements AuthRepository {
       return Result.ok(user);
     } on GoogleSignInException catch (e) {
       return Result.err(
-        AuthFailure('Google sign-in was canceled or failed.',
-            code: 'google_signin', cause: e),
+        AuthFailure(
+          'Google sign-in was canceled or failed.',
+          code: 'google_signin',
+          cause: e,
+        ),
       );
     } on fb.FirebaseAuthException catch (e) {
       return Result.err(
-        AuthFailure(e.message ?? 'Authentication failed.', code: e.code, cause: e),
+        AuthFailure(
+          e.message ?? 'Authentication failed.',
+          code: e.code,
+          cause: e,
+        ),
       );
     } catch (e) {
       return Result.err(UnexpectedFailure('Sign-in failed.', cause: e));
@@ -88,7 +98,9 @@ class FirebaseAuthRepository implements AuthRepository {
       }
       return Result.ok(token);
     } catch (e) {
-      return Result.err(UnexpectedFailure('Could not obtain an ID token.', cause: e));
+      return Result.err(
+        UnexpectedFailure('Could not obtain an ID token.', cause: e),
+      );
     }
   }
 }

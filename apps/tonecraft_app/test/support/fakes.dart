@@ -38,7 +38,9 @@ class FakeAuthRepository implements AuthRepository {
 /// In-memory [CharacterRepository] that records writes.
 class FakeCharacterRepository implements CharacterRepository {
   final List<Character> created = [];
+  final List<Character> updated = [];
   final List<String> deleted = [];
+  Result<Character>? updateResult;
 
   @override
   Future<Result<Character>> createCharacter(Character character) async {
@@ -62,6 +64,8 @@ class FakeCharacterRepository implements CharacterRepository {
 
   @override
   Future<Result<Character>> updateCharacter(Character character) async {
+    if (updateResult case final r?) return r;
+    updated.add(character);
     return Result.ok(character);
   }
 }

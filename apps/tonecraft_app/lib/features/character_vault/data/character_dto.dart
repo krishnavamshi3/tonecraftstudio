@@ -17,9 +17,10 @@ class CharacterDto {
       styleDna: data['styleDna'] as String? ?? '',
       lipSyncStyle: data['lipSyncStyle'] as String? ?? '',
       accentColor: data['accentColor'] as String? ?? '#2563EB',
-      referenceImages: (data['referenceImages'] as List?)
-              ?.whereType<String>()
-              .toList(growable: false) ??
+      referenceImages:
+          (data['referenceImages'] as List?)?.whereType<String>().toList(
+            growable: false,
+          ) ??
           const [],
       usedInProjects: (data['usedInProjects'] as num?)?.toInt() ?? 0,
       createdAt: _ts(data['createdAt']),

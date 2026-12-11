@@ -119,6 +119,11 @@ class _CharacterCard extends ConsumerWidget {
               ),
             ),
             IconButton(
+              tooltip: 'Edit',
+              onPressed: () => _openEditSheet(context),
+              icon: const Icon(Icons.edit_outlined),
+            ),
+            IconButton(
               tooltip: 'Delete',
               onPressed: () => _confirmDelete(context, ref),
               icon: const Icon(Icons.delete_outline),
@@ -126,6 +131,16 @@ class _CharacterCard extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Future<void> _openEditSheet(BuildContext context) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      constraints: const BoxConstraints(maxWidth: 640),
+      builder: (_) => _EditCharacterSheet(character: character),
     );
   }
 
@@ -277,6 +292,123 @@ class _CreateCharacterSheetState extends ConsumerState<_CreateCharacterSheet> {
     final result = await ref
         .read(characterVaultControllerProvider.notifier)
         .createFromDescription(name: name, description: desc, role: _role);
+    if (!mounted) return;
+    setState(() => _submitting = false);
+    result.fold(
+      (f) => ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(f.message))),
+      (_) => Navigator.of(context).pop(),
+    );
+  }
+}
+
+/// Edit an existing character's name, role and style DNA. Persists via the
+/// controller's `updateDetails` (ownership enforced by firestore.rules).
+class _EditCharacterSheet extends ConsumerStatefulWidget {
+  const _EditCharacterSheet({required this.character});
+
+  final Character character;
+
+  @override
+  ConsumerState<_EditCharacterSheet> createState() =>
+      _EditCharacterSheetState();
+}
+
+class _EditCharacterSheetState extends ConsumerState<_EditCharacterSheet> {
+  late final TextEditingController _name;
+  late final TextEditingController _description;
+  late CharacterRole _role;
+  bool _submitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _name = TextEditingController(text: widget.character.name);
+    _description = TextEditingController(text: widget.character.styleDna);
+    _role = widget.character.role;
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _description.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottom = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 8, 16, 16 + bottom),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Edit character',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _name,
+              decoration: const InputDecoration(
+                labelText: 'Name',
+                border: OutlineInputBorder(),
+              ),
+              textInputAction: TextInputAction.next,
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<CharacterRole>(
+              initialValue: _role,
+              decoration: const InputDecoration(
+                labelText: 'Role',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                for (final r in CharacterRole.values)
+                  DropdownMenuItem(value: r, child: Text(r.wire)),
+              ],
+              onChanged: (r) => setState(() => _role = r ?? _role),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _description,
+              minLines: 2,
+              maxLines: 4,
+              decoration: const InputDecoration(
+                labelText: 'Style DNA / description',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: _submitting ? null : _submit,
+              child: _submitting
+                  ? const SizedBox(
+                      height: 18,
+                      width: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Save changes'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _submit() async {
+    setState(() => _submitting = true);
+    final result = await ref
+        .read(characterVaultControllerProvider.notifier)
+        .updateDetails(
+          character: widget.character,
+          name: _name.text,
+          role: _role,
+          styleDna: _description.text,
+        );
     if (!mounted) return;
     setState(() => _submitting = false);
     result.fold(

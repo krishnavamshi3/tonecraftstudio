@@ -25,10 +25,10 @@ class StudioStatusDto {
   }
 
   StudioStatus toDomain() => StudioStatus(
-        geminiConfigured: geminiConfigured,
-        ffmpegAvailable: ffmpegAvailable,
-        models: models.toDomain(),
-      );
+    geminiConfigured: geminiConfigured,
+    ffmpegAvailable: ffmpegAvailable,
+    models: models.toDomain(),
+  );
 }
 
 class StudioModelsDto {
@@ -61,11 +61,11 @@ class StudioModelsDto {
   }
 
   StudioModels toDomain() => StudioModels(
-        agent: agent,
-        transcription: transcription,
-        planner: planner,
-        draftImage: draftImage,
-        image: image,
-        video: video,
-      );
+    agent: agent,
+    transcription: transcription,
+    planner: planner,
+    draftImage: draftImage,
+    image: image,
+    video: video,
+  );
 }

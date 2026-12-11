@@ -12,7 +12,10 @@ import '../data/firestore_allowlist_repository.dart';
 
 /// Composition root for auth. Binds ports to Firebase implementations.
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
-  return FirebaseAuthRepository(fb.FirebaseAuth.instance, GoogleSignIn.instance);
+  return FirebaseAuthRepository(
+    fb.FirebaseAuth.instance,
+    GoogleSignIn.instance,
+  );
 });
 
 final allowlistRepositoryProvider = Provider<AllowlistRepository>((ref) {
@@ -56,7 +59,9 @@ class SignInController extends AutoDisposeAsyncNotifier<void> {
 }
 
 final signInControllerProvider =
-    AutoDisposeAsyncNotifierProvider<SignInController, void>(SignInController.new);
+    AutoDisposeAsyncNotifierProvider<SignInController, void>(
+      SignInController.new,
+    );
 
 /// Where the auth guard should send the user. Pure function so it is unit-testable
 /// without Firebase or a running app. Returns a path to redirect to, or null to stay.

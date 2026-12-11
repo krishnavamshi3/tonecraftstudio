@@ -50,10 +50,7 @@ class _StatusView extends StatelessWidget {
   Widget build(BuildContext context) {
     final models = status.models;
     final tiles = <Widget>[
-      _HealthTile(
-        label: 'Gemini configured',
-        ok: status.geminiConfigured,
-      ),
+      _HealthTile(label: 'Gemini configured', ok: status.geminiConfigured),
       _HealthTile(label: 'FFmpeg available', ok: status.ffmpegAvailable),
     ];
     final modelRows = <({String label, String value})>[
@@ -70,17 +67,20 @@ class _StatusView extends StatelessWidget {
       children: [
         // Health tiles: row on wide screens, column on phones.
         if (formFactor == FormFactor.compact)
-          ...tiles.map((t) => Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: t,
-              ))
+          ...tiles.map(
+            (t) =>
+                Padding(padding: const EdgeInsets.only(bottom: 12), child: t),
+          )
         else
           Row(
             children: [
-              for (final t in tiles) Expanded(child: Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: t,
-              )),
+              for (final t in tiles)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: t,
+                  ),
+                ),
             ],
           ),
         const SizedBox(height: 16),
@@ -120,8 +120,10 @@ class _HealthTile extends StatelessWidget {
         padding: const EdgeInsets.all(16),
         child: Row(
           children: [
-            Icon(ok ? Icons.check_circle : Icons.error_outline,
-                color: ok ? Colors.green : scheme.error),
+            Icon(
+              ok ? Icons.check_circle : Icons.error_outline,
+              color: ok ? Colors.green : scheme.error,
+            ),
             const SizedBox(width: 12),
             Expanded(child: Text(label)),
             Text(ok ? 'OK' : 'Off'),
@@ -139,13 +141,17 @@ class _StatusError extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final message =
-        failure is Failure ? (failure as Failure).message : 'Something went wrong.';
+    final message = failure is Failure
+        ? (failure as Failure).message
+        : 'Something went wrong.';
     return ListView(
       children: [
         const SizedBox(height: 80),
-        Icon(Icons.cloud_off,
-            size: 48, color: Theme.of(context).colorScheme.error),
+        Icon(
+          Icons.cloud_off,
+          size: 48,
+          color: Theme.of(context).colorScheme.error,
+        ),
         const SizedBox(height: 12),
         Text(message, textAlign: TextAlign.center),
       ],

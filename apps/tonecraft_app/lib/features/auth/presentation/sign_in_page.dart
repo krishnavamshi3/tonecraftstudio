@@ -35,8 +35,11 @@ class SignInPage extends ConsumerWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.movie_filter_outlined,
-                    size: 56, color: theme.colorScheme.primary),
+                Icon(
+                  Icons.movie_filter_outlined,
+                  size: 56,
+                  color: theme.colorScheme.primary,
+                ),
                 const SizedBox(height: 16),
                 Text('ToneCraft', style: theme.textTheme.headlineSmall),
                 const SizedBox(height: 4),
@@ -50,8 +53,8 @@ class SignInPage extends ConsumerWidget {
                   onPressed: state.isLoading
                       ? null
                       : () => ref
-                          .read(signInControllerProvider.notifier)
-                          .signInWithGoogle(),
+                            .read(signInControllerProvider.notifier)
+                            .signInWithGoogle(),
                   icon: state.isLoading
                       ? const SizedBox(
                           width: 18,
