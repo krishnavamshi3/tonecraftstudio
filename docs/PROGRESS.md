@@ -22,9 +22,10 @@
   (writes a watchable `jobs/{jobId}` doc) + `InMemoryJobStore`, and a pure `JobCoordinator` (create
   `generating` → run → `ready`/`error`) wired into the frames/scenes/assembly handlers; the response now
   carries `jobId` alongside the result. `firestore.rules` gained an owner-readable, **server-only-write**
-  `jobs/{jobId}` collection. Gate: ruff + mypy clean, **155 pytest** pass (+13). **One blocker:** the
-  firestore-rules emulator suite (now 14 cases, +2 jobs) could not run — firebase-tools 15.39.0 now refuses
-  JDK < 25 (only JDK 21 is installed); the rules are authored to the existing collection pattern, run deferred.
+  `jobs/{jobId}` collection. Gate: ruff + mypy clean, **155 pytest** pass (+13). **Blocker cleared (2026-12-12):**
+  installed **openjdk@25** (25.0.5.1) via Homebrew and repointed `JAVA_HOME` from `@17` → `@25` in `~/.zshrc`
+  (Gradle 9.1.0/AGP 9.0.1 verified to still run on JDK 25); the rules emulator suite now runs **green on JDK 25 —
+  14/14 firestore (incl. the 2 new `jobs` cases) + 10/10 storage**. Phase E's "unblock the emulator" prereq is met.
   Follow-ups (non-blocking): the Flutter job-doc watcher UI + flipping Functions to true fire-and-return.
   See changelog (35). _Earlier:_ **Phase C (live-key wiring) is COMPLETE (2026-12-12) — all 7 capabilities live-confirmed.**
   Every AI capability now returns a correctly-decoded domain result from a live call against the real Gemini
@@ -70,8 +71,8 @@
   load/observability. Deferred: live ffmpeg/Cloud Run image, an in-app video player, Files-API/ffmpeg
   video-extension fallbacks.
 - **Next up:** **Phase E** of [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) — infra: Cloud Run ffmpeg image + CI.
-  _First, unblock the emulator_ (install JDK 25 — firebase-tools 15.39.0 now requires it) so the 14 Firestore
-  rules cases (incl. the 2 new `jobs` cases) can be run green. Phase D follow-ups (non-blocking): the Flutter
+  _Emulator unblock DONE (2026-12-12)_ — JDK 25 installed + default; the 14 Firestore rules cases (incl. the 2
+  new `jobs` cases) + 10 storage cases run green. Phase D follow-ups (non-blocking): the Flutter
   **job-doc watcher** UI (client watches `jobs/{jobId}` for live progress — the server writes the doc now) and
   flipping the long-job Functions to true **fire-and-return** (Cloud Run always-on CPU or a Firestore-trigger
   worker — couples to the Cloud Run image in Phase E). Also still optional: surface the voiceover fine-grained
@@ -85,12 +86,12 @@
      JSON). The old `Timeout after 10000` does not reproduce with the complete `functions/venv`
      (firebase-functions 0.7.0 + functions-framework 3.10.3) under firebase-tools 15.39.0.
   - **Both rules suites run green on the emulator**: Firestore Dirty-Dozen **12/12**, storage rules **10/10**.
-  - **NEW (2026-12-12, Phase D): emulator blocked again — firebase-tools now requires JDK 25.** Running the
-    Firestore rules suite (`emulators:exec --only firestore`) with firebase-tools **15.39.0** + JDK 21 now
-    fails fast: _"firebase-tools no longer supports Java version before 21. Please install a JDK at version 25
-    or above."_ Phase A's JDK 21 path no longer works (CLI/emulator jar drift). **Unblock:** install Oracle/
-    Temurin **JDK 25**, then `export JAVA_HOME=$(/usr/libexec/java_home -v 25)` and re-run the 14 rules cases.
-    (The forward note below predicted this for firebase-tools 16; it has arrived at 15.39.0.)
+  - ~~**NEW (2026-12-12, Phase D): emulator blocked again — firebase-tools now requires JDK 25.**~~
+    **RESOLVED (2026-12-12):** installed Homebrew **`openjdk@25`** (25.0.5.1, no sudo) and repointed `JAVA_HOME`
+    `@17`→`@25` in `~/.zshrc` (new interactive shells now default to JDK 25; Gradle 9.1.0/AGP 9.0.1 verified to
+    run on it). firebase-tools 15.39.0 `emulators:exec` now passes: **firestore 14/14 + storage 10/10 green**,
+    no "drop support" warning. (firebase-tools 15.39.0 had `fail fast`-refused JDK 21 with _"Please install a
+    JDK at version 25 or above."_)
   - Forward note: firebase-tools 16 will require JDK 25 — upgrade the JDK before bumping the CLI.
   - A Firebase CLI token was shared in chat and deliberately NOT used/stored; it should still be revoked.
 
@@ -210,6 +211,16 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-12 (36)** — **Emulator unblock (Phase E prerequisite) DONE.** firebase-tools 15.39.0 was
+  `fail fast`-refusing JDK < 25 ("Please install a JDK at version 25 or above"), so the 14 Phase-D Firestore
+  rules cases (incl. the 2 new `jobs` cases) couldn't run. Installed Homebrew **`openjdk@25`** (25.0.5.1,
+  keg-only, **no sudo**) and repointed `~/.zshrc` `JAVA_HOME` `openjdk@17`→`openjdk@25` (+ refreshed the stale
+  "Java 17 for Flutter/Android" comment). Confirmed the deliberately-pinned Flutter/Android toolchain still
+  works on 25 before flipping the default: **Gradle 9.1.0 / AGP 9.0.1** launches its daemon on JDK 25
+  (`gradlew --version` → `Launcher JVM: 25.0.5.1`). Both rules suites now green via `emulators:exec`:
+  **firestore 14/14 + storage 10/10**, and the "firebase-tools@16 will drop JDK < 25" warning is gone.
+  Updated `CLAUDE.md` (Commands + Verified toolchain) to JDK 25-as-default. Phase E (Cloud Run ffmpeg + CI)
+  is now unblocked.
 - **2026-12-12 (35)** — **Phase D (infra: model catalog + async job pattern) — server side DONE.**
   **(1) Model catalog.** Recovered the deleted `legacy/web-ts/src/lib/models.ts` from git history
   (`git show f4323ee^:…`) and ported its full descriptive catalog into `infrastructure/ai/models.py`:

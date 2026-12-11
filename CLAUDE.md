@@ -71,10 +71,12 @@ ruff check . && mypy . && pytest
 # NB: the Firebase CLI serves/discovers functions from functions/venv/ (not .venv/).
 
 # Firebase emulators — firebase.json is at the REPO ROOT; run from there.
-# Emulators need a JDK. As of firebase-tools 15.39.0 (2026-12-12) the CLI REFUSES
-# JDK < 25 ("Please install a JDK at version 25 or above") — Phase A's JDK 21 path
-# no longer works. Install JDK 25, then select it per run (default `java` is Homebrew 17):
-export JAVA_HOME=$(/usr/libexec/java_home -v 25)
+# Emulators need a JDK. As of firebase-tools 15.39.0 (2026-12-12) the CLI REFUSES JDK < 25
+# ("Please install a JDK at version 25 or above"). RESOLVED 2026-12-12: Homebrew `openjdk@25`
+# (25.0.5.1) is installed and `~/.zshrc` now defaults JAVA_HOME to it, so a fresh terminal is ready.
+# NB: openjdk@25 is keg-only (not in /Library/Java), so `/usr/libexec/java_home -v 25` will NOT find it;
+# point at the Homebrew libexec path directly if you ever need to set it explicitly:
+#   export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 firebase --project demo-tonecraft emulators:start            # all emulators (Functions discovery OK)
 # Security rules tests (install once: npm --prefix infra/firebase/test install):
 firebase --project demo-tonecraft emulators:exec --only firestore \
@@ -83,13 +85,14 @@ firebase --project demo-tonecraft emulators:exec --only storage \
   "node --test infra/firebase/test/storage-rules.test.mjs"      # storage rules (10) — green
 ```
 
-**Verified toolchain (Phase A, 2026-12-11 — Functions discovery + both rules suites pass):**
-JDK 21.0.2 · Node v24.18.0 · firebase-tools 15.39.0 ·
+**Verified toolchain (2026-12-12 — Functions discovery + both rules suites pass):**
+**JDK 25.0.5.1 (Homebrew `openjdk@25`, now the shell default)** · Node v24.18.0 · firebase-tools 15.39.0 ·
 `functions/venv` (Python 3.11.13): firebase-functions 0.7.0, firebase-admin 7.8.0, functions-framework 3.10.3 ·
 emulators: firestore-emulator v1.22.0, storage-rules-runtime v1.1.3 ·
 test harness: @firebase/rules-unit-testing 4.0.1, firebase 11.10.0.
-_Note:_ **firebase-tools 15.39.0 now requires JDK 25** (2026-12-12): the emulator refuses JDK 21, so the
-Phase A toolchain above (JDK 21.0.2) no longer runs the emulators. Install JDK 25 to unblock emulator runs.
+_Note:_ **firebase-tools 15.39.0 requires JDK ≥ 25** (2026-12-12). Resolved by installing `openjdk@25` and
+defaulting `JAVA_HOME` to it in `~/.zshrc`; both rules suites now run green (firestore 14/14 + storage 10/10).
+The earlier Phase A JDK 21.0.2 no longer runs the emulators.
 
 ## Definition of Done (every capability)
 Contract entry → server domain+use case (tested) → port+adapter (contract‑tested) → handler wired →

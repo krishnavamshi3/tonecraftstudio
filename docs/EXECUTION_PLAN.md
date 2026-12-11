@@ -98,9 +98,9 @@ authoritative; findings cached in the doc so Phase C doesn't re-research.
       true fire-and-return (Cloud Run always-on CPU / Firestore-trigger worker — couples to Phase E).
 - [x] Tests: `test_model_catalog.py` (9) + `test_job_coordinator.py` (4); +2 jobs rules cases (13–14).
       ruff + mypy clean, **155 pytest** pass.
-- [ ] ⛔ Rules suite emulator run: **blocked** — firebase-tools 15.39.0 now refuses JDK < 25 ("Please
-      install a JDK at version 25 or above"); only JDK 21 is installed. Rules authored to the existing
-      collection pattern; run deferred until JDK 25 is installed (see Blockers).
+- [x] ✅ Rules suite emulator run: **green on JDK 25** (2026-12-12) — installed Homebrew `openjdk@25`
+      (25.0.5.1) + repointed `JAVA_HOME`; `emulators:exec` now runs **firestore 14/14 + storage 10/10**
+      (the 2 new `jobs` cases included). firebase-tools 15.39.0's JDK < 25 refusal is cleared.
 
 ## Phase E — Infra: Cloud Run ffmpeg image + CI  ⬜
 - [ ] Build the **Cloud Run ffmpeg** image (Dockerfile) implementing `MediaAssemblyPort`; wire
