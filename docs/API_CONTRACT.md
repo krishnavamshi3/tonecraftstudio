@@ -80,6 +80,17 @@ scriptText / transcriptText` only when set (a null would fail the enum rules). S
 `/projects/{id}/scenes` subcollection (Phase 3), not on the project doc. `local-media` (legacy #13) is
 superseded — it recovered assets from the local filesystem, irrelevant with GCS + Firestore.
 
+## Script generation (Phase 2)
+
+`generate_script` (Bearer ID token):
+- request `{ docType: 'lyric'|'storyscript', agentModel?, userNotes?, projectId?,
+  project: { title, concept, visualStyle, targetAge, vocalMode }, characters: [{ name, role, styleDna }] }`
+- response `{ scriptText, docType, modelUsed, creditsUsed }`
+
+Builds a doc-type-specific prompt (ported verbatim), runs the selected agent model, strips code fences,
+and bills the agent model's batch credits (flash-lite 1 / hydrogen 2 / neon 4). The client persists
+`scriptText` onto the project.
+
 ## Transcription (Phase 2)
 
 `transcribe_song` (Bearer ID token):

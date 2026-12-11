@@ -111,6 +111,13 @@ class TranscriptionPort(ABC):
     ) -> RawTranscription: ...
 
 
+class TextGenerationPort(ABC):
+    """Runs a text/LLM prompt on an agent model and returns the raw text."""
+
+    @abstractmethod
+    def generate(self, prompt: str, model: str) -> str: ...
+
+
 # --- AI capability ports added per phase --------------------------------------
 # class TranscriptionPort(ABC): ...
 # class LlmDirectorPort(ABC): ...

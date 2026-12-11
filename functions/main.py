@@ -15,6 +15,7 @@ from tonecraft.container import build_container
 from tonecraft.interface.admin_handler import handle_admin_allowlist
 from tonecraft.interface.auth import bearer_token
 from tonecraft.interface.characters_handler import handle_characters_generate
+from tonecraft.interface.scripts_handler import handle_generate_script
 from tonecraft.interface.status_handler import handle_status
 from tonecraft.interface.transcription_handler import handle_transcribe_song
 
@@ -92,6 +93,30 @@ def transcribe_song(req: https_fn.Request) -> https_fn.Response:
         )
     body = req.get_json(silent=True) or {}
     code, payload = handle_transcribe_song(
+        build_container(), bearer_token(req.headers), body
+    )
+    return https_fn.Response(
+        json.dumps(payload),
+        status=code,
+        mimetype="application/json",
+    )
+
+
+@https_fn.on_request()
+def generate_script(req: https_fn.Request) -> https_fn.Response:
+    """POST generate_script — AI song lyrics or story script (docs/API_CONTRACT.md).
+
+    Body: { docType: 'lyric'|'storyscript', agentModel?, userNotes?, projectId?,
+    project: {title, concept, visualStyle, targetAge, vocalMode}, characters: [...] }.
+    """
+    if req.method != "POST":
+        return https_fn.Response(
+            json.dumps({"error": "Method not allowed.", "code": "validation_error"}),
+            status=405,
+            mimetype="application/json",
+        )
+    body = req.get_json(silent=True) or {}
+    code, payload = handle_generate_script(
         build_container(), bearer_token(req.headers), body
     )
     return https_fn.Response(

@@ -11,13 +11,19 @@ from .application.auth.authorize_request_use_case import AuthorizeRequestUseCase
 from .application.characters.generate_character_image_use_case import (
     GenerateCharacterImageUseCase,
 )
+from .application.scripts.generate_script_use_case import GenerateScriptUseCase
 from .application.status.get_status_use_case import GetStatusUseCase
 from .application.transcription.transcribe_song_use_case import (
     TranscribeSongUseCase,
 )
-from .domain.ports import ImageGenerationPort, TranscriptionPort
+from .domain.ports import (
+    ImageGenerationPort,
+    TextGenerationPort,
+    TranscriptionPort,
+)
 from .infrastructure.ai.gemini.client import GeminiClient
 from .infrastructure.ai.gemini.image_adapter import GeminiImageAdapter
+from .infrastructure.ai.gemini.text_adapter import GeminiTextAdapter
 from .infrastructure.ai.gemini.transcription_adapter import (
     GeminiTranscriptionAdapter,
 )
@@ -47,6 +53,9 @@ class Container:
             "transcription",
             "gemini",
             lambda cfg: GeminiTranscriptionAdapter(self._gemini),
+        )
+        self._registry.register(
+            "text", "gemini", lambda cfg: GeminiTextAdapter(self._gemini)
         )
 
         self._admin_email = os.environ.get("STUDIO_ADMIN_EMAIL", "")
@@ -81,6 +90,10 @@ class Container:
         return TranscribeSongUseCase(
             self._media_fetch, transcription, self._ledger
         )
+
+    def generate_script_use_case(self) -> GenerateScriptUseCase:
+        text_gen: TextGenerationPort = self._registry.resolve("text", "gemini")
+        return GenerateScriptUseCase(text_gen, self._ledger)
 
 
 def build_container() -> Container:

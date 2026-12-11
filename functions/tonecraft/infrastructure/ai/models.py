@@ -83,3 +83,25 @@ def select_image_model(
 
 def usd_for_credits(credits: int) -> float:
     return round(credits * USD_PER_CREDIT, 2)
+
+
+# Agent (director/LLM) models — credits per batch vs per single scene
+# (legacy models.ts `creditsPerBatch` / `creditsPerScene`).
+_AGENT_MODELS: dict[str, dict[str, int]] = {
+    "gemini-3.5-flash-lite": {"batch": 1, "scene": 1},
+    "gemini-4-hydrogen": {"batch": 2, "scene": 1},
+    "gemini-4-neon": {"batch": 4, "scene": 2},
+}
+
+
+def is_valid_agent_model(model: str | None) -> bool:
+    return model in _AGENT_MODELS
+
+
+def select_agent_model(requested: str | None) -> str:
+    return requested if requested in _AGENT_MODELS else DEFAULT_AGENT_MODEL
+
+
+def agent_credits(model: str, scope: str = "batch") -> int:
+    profile = _AGENT_MODELS.get(model, _AGENT_MODELS[DEFAULT_AGENT_MODEL])
+    return profile["scene"] if scope == "single" else profile["batch"]

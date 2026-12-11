@@ -8,9 +8,9 @@
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 0 — Foundation
-- **Overall completion:** ~44% (Phase 0 + 1 done; Phase 2 — Projects CRUD + transcription backend done)
-- **Current focus:** Phase 2 — transcribe-song backend done (33 pytest green). Next: generate-script backend, audio upload (+ffprobe), then client wiring for audio/transcription.
-- **Next up:** generate-script (LLM port + function), audio upload storage + ffprobe metadata.
+- **Overall completion:** ~48% (Phase 0 + 1 done; Phase 2 — Projects CRUD + transcription + script-gen backend done)
+- **Current focus:** Phase 2 — generate-script backend done (43 pytest green). Remaining Phase 2: audio upload (+ffprobe), generate-song (Lyria), generate-voiceover (TTS), + client wiring for audio/transcription/script.
+- **Next up:** audio upload storage + ffprobe metadata; then song/voiceover generation ports.
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
   2. **Functions emulator discovery times out** (`Cannot determine backend specification. Timeout after 10000`)
@@ -70,7 +70,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 12 | projects:delete | 2 | ✅ | ➖ | ✅ | ✅ | ✅ |
 | 13 | projects:local-media | 2 | ➖ | ➖ | ➖ | ➖ | ➖ | _(superseded — local-FS recovery not needed with GCS/Firestore)_ |
 | 14 | project:analyze | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| 15 | project:generate-script | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 15 | project:generate-script | 2 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(fn + Gemini text adapter; pure prompt build tested; client UI later)_ |
 | 16 | project:generate-song (Lyria) | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 17 | project:generate-voiceover (TTS) | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 18 | project:transcribe-song | 2 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(fn + two-step Gemini adapter + ledger; pure normalization tested; client UI later)_ |
@@ -98,6 +98,12 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (7)** — Phase 2 **generate-script** (backend): Script domain (ScriptDocType lyric/
+  storyscript, ScriptResult); GenerateScriptUseCase with pure, unit-tested prompt building (lyric vs
+  storyscript templates ported verbatim, cast list w/ styleDna cap, user notes) + fence cleaning + agent-
+  model credit billing (flash-lite 1 / hydrogen 2 / neon 4). TextGenerationPort + Gemini text adapter +
+  fake. Agent-model catalog (select_agent_model, agent_credits) added to models. generate_script function
+  wired. 43 pytest green, ruff + mypy clean.
 - **2026-12-11 (6)** — Phase 2 **transcribe-song** (backend): Transcript domain (RawSegment/
   RawTranscription → normalized TranscriptSegment/TranscriptResult); TranscribeSongUseCase with pure,
   unit-tested segment normalization (contiguous, clamped, 0..total) + mm:ss transcript formatting + 2-credit
