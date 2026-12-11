@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 
 from .application.admin.manage_allowlist_use_case import ManageAllowlistUseCase
+from .application.assembly.assemble_video_use_case import AssembleVideoUseCase
 from .application.audio.generate_song_use_case import GenerateSongUseCase
 from .application.audio.generate_voiceover_use_case import (
     GenerateVoiceoverUseCase,
@@ -50,6 +51,7 @@ from .infrastructure.auth.firebase_token_verifier import FirebaseTokenVerifier
 from .infrastructure.auth.firestore_allowlist import FirestoreAllowlist
 from .infrastructure.auth.firestore_allowlist_admin import FirestoreAllowlistAdmin
 from .infrastructure.config.env_config import EnvStudioConfig
+from .infrastructure.media.ffmpeg_assembler import FfmpegMediaAssembler
 from .infrastructure.media.ffmpeg_probe import FfmpegMediaProbe
 from .infrastructure.media.ffprobe_adapter import FfprobeAudioAdapter
 from .infrastructure.media.gcs_media_fetch import GcsMediaFetch
@@ -100,6 +102,7 @@ class Container:
         self._video_storage = GcsVideoStorage()
         self._media_fetch = GcsMediaFetch()
         self._audio_probe = FfprobeAudioAdapter()
+        self._assembler = FfmpegMediaAssembler()
         self._ledger = FirestoreLedger()
 
     @property
@@ -160,6 +163,11 @@ class Container:
         image: ImageGenerationPort = self._registry.resolve("image", "gemini")
         return GenerateFrameUseCase(
             image, self._storage, self._media_fetch, self._ledger
+        )
+
+    def assemble_video_use_case(self) -> AssembleVideoUseCase:
+        return AssembleVideoUseCase(
+            self._media, self._media_fetch, self._assembler, self._video_storage
         )
 
 

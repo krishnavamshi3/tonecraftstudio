@@ -212,3 +212,44 @@ class VideoStoragePort(ABC):
 
     @abstractmethod
     def save_video(self, data: bytes, mime_type: str, *, prefix: str) -> str: ...
+
+
+# --- Media assembly (ffmpeg) --------------------------------------------------
+@dataclass(frozen=True)
+class AssemblySegment:
+    """One prepared timeline segment: either an AI video clip (looped/trimmed to
+    `duration_sec`) or a still image (held for `duration_sec`, the animatic
+    fallback). `audio_start_sec` is where this segment's audio window begins in
+    the master track."""
+
+    index: int
+    media: FetchedMedia
+    is_still: bool
+    duration_sec: int
+    audio_start_sec: int
+
+
+@dataclass(frozen=True)
+class AssemblySpec:
+    """A fully-resolved render job for the ffmpeg assembler: normalized segments
+    concatenated over a sliced master-audio timeline, muxed to one MP4, with
+    optional burned-in subtitles. All media is attached inline as bytes so the
+    adapter never reaches back into storage."""
+
+    segments: tuple[AssemblySegment, ...]
+    audio: FetchedMedia
+    target_width: int
+    target_height: int
+    fps: int = 24
+    srt: str | None = None
+    subtitle_font_size: int = 22
+    subtitle_margin_v: int = 42
+
+
+class MediaAssemblyPort(ABC):
+    """Stitches prepared segments + master audio into one MP4 (ffmpeg). Returns
+    domain bytes, never a file path or an SDK object. Runs on a dedicated Cloud
+    Run image with ffmpeg (ADR-0002)."""
+
+    @abstractmethod
+    def assemble(self, spec: AssemblySpec) -> GeneratedVideo: ...

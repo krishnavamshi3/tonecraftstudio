@@ -8,8 +8,8 @@
 - **Last updated:** 2026-12-11
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** Phase 4 — Video, Assembly & Exports (started)
-- **Overall completion:** ~84% (Phase 0–3 done; Phase 4 in progress — per-scene video end-to-end)
-- **Current focus:** Phase 4 per-scene video is now **end-to-end**: the `generate_scene` backend renders an omni clip from the approved starting keyframe (character references, lip-sync performance direction, aspect-aware framing, seamless multi-turn extension via `previous_interaction_id`; 720p default, credits = duration × per-sec, extension 3–10s / fresh 3–15s), and the Flutter client now wires it — per-scene 16:9 / 9:16 "clip" buttons gated on a starting frame, a clip-ready preview, and persistence of `clip{16x9,9x16}Url` + `videoInteractionId{16x9,9x16}` + `status{16x9,9x16}` onto the scene so a continuation chains from the prior clip (62 app tests green). Next: FFmpeg assembly + exports, Shorts modes, ledger/estimates, and the deferred Files-API/ffmpeg extension fallbacks. An inline video player (vs. the keyframe-with-play preview) is a later refinement.
+- **Overall completion:** ~86% (Phase 0–3 done; Phase 4 in progress — per-scene video end-to-end + assembly backend)
+- **Current focus:** Phase 4 **FFmpeg assembly** backend is in: `assemble_video` stitches approved scene clips + master audio into one finished MP4 (16:9 long or 9:16 Shorts), ported from the legacy `/assemble`. A pure `AssembleVideoUseCase` does the planning — Shorts highlight selection (with `native_full` override), chorus-reuse source mapping, per-scene duration + audio windows, cumulative karaoke SRT, target dims (1280×720 / 1920×1080 upscale / 1080×1920), output naming + mode label, clip-vs-animatic sourcing — and a `MediaAssemblyPort` adapter (`FfmpegMediaAssembler`) runs the normalize→slice→concat→mux ffmpeg pipeline on the Cloud Run render image. Assembly adds no extra credits. 114 pytest green (15 new); ruff + mypy clean. Next: wire the assembly client (export buttons), Shorts native modes, credit ledger/estimates + budget enforcement, upscale, and the deferred Files-API/ffmpeg extension fallbacks. The ffmpeg binary / Cloud Run image + live runs stay deferred (covered via fakes).
 - **Next up:** the video client slice (per-scene generate + clip preview + status), then assembly (FFmpeg on Cloud Run) + exports.
 - **Blockers (local testing, deferred per owner):**
   1. **Firestore/Auth/Storage emulators need Java 21+** — system has Java 17. Install JDK 21+/25 to run them.
@@ -78,7 +78,7 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 20 | project:agent-direct | 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | 21 | project:generate-frame | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; draft 2 / final by model+size; char-sheet + prev-frame refs + reprompt; client: per-scene draft/final/reprompt + frame preview + approval gate; ffmpeg 640px draft later)_ |
 | 22 | project:generate-scene (video) | 4 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; omni video from approved keyframe; lip-sync perf direction; 720p default, credits=dur×per-sec; native prev_interaction_id extension. Client: 16:9/9:16 buttons + clip preview + status persistence. Files-API/ffmpeg fallbacks + inline player later)_ |
-| 23 | project:assemble (ffmpeg) | 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 23 | project:assemble (ffmpeg) | 4 | ⬜ | ✅ | ✅ | ✅ | ⬜ | _(fn; 16:9/9:16 export, Shorts highlight selection + native_full, chorus reuse, per-scene audio windows, karaoke SRT, animatic fallback; 0 extra credits. FfmpegMediaAssembler runs on Cloud Run; client export UI + live ffmpeg later)_ |
 | 24 | ledger | 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 
 Cross‑cutting:
@@ -98,6 +98,17 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-11 (20)** — Phase 4 **video assembly** (backend): `assemble_video` stitches approved
+  scene clips + master audio into one finished MP4 (16:9 long / 9:16 Shorts), ported from the legacy
+  `/assemble`. New `MediaAssemblyPort` + `AssemblySpec`/`AssemblySegment` (domain); `FfmpegMediaAssembler`
+  adapter (normalize each segment to target WxH/fps/yuv420p → slice per-scene audio window → concat →
+  mux, burning a karaoke SRT or stream-copying; scratch dir, runs on Cloud Run per ADR-0002) +
+  `FakeMediaProbe`/`FakeMediaAssembler`. `AssembleVideoUseCase` (pure planning): Shorts highlight
+  selection with `native_full` override, chorus-reuse source mapping, per-scene duration + audio-start,
+  cumulative SRT, target dims (1280×720 / 1920×1080 upscale / 1080×1920), clip-vs-animatic sourcing
+  (final > draft > lead-char ref), output naming + mode label; no extra credits (no ledger write).
+  Handler + `assemble_video` function (2 GB / 540 s) + container wiring. 114 pytest green (15 new);
+  ruff + mypy clean. Client export UI + the live ffmpeg/Cloud Run image are deferred.
 - **2026-12-11 (19)** — Phase 4 **video client slice** (Flutter): wires the `generate_scene` backend.
   New `VideoGenerationRepository` port + `GeneratedSceneVideo` (domain) and `ApiVideoGenerationRepository`
   (posts scene/previousScene/characters/agentMemory + resolution/videoModel from deliverables). `Scene`

@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 from ...domain.entities.audio import AudioMetadata
-from ...domain.entities.media import FetchedMedia
-from ...domain.ports import AudioProbePort, MediaFetchPort
+from ...domain.entities.media import FetchedMedia, GeneratedVideo
+from ...domain.ports import (
+    AssemblySpec,
+    AudioProbePort,
+    MediaAssemblyPort,
+    MediaFetchPort,
+    MediaProbePort,
+)
 
 
 class InMemoryMediaFetch(MediaFetchPort):
@@ -43,3 +49,27 @@ class FakeAudioProbe(AudioProbePort):
         if self._fail:
             raise RuntimeError("ffprobe unavailable")
         return self._metadata
+
+
+class FakeMediaProbe(MediaProbePort):
+    def __init__(self, *, available: bool = True) -> None:
+        self._available = available
+
+    def ffmpeg_available(self) -> bool:
+        return self._available
+
+
+class FakeMediaAssembler(MediaAssemblyPort):
+    def __init__(self, *, fail: bool = False) -> None:
+        self._fail = fail
+        self.last_spec: AssemblySpec | None = None
+
+    def assemble(self, spec: AssemblySpec) -> GeneratedVideo:
+        self.last_spec = spec
+        if self._fail:
+            raise RuntimeError("ffmpeg assembly failed")
+        return GeneratedVideo(
+            data=b"\x00\x00\x00\x18ftypmp42-fake-master",
+            mime_type="video/mp4",
+            model="ffmpeg",
+        )

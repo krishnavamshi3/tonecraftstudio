@@ -13,6 +13,7 @@ from firebase_functions import https_fn, options
 
 from tonecraft.container import build_container
 from tonecraft.interface.admin_handler import handle_admin_allowlist
+from tonecraft.interface.assembly_handler import handle_assemble_video
 from tonecraft.interface.audio_handler import (
     handle_audio_probe,
     handle_generate_song,
@@ -269,5 +270,31 @@ def generate_scene(req: https_fn.Request) -> https_fn.Response:
     )
 
 
-# Future functions (characters_list, assemble_video, ...) are added here,
-# each delegating to a handler that verifies the Firebase ID token + allowlist.
+@https_fn.on_request(timeout_sec=540, memory=options.MemoryOption.GB_2)
+def assemble_video(req: https_fn.Request) -> https_fn.Response:
+    """POST assemble_video — stitch approved scene clips + master audio into one
+    finished MP4 (16:9 long or 9:16 Shorts), optional burned-in subtitles
+    (docs/API_CONTRACT.md).
+
+    Body: { format: '16:9'|'9:16', audio: { url }, scenes: [ScenePlan],
+    characters?, burnSubtitles?, upscale1080p?, allowAnimaticFallback?,
+    shortsMode?, projectId?, projectTitle? }. FFmpeg assembly runs on the Cloud
+    Run render image; on the Functions runtime it returns ffmpeg_unavailable.
+    """
+    if req.method != "POST":
+        return https_fn.Response(
+            json.dumps({"error": "Method not allowed.", "code": "validation_error"}),
+            status=405,
+            mimetype="application/json",
+        )
+    body = req.get_json(silent=True) or {}
+    code, payload = handle_assemble_video(
+        build_container(), bearer_token(req.headers), body
+    )
+    return https_fn.Response(
+        json.dumps(payload), status=code, mimetype="application/json"
+    )
+
+
+# Future functions (characters_list, ...) are added here, each delegating to a
+# handler that verifies the Firebase ID token + allowlist.

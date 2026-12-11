@@ -153,6 +153,27 @@ missing it asks the creator to render the previous scene first. Duration clamps 
 an extension turn, 3–15s fresh. Credits = duration × per-sec (360p 2 / 720p 4 / 1080p 7 /
 4k 12). The Files-API upload + FFmpeg last-frame extension fallbacks are deferred.
 
+## Video assembly / export (Phase 4)
+
+`assemble_video` (Bearer ID token):
+- request `{ format: '16:9'|'9:16', audio: { url }, scenes: [ScenePlan],
+  characters?: [{ id, referenceImages: [url] }], burnSubtitles?, upscale1080p?,
+  allowAnimaticFallback?, shortsMode?: 'reframe_highlights'|'native_highlights'|'native_full',
+  projectId?, projectTitle? }`
+- response `{ output: { format, mode, url, filename, durationSec, sceneCount,
+  renderedAt, isAnimaticPreview } }`
+
+Stitches the approved scene clips + master audio into one finished MP4. 9:16 Shorts take only
+`includeInShort` scenes (unless `shortsMode: native_full`), preferring a native tall clip and
+smart-cropping the wide clip otherwise; 16:9 takes every scene. Chorus reuse sources a clip
+from `reuseSourceSceneId`. Each segment is normalized to the exact target WxH (1280×720, or
+1920×1080 when `upscale1080p`; 1080×1920 for 9:16), 24fps; the matching audio window is sliced
+from `startSec`. With `burnSubtitles`, a cumulative karaoke SRT is burned in. When a scene has
+no clip and `allowAnimaticFallback` is set, its approved starting frame (or lead-character
+reference) is held as a 0-credit animatic still. Assembly adds **no extra credits**. The FFmpeg
+pipeline runs on the Cloud Run render image (ADR-0002); on the Functions runtime it returns
+`ffmpeg_unavailable`.
+
 ## Transcription (Phase 2)
 
 `transcribe_song` (Bearer ID token):
