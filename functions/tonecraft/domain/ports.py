@@ -357,3 +357,18 @@ class MediaAssemblyPort(ABC):
 
     @abstractmethod
     def assemble(self, spec: AssemblySpec) -> GeneratedVideo: ...
+
+
+class VideoFrameExtractorPort(ABC):
+    """Extracts the final rendered frame of a video clip as a still image.
+
+    This is the continuity primitive behind the scene-extension *fallback*: when
+    the video model cannot chain natively (no `previous_interaction_id`), the
+    last frame of the previous clip seeds a fresh image-conditioned shot so the
+    next scene still starts from the exact ending composition. Returns domain
+    image bytes, never a file path or an SDK object. Like assembly, the real
+    implementation needs ffmpeg and runs on the Cloud Run render image
+    (ADR-0002); the Functions runtime has no ffmpeg binary."""
+
+    @abstractmethod
+    def extract_last_frame(self, video: FetchedMedia) -> GeneratedImage: ...

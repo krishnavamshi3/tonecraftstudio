@@ -133,10 +133,24 @@ OIDC `token_provider`; flip the long jobs to true fire-and-return.
 - [ ] `flutterfire configure` — **deferred/blocked:** needs a real Firebase project the user hasn't provided.
 **Done when:** admin UI shipped + tested; basic observability in place. — **MET (2026-12-12).**
 
-## Phase G — Deferred niceties (use good Flutter packages)  ⬜
-- [ ] In-app **video player**: `video_player` + `chewie` for clip/export preview.
-- [ ] Files-API / ffmpeg video-extension fallbacks; any waveform/polish packages.
-- [ ] Keep everything web-safe (no `dart:io` in `lib/`).
+## Phase G — Deferred niceties (use good Flutter packages)  ✅ (2026-12-12)
+- [x] In-app **video player**: added `video_player` + `chewie` (both web-safe; `video_player_web`
+      resolved). `InlineVideoPlayer` (`lib/design_system/video/`) is a lazy, tap-to-play poster →
+      player — it builds the heavy controllers only on tap, so a detail page with many clips stays
+      cheap. Wired into the per-scene clip preview (`_ClipPreview`, poster = approved keyframe) and the
+      final-export output card (`_OutputCard`). Pure `isPlayableVideoUrl` guard + a poster-state widget
+      test (3 app tests).
+- [x] **ffmpeg video-extension fallback**: when a scene extends the previous one but no native
+      `previous_interaction_id` is available, the use case extracts the previous clip's final frame
+      (`VideoFrameExtractorPort` → ffmpeg on the Cloud Run render image, `POST /extract-last-frame`) and
+      seeds a fresh image-conditioned shot from it, instead of refusing. Native chaining stays preferred;
+      with neither source the legacy guard still fires. The legacy **Files-API** upload path is
+      **superseded** by this ffmpeg route (ADR-0002: ffmpeg already runs on Cloud Run) — not a separate
+      implementation. +12 pytest (use-case fallback + wire/remote adapter).
+- [x] Keep everything web-safe (no `dart:io` in `lib/`) — verified; `flutter build web --release` compiles.
+- _Deferred (no concrete package named by the plan):_ an audio **waveform** scrubber. It needs another
+      native-leaning package and adds little over the existing player; left out to keep Phase G bounded
+      and the gate reliable. Revisit if a product need surfaces.
 
 ---
 
@@ -149,4 +163,4 @@ OIDC `token_provider`; flip the long jobs to true fire-and-return.
 | D | models.py + async job pattern | ✅ |
 | E | Cloud Run ffmpeg + CI | ✅ |
 | F | Phase 5 hardening (admin UI, observability) | ✅ (flutterfire deferred) |
-| G | Deferred niceties (Flutter packages) | ⬜ |
+| G | Deferred niceties (Flutter packages) | ✅ |

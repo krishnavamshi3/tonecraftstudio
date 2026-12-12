@@ -38,6 +38,7 @@ from .domain.ports import (
     SceneRedirectorPort,
     TextGenerationPort,
     TranscriptionPort,
+    VideoFrameExtractorPort,
     VideoGenerationPort,
     VoiceoverPort,
 )
@@ -67,6 +68,10 @@ from .infrastructure.config.env_config import (
 from .infrastructure.media.ffmpeg_assembler import FfmpegMediaAssembler
 from .infrastructure.media.ffmpeg_probe import FfmpegMediaProbe
 from .infrastructure.media.ffprobe_adapter import FfprobeAudioAdapter
+from .infrastructure.media.frame_extractor import (
+    FfmpegVideoFrameExtractor,
+    RemoteVideoFrameExtractor,
+)
 from .infrastructure.media.gcs_media_fetch import GcsMediaFetch
 from .infrastructure.media.remote_assembler import RemoteMediaAssembler
 from .infrastructure.media.remote_probe import RemoteMediaProbe
@@ -95,12 +100,17 @@ class Container:
         assembly_service_url = os.environ.get("ASSEMBLY_SERVICE_URL", "").strip()
         self._media: MediaProbePort
         self._assembler: MediaAssemblyPort
+        # The scene-extension continuity fallback also needs ffmpeg (last-frame
+        # extraction), so it rides the same render service as assembly.
+        self._frame_extractor: VideoFrameExtractorPort
         if assembly_service_url:
             self._media = RemoteMediaProbe()
             self._assembler = RemoteMediaAssembler(assembly_service_url)
+            self._frame_extractor = RemoteVideoFrameExtractor(assembly_service_url)
         else:
             self._media = FfmpegMediaProbe()
             self._assembler = FfmpegMediaAssembler()
+            self._frame_extractor = FfmpegVideoFrameExtractor()
 
         self._registry = AiProviderRegistry()
         # The one place AI providers are named. Add new providers here only.
@@ -253,6 +263,7 @@ class Container:
             self._ledger,
             self._budget,
             self._rate_limiter,
+            frame_extractor=self._frame_extractor,
         )
 
     def generate_frame_use_case(self) -> GenerateFrameUseCase:
