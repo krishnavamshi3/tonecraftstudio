@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "790614652758",
+    "project_id": "tonecraft-vklabs-dev",
+    "storage_bucket": "tonecraft-vklabs-dev.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:790614652758:android:7b9cce12b01656dae448f7",
+        "android_client_info": {
+          "package_name": "in.vklabs.tonecraft_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBNoiekchFWahEFvT1gI2SEd2LMyW50HMc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

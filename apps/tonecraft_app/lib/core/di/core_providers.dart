@@ -15,8 +15,9 @@ final dioProvider = Provider<Dio>((ref) {
   final config = ref.watch(appConfigProvider);
   // Ensure a trailing slash so relative paths (e.g. "status") append to the
   // full function base rather than replacing the project/region segment.
-  final base =
-      config.apiBaseUrl.endsWith('/') ? config.apiBaseUrl : '${config.apiBaseUrl}/';
+  final base = config.apiBaseUrl.endsWith('/')
+      ? config.apiBaseUrl
+      : '${config.apiBaseUrl}/';
   final dio = Dio(
     BaseOptions(
       baseUrl: base,

@@ -1,0 +1,5 @@
+{
+  "TONECRAFT_API_BASE_URL": "http://127.0.0.1:5001/demo-tonecraft/us-central1",
+  "TONECRAFT_ADMIN_EMAIL": "vamshidude77@gmail.com",
+  "USE_FIREBASE_EMULATOR": true
+}

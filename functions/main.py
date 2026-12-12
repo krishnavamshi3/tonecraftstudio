@@ -35,7 +35,9 @@ from tonecraft.interface.scripts_handler import handle_generate_script
 from tonecraft.interface.status_handler import handle_status
 from tonecraft.interface.transcription_handler import handle_transcribe_song
 
-options.set_global_options(region="us-central1")
+# Bound to every function so build_container() can read it from os.environ in prod
+# (Secret Manager). In the emulator it comes from functions/.secret.local or .env.
+options.set_global_options(region="us-central1", secrets=["GEMINI_API_KEY"])
 
 if not firebase_admin._apps:  # idempotent across warm invocations
     firebase_admin.initialize_app()

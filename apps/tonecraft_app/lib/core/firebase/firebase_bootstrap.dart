@@ -1,25 +1,53 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 
-/// Initializes Firebase. Platform options come from `flutterfire configure`
-/// (generates `firebase_options.dart` + native config). That step needs a real
-/// Firebase project and is deferred (see docs/PROGRESS.md blockers); until then
-/// the app runs its UI/tests with fakes and this init is a no-op-safe guard.
+import '../../firebase_options.dart';
+import '../env/app_config.dart';
+
+/// Initializes Firebase against either the local emulators or a real project.
 ///
-/// Web has no native config file, so `initializeApp()` with no options always
-/// throws there until `firebase_options.dart` exists — the guard below swallows
-/// that the same way it does a missing native config, so a web build loads and
-/// runs the UI with fakes just like mobile.
+/// * **Emulator** (`USE_FIREBASE_EMULATOR=true`): initializes with placeholder
+///   options for the `demo-tonecraft` project (no `google-services.json` /
+///   `firebase_options.dart` needed) and points Auth, Firestore and Storage at
+///   `AppConfig.emulatorHost`. The Functions API is reached via
+///   `TONECRAFT_API_BASE_URL`, not a Firebase SDK.
+/// * **Real project**: uses native config (`google-services.json` /
+///   `GoogleService-Info.plist`) or, once `flutterfire configure` has been run,
+///   pass `DefaultFirebaseOptions.currentPlatform` below (required on web).
 class FirebaseBootstrap {
-  static Future<void> ensureInitialized() async {
+  static const _emulatorProjectId = 'demo-tonecraft';
+
+  static Future<void> ensureInitialized([AppConfig? config]) async {
+    final cfg = config ?? AppConfig.fromEnvironment();
     if (Firebase.apps.isNotEmpty) return;
     try {
-      // When firebase_options.dart exists, pass options on every platform
-      // (required on web; recommended elsewhere):
-      //   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
-      await Firebase.initializeApp();
+      if (cfg.useEmulator) {
+        await Firebase.initializeApp(
+          options: const FirebaseOptions(
+            apiKey: 'demo-api-key',
+            appId: '1:000000000000:web:0000000000000000',
+            messagingSenderId: '000000000000',
+            projectId: _emulatorProjectId,
+            storageBucket: '$_emulatorProjectId.appspot.com',
+          ),
+        );
+        await _connectEmulators(cfg.emulatorHost);
+      } else {
+        await Firebase.initializeApp(
+          options: DefaultFirebaseOptions.currentPlatform,
+        );
+      }
     } catch (_) {
       // No config yet (pre-flutterfire). The sign-in screen surfaces a clear
       // error if a real auth call is attempted without configuration.
     }
+  }
+
+  static Future<void> _connectEmulators(String host) async {
+    await FirebaseAuth.instance.useAuthEmulator(host, 9099);
+    FirebaseFirestore.instance.useFirestoreEmulator(host, 8080);
+    await FirebaseStorage.instance.useStorageEmulator(host, 9199);
   }
 }
