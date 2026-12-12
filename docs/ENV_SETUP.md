@@ -49,6 +49,20 @@ The three `GEMINI_RL_*` limits default to `0` (disabled) — leave them empty fo
 positive integer to enforce that window; a breach refuses the call with HTTP `429` (`code: rate_limited`)
 *before* hitting Gemini. See [ADR-0008](./adr/0008-gemini-rate-limit-guard.md).
 
+### Offline mode: `USE_FAKE_AI`
+
+Set `USE_FAKE_AI=true` in `functions/.env.local` to bind the offline fakes (image, video, text, music,
+voiceover, transcription, director) instead of Gemini — no key needed, nothing billed. It is honoured
+**only** inside the Functions emulator (`FUNCTIONS_EMULATOR=true`); on a deployed function it raises at
+startup so fake output can never be served for real.
+
+### Real Gemini in the dev project (`tonecraft-vklabs-dev`)
+
+Deployed functions read the key from Secret Manager, not `.env`:
+`firebase functions:secrets:set GEMINI_API_KEY --project tonecraft-vklabs-dev` (prompts for the value),
+then redeploy functions. Cap spend with `GEMINI_RL_*` (functions env) plus a per-project budget cap in
+the studio, and a quota/budget alert on the Google Cloud project that owns the key.
+
 ## Step 4 — how you "upload here"
 
 You don't paste the key into chat. Just do Step 3 locally, then tell me **"`.env` is ready"**. The key

@@ -42,6 +42,16 @@ from .domain.ports import (
     VideoGenerationPort,
     VoiceoverPort,
 )
+from .infrastructure.ai.fakes.audio_gen_fakes import (
+    FakeMusicGeneration,
+    FakeVoiceover,
+)
+from .infrastructure.ai.fakes.image_fake import FakeImageGenerator
+from .infrastructure.ai.fakes.scene_director_fake import FakeSceneDirector
+from .infrastructure.ai.fakes.scene_redirector_fake import FakeSceneRedirector
+from .infrastructure.ai.fakes.text_fake import FakeTextGeneration
+from .infrastructure.ai.fakes.transcription_fake import FakeTranscription
+from .infrastructure.ai.fakes.video_fake import FakeVideoGenerator
 from .infrastructure.ai.gemini.client import GeminiClient
 from .infrastructure.ai.gemini.image_adapter import GeminiImageAdapter
 from .infrastructure.ai.gemini.lyria_adapter import GeminiLyriaAdapter
@@ -63,6 +73,7 @@ from .infrastructure.auth.firestore_allowlist import FirestoreAllowlist
 from .infrastructure.auth.firestore_allowlist_admin import FirestoreAllowlistAdmin
 from .infrastructure.config.env_config import (
     EnvStudioConfig,
+    fake_ai_enabled,
     rate_limit_config_from_env,
 )
 from .infrastructure.media.ffmpeg_assembler import FfmpegMediaAssembler
@@ -114,6 +125,40 @@ class Container:
 
         self._registry = AiProviderRegistry()
         # The one place AI providers are named. Add new providers here only.
+        # USE_FAKE_AI=true (emulator only) binds the offline fakes under the same
+        # provider names, so no Gemini key is needed and nothing is billed.
+        if fake_ai_enabled():
+            self._register_fake_ai()
+        else:
+            self._register_gemini()
+
+        self._admin_email = os.environ.get("STUDIO_ADMIN_EMAIL", "")
+        self._verifier = FirebaseTokenVerifier()
+        self._allowlist = FirestoreAllowlist(self._admin_email)
+        self._allowlist_admin = FirestoreAllowlistAdmin()
+        self._storage = GcsImageStorage()
+        self._audio_storage = GcsAudioStorage()
+        self._video_storage = GcsVideoStorage()
+        self._media_fetch = GcsMediaFetch()
+        self._audio_probe = FfprobeAudioAdapter()
+        self._ledger = FirestoreLedger()
+        # Budget enforcement: reads the project's cap + its ledger spend so a
+        # billed action can be refused before any paid API call.
+        self._budget = BudgetGuard(
+            FirestoreProjectBudget(), FirestoreLedgerRead()
+        )
+        # Gemini rate-limit guard: refuses a call before it reaches the provider
+        # when a configured usage window is full (a clean 429, not a provider
+        # quota error). Counters are shared across instances via Firestore so a
+        # *global* cap is not multiplied by the instance count. All limits default
+        # to 0 (disabled), so this is a no-op until GEMINI_RL_* is set.
+        self._rate_limiter = RateLimitGuard(
+            FirestoreUsageCounter(), rate_limit_config_from_env()
+        )
+        # Async job lifecycle store for long jobs (frames/scenes/assembly).
+        self._jobs = FirestoreJobStore()
+
+    def _register_gemini(self) -> None:
         self._registry.register(
             "image", "gemini", lambda cfg: GeminiImageAdapter(self._gemini)
         )
@@ -143,31 +188,21 @@ class Container:
             "video", "gemini", lambda cfg: GeminiOmniVideoAdapter(self._gemini)
         )
 
-        self._admin_email = os.environ.get("STUDIO_ADMIN_EMAIL", "")
-        self._verifier = FirebaseTokenVerifier()
-        self._allowlist = FirestoreAllowlist(self._admin_email)
-        self._allowlist_admin = FirestoreAllowlistAdmin()
-        self._storage = GcsImageStorage()
-        self._audio_storage = GcsAudioStorage()
-        self._video_storage = GcsVideoStorage()
-        self._media_fetch = GcsMediaFetch()
-        self._audio_probe = FfprobeAudioAdapter()
-        self._ledger = FirestoreLedger()
-        # Budget enforcement: reads the project's cap + its ledger spend so a
-        # billed action can be refused before any paid API call.
-        self._budget = BudgetGuard(
-            FirestoreProjectBudget(), FirestoreLedgerRead()
+    def _register_fake_ai(self) -> None:
+        """Offline fakes under the production provider names (emulator only)."""
+        reg = self._registry
+        reg.register("image", "gemini", lambda cfg: FakeImageGenerator())
+        reg.register(
+            "transcription", "gemini", lambda cfg: FakeTranscription(raw_text="la la la")
         )
-        # Gemini rate-limit guard: refuses a call before it reaches the provider
-        # when a configured usage window is full (a clean 429, not a provider
-        # quota error). Counters are shared across instances via Firestore so a
-        # *global* cap is not multiplied by the instance count. All limits default
-        # to 0 (disabled), so this is a no-op until GEMINI_RL_* is set.
-        self._rate_limiter = RateLimitGuard(
-            FirestoreUsageCounter(), rate_limit_config_from_env()
+        reg.register(
+            "text", "gemini", lambda cfg: FakeTextGeneration(text="Once upon a lullaby...")
         )
-        # Async job lifecycle store for long jobs (frames/scenes/assembly).
-        self._jobs = FirestoreJobStore()
+        reg.register("music", "lyria", lambda cfg: FakeMusicGeneration())
+        reg.register("voiceover", "gemini-tts", lambda cfg: FakeVoiceover())
+        reg.register("director", "gemini", lambda cfg: FakeSceneDirector())
+        reg.register("redirector", "gemini", lambda cfg: FakeSceneRedirector())
+        reg.register("video", "gemini", lambda cfg: FakeVideoGenerator())
 
     @property
     def registry(self) -> AiProviderRegistry:

@@ -711,3 +711,4 @@ Cross‑cutting:
 3. Delegate per `AGENTIC_WORKFLOW.md` (porter → backend/adapter → flutter → guardian/auditor).
 4. On completion, update the matrix cells, check the phase checklist, append a changelog line, and bump the
    header fields. Never let this file drift from reality.
+- 2026-12-13 — Added emulator-only `USE_FAKE_AI` flag (container binds fakes; refuses outside emulator) + tests; documented in ENV_SETUP.
