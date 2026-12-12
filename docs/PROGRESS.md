@@ -1,0 +1,638 @@
+# ToneCraft — Project Progress Memory
+
+> **Single source of truth for migration state.** The `orchestrator` agent reads this first every run to
+> know what is done, how far along we are, what is pending, and what is next. **Every agent updates this
+> file when it completes work** (check items, update the capability matrix, append to the changelog, bump
+> "Last updated" + "Current focus"). Keep it accurate over pretty.
+
+- **Last updated:** 2026-12-12
+- **Branch:** `feat/flutter-clean-architecture-migration`
+- **Current phase:** Phase 5 — Web, Hardening & Legacy Removal (in progress)
+- **Overall completion:** ~95% of code ported (Phase 0–4 complete, legacy deleted). Infra is now in place
+  (Cloud Run ffmpeg render image + remote adapter, async jobs, `models.py`, GitHub Actions CI). Remaining is
+  Phase 5 hardening and deferred niceties — sequenced in
+  [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) as one-session-per-phase (A–G); A–E done.
+- **Current focus:** **Phase E (infra: Cloud Run ffmpeg render image + GitHub Actions CI) is COMPLETE
+  (2026-12-12).** (1) **Cloud Run render image** — `infra/cloudrun/` holds a `python:3.12-slim`+ffmpeg
+  Dockerfile and a small Flask service (`server.py`: `POST /assemble` wire-JSON → `AssemblySpec` →
+  `FfmpegMediaAssembler` → MP4 body; `GET /healthz`), shipping only the pure `tonecraft` media package (no
+  firebase/google-genai on the render path). **(2) Remote adapter** — `RemoteMediaAssembler` (implements
+  `MediaAssemblyPort`, POSTs the spec to the service via stdlib urllib, injectable transport + optional OIDC
+  `token_provider`) + `RemoteMediaProbe` (ffmpeg lives on the image) + a single shared wire contract
+  (`assembly_wire.py`, base64 media, imported by both sides). `container.py` selects remote vs in-process on
+  **`ASSEMBLY_SERVICE_URL`**; assembly still flows through the Phase-D `JobCoordinator` unchanged.
+  **Done-check:** built the image locally and rendered a **sample export** — two short test clips + a sine
+  track POSTed to the running container returned a valid **1280×720 h264+aac MP4** (ffprobe-verified); exact
+  commands in `infra/cloudrun/README.md`. **(3) GitHub Actions CI** (`.github/workflows/ci.yml`, push/PR):
+  `functions` (clean venv → ruff+mypy+pytest, Python 3.11), `flutter` (melos bootstrap/analyze/test), `rules`
+  (firestore 14 + storage 10 on the emulator, Temurin **JDK 25**). ffmpeg is NOT in CI (FakeMediaAssembler
+  covers assembly). **Two fixes this phase were needed for a genuinely-green CI:** (a) a fresh `pip install`
+  now pulls a py.typed werkzeug, so `bearer_token` was retyped against a `HeaderLookup` protocol (unblocks
+  mypy's 12 `req.headers` errors); (b) the Dart workspace used a legacy `melos.yaml` that melos 8 (the
+  installed version) can't read and melos 6 can't run on Dart 3.12 — **migrated to a Dart pub workspace**
+  (root `pubspec.yaml` with `workspace:`/`melos:`, `resolution: workspace` per member, single root lockfile).
+  **Gate:** ruff + mypy clean, **165 pytest** (+10); melos analyze 3/3 + test (app+domain) green. See
+  changelog (37). _Earlier:_ **Phase D (infra: model catalog + async job pattern) is COMPLETE on the server
+  side (2026-12-12).** (1) **Model catalog** — recovered `models.ts` from git history and ported the full
+  descriptive catalog into `models.py`: `AgentModelOption`/`ImageModelOption`/`VideoModelProfile` dataclasses
+  + the `AGENT_MODELS`/`IMAGE_MODELS`/`VIDEO_MODEL_PROFILES` lists + accessors/validators. Credit fields are
+  **derived** from the existing tested credit dicts (one source of truth; a test asserts catalog == selection
+  math), and ids are reconciled to the live Phase-C ids (video → `gemini-omni-flash-preview`). (2) **Async job
+  pattern** (ARCHITECTURE §6) — `Job` entity (`JobStatus`/`JobType`), `JobStorePort` + `FirestoreJobStore`
+  (writes a watchable `jobs/{jobId}` doc) + `InMemoryJobStore`, and a pure `JobCoordinator` (create
+  `generating` → run → `ready`/`error`) wired into the frames/scenes/assembly handlers; the response now
+  carries `jobId` alongside the result. `firestore.rules` gained an owner-readable, **server-only-write**
+  `jobs/{jobId}` collection. Gate: ruff + mypy clean, **155 pytest** pass (+13). **Blocker cleared (2026-12-12):**
+  installed **openjdk@25** (25.0.5.1) via Homebrew and repointed `JAVA_HOME` from `@17` → `@25` in `~/.zshrc`
+  (Gradle 9.1.0/AGP 9.0.1 verified to still run on JDK 25); the rules emulator suite now runs **green on JDK 25 —
+  14/14 firestore (incl. the 2 new `jobs` cases) + 10/10 storage**. Phase E's "unblock the emulator" prereq is met.
+  Follow-ups (non-blocking): the Flutter job-doc watcher UI + flipping Functions to true fire-and-return.
+  See changelog (35). _Earlier:_ **Phase C (live-key wiring) is COMPLETE (2026-12-12) — all 7 capabilities live-confirmed.**
+  Every AI capability now returns a correctly-decoded domain result from a live call against the real Gemini
+  key: director/text, recommend-scenes, transcribe-song, generate-frame (924 KB JPEG), generate-scene video
+  (1.4 MB mp4), **generate-song (Lyria 2.97 MB mp3)**, **generate-voiceover (TTS: single 106 KB + multi
+  60 KB mp3)**. The two earlier gaps were closed by studying the SDK endpoints: **Lyria + TTS run on the
+  Interactions API, v1beta-only** — Lyria rewired to `lyria-3.5`, TTS rewired with fine-grained controls
+  (single/multi voice 2–10, per-span mood/expression via `style`, configurable mime/language). Earlier
+  fixes: video id → `gemini-omni-flash-preview`, transcribe id → `gemini-3.8-flash`. ruff + mypy clean,
+  142 pytest pass. See changelog (34)+(33) + [reference/api-verification.md](./reference/api-verification.md).
+  _Earlier:_ **Phase B (API & interface verification) is complete (2026-12-11)** — verified every
+  Gemini adapter against the real **`google-genai` 3.9.0** SDK (static introspection, no live keys). The
+  call shapes all validate (camelCase config works via pydantic `populate_by_name` + `to_camel` aliases),
+  and **every model id in `models.py` is real** (they appear in the SDK's own model enum). One real bug
+  fixed: `video_adapter` used `sdk.beta.interactions` (no `client.beta` exists) → `sdk.interactions`;
+  its payload + `output_video` decode were otherwise correct. Pinned `google-genai>=3.9.0,<4`,
+  `firebase-functions>=0.7.0,<1`, `firebase-admin>=7.8.0,<8`; `firebase-functions` handler API matches
+  0.7.0. Findings cached in [reference/api-verification.md](./reference/api-verification.md). Functions
+  gate green (ruff + mypy + 140 pytest). One residual to confirm live in Phase C: the Lyria music surface.
+  _Earlier:_ **Phase A (environment unblock) is complete (2026-12-11)** — JDK 21 + the Firebase
+  emulators now run; Functions discovery works (all 13 functions incl. `status`) and both security-rules
+  suites pass on the emulator (Firestore Dirty-Dozen 12/12, storage 10/10). See Blockers + changelog (31).
+  Earlier in Phase 5, work kicked off with the **Flutter web target**. The `web/` shell is scaffolded and
+  branded (ToneCraft title, manifest, theme `#2563EB`), web is enabled, and `flutter build web --release`
+  compiles clean — including a passing Wasm dry run — because the app was already web-safe (no
+  `dart:io`/`File`/`Platform` anywhere in `lib/` or the shared packages; tests run on fakes). Removed the
+  `flutter create` counter-app boilerplate test and documented the Firebase bootstrap as web-safe (the UI
+  runs on fakes until `flutterfire configure` supplies `firebase_options.dart`, which stays deferred).
+  Started the responsive audit: the studio list already adapts its grid (1/2/3 columns via `Breakpoints`),
+  and the project detail page now caps + centers its content column (~820px) on tablet/web widths instead
+  of stretching edge-to-edge. The **responsive audit is done**: studio + vault grids flow columns by width
+  (`maxCrossAxisExtent`, phone→wide desktop) instead of a fixed 1/2/3; create sheets are capped/centred;
+  sign-in/access-denied/status already centre their content (sign-in verified live on web at 1280 + 375).
+  The **legacy parity gate has been re-run and now PASSES** — all four gaps are ported: the non-AI
+  "Build Local Beat-Grid Timeline" (pure Dart `buildLocalBeatGrid` + "Free timeline" button, 0 credits);
+  the **characters/projects edit UIs** (edit sheets, Firestore-direct, incl. the project credit budget);
+  and the **Project Director Agent `agent-direct`** (the `direct_scenes` Function — scope all/single +
+  custom instruction, refines the timeline without re-timing it and versions the memory file; "Direct all"
+  + per-scene "Direct" UI). 22/23 routes at parity; the 23rd (`audio/sample`) is a dev-only demo,
+  reclassified out-of-scope. **96 app + 13 domain + 140 pytest green; ruff/mypy + analyze clean.**
+  With the gate passed, **`legacy/web-ts/` has been deleted** (old TS source recoverable from git history).
+  Also open in Phase 5: `flutterfire configure` (needs a real project),
+  load/observability. Deferred: live ffmpeg/Cloud Run image, an in-app video player, Files-API/ffmpeg
+  video-extension fallbacks.
+- **Next up:** **Phase F** of [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) — Phase 5 hardening. Phase E done:
+  Cloud Run ffmpeg image + remote adapter wired, CI live on push/PR. Deferred/non-blocking follow-ups that
+  couple to Phase E: (1) deploy the render image to Cloud Run (needs GCP creds — the build/deploy/private-
+  invoker steps are documented in `infra/cloudrun/README.md`, not run here) and set `ASSEMBLY_SERVICE_URL`
+  on the Functions; (2) wire `RemoteMediaAssembler`'s `token_provider` to a real Google OIDC token for the
+  private service; (3) flip the long-job Functions to true **fire-and-return** (the Cloud Run image now
+  exists to host it); (4) the Flutter **job-doc watcher** UI (client watches `jobs/{jobId}` — the server
+  writes the doc); (5) surface the voiceover fine-grained controls (multi-voice/style) in the detail UI.
+- **Blockers (local testing):** **Phase A cleared both emulator blockers (2026-12-11).**
+  1. ~~Firestore/Auth/Storage emulators need Java 21+~~ — **RESOLVED**: Oracle JDK 21.0.2 is installed; run
+     the emulators with `JAVA_HOME=$(/usr/libexec/java_home -v 21)` (the default `java` is still Homebrew 17,
+     so set JAVA_HOME per run rather than changing the system default).
+  2. ~~Functions emulator discovery times out~~ — **RESOLVED**: `firebase emulators:start` discovers and
+     lists all 13 functions incl. `status` (`/__/functions.yaml` → 200; the `status` endpoint returns valid
+     JSON). The old `Timeout after 10000` does not reproduce with the complete `functions/venv`
+     (firebase-functions 0.7.0 + functions-framework 3.10.3) under firebase-tools 15.39.0.
+  - **Both rules suites run green on the emulator**: Firestore Dirty-Dozen **12/12**, storage rules **10/10**.
+  - ~~**NEW (2026-12-12, Phase D): emulator blocked again — firebase-tools now requires JDK 25.**~~
+    **RESOLVED (2026-12-12):** installed Homebrew **`openjdk@25`** (25.0.5.1, no sudo) and repointed `JAVA_HOME`
+    `@17`→`@25` in `~/.zshrc` (new interactive shells now default to JDK 25; Gradle 9.1.0/AGP 9.0.1 verified to
+    run on it). firebase-tools 15.39.0 `emulators:exec` now passes: **firestore 14/14 + storage 10/10 green**,
+    no "drop support" warning. (firebase-tools 15.39.0 had `fail fast`-refused JDK 21 with _"Please install a
+    JDK at version 25 or above."_)
+  - Forward note: firebase-tools 16 will require JDK 25 — upgrade the JDK before bumping the CLI.
+  - A Firebase CLI token was shared in chat and deliberately NOT used/stored; it should still be revoked.
+
+## Status legend
+`✅ done` · `🟡 in progress` · `⬜ pending` · `⛔ blocked` · `➖ n/a`
+
+---
+
+## Phase status
+| Phase | Scope | Status |
+|---|---|---|
+| 0 | Foundation: docs, agentic setup, monorepo + skeletons, reference slice | ✅ done |
+| 1 | Auth, allowlist/admin, Character Vault, rules + Dirty‑Dozen tests | ✅ done (rules run green on emulator) |
+| 2 | Projects, audio, scripts, song/voiceover, transcription | ✅ done (live keys/emulator deferred) |
+| 3 | AI Director (analyze/recommend/direct), starting frames, timeline review | 🟢 complete (analyze + agent-direct ported) |
+| 4 | Video generation, Shorts, FFmpeg assembly/exports, ledger + estimates | 🟡 in progress |
+| 5 | Web target, hardening, **delete legacy/web-ts** at parity | 🟡 in progress |
+
+## Phase 5 checklist
+- [x] Enable Flutter **web** target: `web/` shell scaffolded + branded (ToneCraft title/manifest/theme
+      `#2563EB`), `flutter config --enable-web`. `flutter build web --release` compiles clean (Wasm dry
+      run passes too) — the app was already web-safe (no `dart:io`/`File`/`Platform` in `lib/` or packages).
+      Removed the `flutter create` counter-app boilerplate test; Firebase bootstrap documented web-safe
+      (runs on fakes until `flutterfire configure` supplies `firebase_options.dart`).
+- [x] Responsive audit across phone/tablet/web. Sign-in / access-denied / status already centre + cap
+      their content (verified sign-in live on web at 1280 and 375 widths). Studio + vault grids switched
+      from fixed 1/2/3 columns to `maxCrossAxisExtent` so cards keep a readable size and flow 1→N columns
+      (phone → wide desktop); create bottom sheets capped at 640px (centred, not a full-width strip);
+      detail page content column capped ~820px. Authed screens (grids, detail, sheets) audited in code —
+      a live check needs Firebase auth, still deferred.
+- [ ] `flutterfire configure` for a real project (web + native options) — deferred (needs a Firebase project)
+- [ ] Load/cost tests, observability, error budgets
+- [x] **Delete `legacy/web-ts/`** once every capability is at parity and tested (the parity gate) — **done 2026-12-11**
+
+### Legacy parity gate — audit (2026-12-11, re-run): **PASSED → legacy DELETED**
+Mapped all 23 legacy `server.ts` API routes to migrated state. **22 of 23 at parity**; the 23rd is a
+droppable demo. Every real capability is now ported + tested, so the gate **passes** — `legacy/web-ts/`
+can be deleted (held until explicit go-ahead, since deletion is irreversible):
+- ~~`/api/projects/:id/analyze` (`local_grid`)~~ — **DONE**: pure Dart `buildLocalBeatGrid` + "Free
+  timeline" button (0 credits, no AI); the AI mode is superseded by recommend-scenes.
+- ~~**characters:update / projects:update edit UI** (rows 4, 11)~~ — **DONE**: edit sheets on each vault
+  card (`controller.updateDetails`) and the project detail page (`controller.save`, incl. the credit
+  budget). Firestore-direct, rules-enforced; 3 app tests.
+- ~~`/api/projects/:id/agent-direct`~~ — **DONE (2026-12-11)**: the Project Director Agent
+  `direct_scenes` Function (scope all/single + custom instruction) refines the timeline without
+  re-timing it, versioning the memory file. Server use case + Gemini adapter + handler + Flutter repo +
+  controller + "Direct all" / per-scene "Direct" UI; 14 pytest + 4 app tests.
+- **`/api/audio/sample`** — server-only demo WAV generator (`isSample`), never wired in the legacy UI.
+  **Reclassified as out-of-scope for v1** (a dev-only demo, not a product capability); not a blocker.
+Decision (2026-12-11): all distinct capabilities ported; gate PASSED. **`legacy/web-ts/` deleted**
+(44 files, 4.7M) with the owner's go-ahead; the old TypeScript source remains recoverable from git
+history. Doc references updated (CLAUDE.md, this file, ADR 0007).
+
+## Phase 0 checklist
+- [x] Clone + explore legacy app; map domain and backend surface
+- [x] Research Flutter clean architecture + Dart/Firebase backend options
+- [x] Create migration branch; reorganize `legacy/web-ts/` + `infra/firebase/`
+- [x] Planning docs: requirements, architecture, migration plan, ADRs, AI adapters, API contract
+- [x] Agentic setup: `CLAUDE.md`, agents, skills, this progress memory
+- [x] Monorepo scaffold: Dart workspace (`melos.yaml`) + shared packages
+- [x] Flutter app skeleton (clean arch folders, core, design_system, Riverpod) — analyze clean, 3 tests pass
+- [x] Shared packages: `tonecraft_domain`, `tonecraft_core` (Result/Failure, entities, ports)
+- [x] Functions skeleton (Python layers, ports, container, registry, Gemini client stub) — ruff/mypy clean, 4 tests pass
+- [x] `infra/firebase` + root `firebase.json`, `storage.rules`, indexes, emulator config
+- [x] Reference vertical slice: `/status` (server use case + handler + Flutter screen + tests, both sides)
+- [x] `.env.example` superset; `.gitignore` updated
+- [x] Emulator run — **unblocked (Phase A, 2026-12-11)**: Java 21 selected via `JAVA_HOME` + Functions
+      discovery working; Firestore Dirty-Dozen (12) + storage rules (10) suites pass on the emulator
+
+---
+
+## Capability matrix (porting tracker)
+Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` = unit/contract/integration.
+
+| # | Capability | Phase | Contract | svc | ui | tests | Status |
+|---|---|---|---|---|---|---|---|
+| 1 | status/health | 0 | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 2 | characters:list | 1 | ✅ | ➖ | ✅ | ✅ | ✅ | _(Firestore-direct + rules)_ |
+| 3 | characters:create | 1 | ✅ | ➖ | ✅ | ✅ | ✅ | _(Firestore-direct + rules)_ |
+| 4 | characters:update | 1 | ✅ | ➖ | ✅ | ✅ | ✅ | _(edit sheet on each vault card → controller.updateDetails; 2 app tests)_ |
+| 5 | characters:delete | 1 | ✅ | ➖ | ✅ | ✅ | ✅ |
+| 6 | characters:generate (AI) | 1 | ✅ | ✅ | ✅ | ✅ | ✅ | _(fn + Gemini adapter + ledger; live keys deferred)_ |
+| 7 | admin:allowlist (list/upsert/remove) | 1 | ⬜ | ✅ | ✅ | ✅ | 🟡 | _(backend done + tested; admin UI later)_ |
+| 7 | audio:upload (+ffprobe) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page: file picker -> Storage -> probe -> AudioAsset; storage.rules per-owner isolated + 10 rule tests, all green on the emulator; ffprobe live run deferred)_ |
+| 8 | audio:sample | 2 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 9 | projects:list | 2 | ✅ | ➖ | ✅ | ✅ | ✅ | _(Firestore-direct + rules)_ |
+| 10 | projects:create | 2 | ✅ | ➖ | ✅ | ✅ | ✅ | _(Firestore-direct; full isValidProject shape)_ |
+| 11 | projects:update | 2 | ✅ | ➖ | ✅ | ✅ | ✅ | _(edit sheet on the detail page → controller.save; title/concept/style/age + credit budget; 1 app test)_ |
+| 12 | projects:delete | 2 | ✅ | ➖ | ✅ | ✅ | ✅ |
+| 13 | projects:local-media | 2 | ➖ | ➖ | ➖ | ➖ | ➖ | _(superseded — local-FS recovery not needed with GCS/Firestore)_ |
+| 14 | project:analyze | 3 | ➖ | ➖ | ✅ | ✅ | ✅ | _(local_grid "Free timeline" ported as a pure Dart `buildLocalBeatGrid` (0 credits, no AI) + a Scenes-section button that persists via the scene repo; 13 domain + 4 app tests. The AI `analyze` mode is superseded by recommend-scenes (row 19))_ |
+| 15 | project:generate-script | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(project detail page: Song lyrics / Story script buttons -> API -> persist scriptText; 27 Flutter green)_ |
+| 16 | project:generate-song (Lyria) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(clip 6 / full 12 credits. **Phase C live: PASS** — rewired to `lyria-3.5` on the **Interactions API / v1beta** (`interactions.create` → `output_audio`); 2.97 MB mp3 → GeneratedAudio. Accepts custom lyrics + structure tags [Verse 1]/[Chorus] + style preamble)_ |
+| 17 | project:generate-voiceover (TTS) | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(single 2 / multi 4 credits. **Phase C live: PASS** — rewired to the **Interactions API / v1beta** (`gemini-3.8-flash{,-lite}-tts`). Fine-grained controls live-confirmed: single-voice `speech_config=[{voice}]` (106 KB mp3); multi-speaker 2–10 voices via `{speakers:[…]}` + per-turn speaker annotations (60 KB mp3); per-span mood/expression via `speech_metadata.style`; mime/language configurable. Port + handler extended (structured `turns`/`speakers`/`style`, back-compat))_ |
+| 18 | project:transcribe-song | 2 | ✅ | ✅ | ✅ | ✅ | ✅ | _(detail page "Transcribe audio" -> persists transcriptText. **Phase C live: PASS** — decodes to RawTranscription after fixing the transcribe model `gemini-3.5-transcribe` (404, not in catalog) → `gemini-3.8-flash`; align `gemini-4-hydrogen` valid)_ |
+| 19 | project:recommend-scenes | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn + Gemini director adapter; pure normalization tested; client: Scene domain + DTO + Firestore repo + recommend action + live timeline UI + agentMemory persisted to project.agentMemory. **Phase C live: PASS** — structured-JSON scene plan decodes to RawSceneRecommendation (`gemini-3.5-flash-lite`))_ |
+| 20 | project:agent-direct | 3 | ✅ | ✅ | ✅ | ✅ | ✅ | _(Director Agent `direct_scenes` Function: scope all/single + custom instruction; patches direction fields without re-timing; 14 pytest + 4 app tests)_ |
+| 21 | project:generate-frame | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; draft 2 / final by model+size; char-sheet + prev-frame refs + reprompt; client: per-scene draft/final/reprompt + frame preview + approval gate; ffmpeg 640px draft later. **Phase C live: PASS** — `gemini-3.1-flash-lite-image` 1K returned a 924 KB JPEG decoding to GeneratedImage)_ |
+| 22 | project:generate-scene (video) | 4 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; omni video from approved keyframe; lip-sync perf direction; 720p default, credits=dur×per-sec; native prev_interaction_id extension. Client: 16:9/9:16 buttons + clip preview + status persistence. Files-API/ffmpeg fallbacks + inline player later. **Phase C live: PASS** — decodes to GeneratedVideo (1.4 MB mp4, 360p/3s) after fixing the model id `gemini-omni-1.2-flash` (404) → `gemini-omni-flash-preview`; `interactions.create` path confirmed correct)_ |
+| 23 | project:assemble (ffmpeg) | 4 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; 16:9/9:16 export, Shorts selection + native_full, chorus reuse, karaoke SRT, animatic fallback; 0 extra credits. **Phase E: the ffmpeg render now runs on the Cloud Run image** — `RemoteMediaAssembler` POSTs the `AssemblySpec` to the service (selected by `ASSEMBLY_SERVICE_URL`), still wrapped in the Phase-D job lifecycle; sample export ffprobe-verified in Docker. Client: Export section + outputs persisted to project.outputs. GCP deploy + in-app player later)_ |
+| 24 | ledger + cost estimates | 4 | ➖ | ✅ | ✅ | ✅ | ✅ | _(server writes entries + enforces per-project budget before every billed action via BudgetGuard; client: Firestore-direct owner/project ledger read + spend summary, pure credit estimator mirroring backend rates, budget bar)_ |
+
+Cross‑cutting:
+| Item | Status |
+|---|---|
+| Google Sign‑In (client) | ✅ (firebase_auth + google_sign_in; needs flutterfire config for live run) |
+| Allowlist gate (client self-check) | ✅ (FirestoreAllowlistRepository + router guard) |
+| ID‑token verification + allowlist (server) | ✅ AuthorizeRequestUseCase (verify + allowlist); unit-tested via fakes, live Firebase deferred |
+| Admin access management | ✅ ManageAllowlistUseCase + admin_allowlist function (admin-gated); 8 tests |
+| Dirty-Dozen rules tests | ✅ 12/12 green on the emulator (Java 21, 2026-12-11) + storage rules 10/10 |
+| firestore.rules ported + Dirty‑Dozen tests | ✅ ported; 12 Dirty-Dozen cases pass on the emulator |
+| Cloud Run ffmpeg image | ✅ `infra/cloudrun/` Dockerfile (python:3.12-slim + ffmpeg) + Flask `server.py` (`/assemble`, `/healthz`); `RemoteMediaAssembler` + `RemoteMediaProbe` + shared `assembly_wire.py`; container selects on `ASSEMBLY_SERVICE_URL`. Built + sample export ffprobe-verified (1280×720 h264+aac). GCP deploy documented, not run (no creds) |
+| Async job pattern (jobs collection + watchers) | 🟡 server done (Job entity + `JobStorePort`/`FirestoreJobStore` + `JobCoordinator`, wired into frames/scenes/assembly; `jobs/{jobId}` rules owner-read + server-only-write; coordinator tests; rules suite now green on JDK 25). Assembly runs through the Cloud Run image via `RemoteMediaAssembler`. Client watcher UI + true fire-and-return flip = follow-ups |
+| Model catalog `models.py` (from models.ts) | ✅ full descriptive catalog ported (options/profiles + accessors/validators); credits derived from the tested dicts; live ids; 9 tests |
+| CI (Dart + Python + emulator) | ✅ `.github/workflows/ci.yml` on push/PR — functions (ruff+mypy+pytest, clean venv, py3.11), flutter (melos analyze+test, Dart 3.12), rules (firestore 14 + storage 10 on the emulator, Temurin JDK 25). ffmpeg excluded (FakeMediaAssembler) |
+
+---
+
+## Changelog (newest first)
+- **2026-12-12 (38)** — **Gemini rate-limit guard (self-contained, own PR).** Added a `RateLimitGuard`
+  (`application/ratelimit/`) enforced at the same call site as `BudgetGuard`, just before each AI use case's
+  Gemini call, so the backend refuses with a clean **429** (`code: rate_limited`, `retryAfterSeconds`)
+  *before* hitting a provider quota instead of surfacing an opaque 429. Behind a `UsageCounterPort`: the
+  `FirestoreUsageCounter` adapter keeps **fixed-window** counters in a server-only `rateLimits/` collection,
+  reserved atomically via a transaction (shared across instances so a *global* cap isn't multiplied by the
+  instance count); `InMemoryUsageCounter` fake backs tests. Three env-configured request-count limits, all
+  default **OFF** (`0`): `GEMINI_RL_GLOBAL_RPM`, `GEMINI_RL_USER_RPM`, `GEMINI_RL_USER_RPD`
+  (`RateLimitConfig` in `env_config.py`). Wired through `container.py` into all 9 AI use cases
+  (optional `rate_limiter`, default `None`). `firestore.rules` denies all client access to `rateLimits`
+  (Dirty-Dozen case 15). Design: [ADR-0008](./adr/0008-gemini-rate-limit-guard.md). **Gate:** ruff + mypy
+  clean, **185 pytest** (+20: guard under/at/over, window rollover, multi-dimension, per-user isolation,
+  config parsing, HTTP mapping, use-case wiring), rules **15/15** on the JDK-25 emulator.
+- **2026-12-12 (37)** — **Phase E (infra: Cloud Run ffmpeg image + CI) DONE.**
+  **(1) Cloud Run render image.** `infra/cloudrun/`: a `python:3.12-slim` + ffmpeg Dockerfile and a tiny
+  Flask service (`server.py` — `POST /assemble` reconstructs the `AssemblySpec` from the posted wire JSON and
+  runs the existing `FfmpegMediaAssembler`, returning the MP4 as the raw body; `GET /healthz`). The image
+  ships only the pure `tonecraft` media package — the assembly path imports no firebase/google-genai — so it
+  stays slim; build context is the repo root with a `.dockerignore` allowlisting that package + this dir;
+  runs unprivileged under gunicorn. **(2) Remote adapter + wiring.** `RemoteMediaAssembler` (implements
+  `MediaAssemblyPort`; POSTs the serialized spec to `{ASSEMBLY_SERVICE_URL}/assemble` via stdlib urllib —
+  no new runtime dep — with an injectable transport for tests and an optional OIDC `token_provider` for a
+  private service; non-200 → RuntimeError → mapped to `ProviderFailure`). `RemoteMediaProbe` reports ffmpeg
+  available (it lives on the image) so `AssembleVideoUseCase` renders remotely instead of short-circuiting on
+  the "ffmpeg unavailable" deferral. One shared pure wire contract, `assembly_wire.py`
+  (`spec_to_payload`/`payload_to_spec`, media inline as base64, version-checked), is imported by both the
+  adapter and the service. `container.py` selects `RemoteMediaAssembler`+`RemoteMediaProbe` when
+  `ASSEMBLY_SERVICE_URL` is set, else the in-process ffmpeg path; assembly still flows through the Phase-D
+  `JobCoordinator` unchanged (the domain stays pure — HTTP only in the adapter). **Done-check:** built the
+  image and rendered a sample export — two short lavfi test clips + a sine track POSTed to the running
+  container returned a valid **1280×720 h264+aac MP4** (ffprobe-verified); exact build/run/ffprobe commands in
+  `infra/cloudrun/README.md`. CI does **not** run ffmpeg (FakeMediaAssembler covers assembly in pytest).
+  **(3) GitHub Actions CI** (`.github/workflows/ci.yml`, push/PR, 3 jobs): *functions* — Python 3.11 (matches
+  the python311 deploy runtime), clean venv from `requirements-dev.txt`, then ruff + mypy + pytest; *flutter* —
+  Flutter 3.44.1 (Dart 3.12), melos 8.1.0, `melos bootstrap` + `run analyze` + `run test`; *rules* —
+  firebase-tools 15.39.0 `emulators:exec` for firestore (14) + storage (10), on actions/setup-java **Temurin
+  25** (the CLI refuses JDK < 25). **Two fixes required for a genuinely-green CI, not cosmetic:** (a) a fresh
+  `pip install -r requirements.txt` now pulls a py.typed werkzeug, so mypy rejected all 12
+  `bearer_token(req.headers)` call sites (`Headers` is not `Mapping[str,str]`) — retyped `bearer_token` to a
+  structural `HeaderLookup` protocol (both a dict and werkzeug Headers satisfy it); (b) the Dart workspace used
+  a legacy `melos.yaml` that **melos 8 (the installed version) ignores** and **melos 6 can't run on Dart 3.12**
+  (it prompts about the unsupported SDK and aborts with no TTY), i.e. the workspace was unbuildable — migrated
+  it to a **Dart pub workspace** (root `pubspec.yaml` with `workspace:` + the `melos:` config, `resolution:
+  workspace` on each member, a single committed root lockfile; legacy `melos.yaml` removed). **Gate:** ruff +
+  mypy clean, **165 pytest** (+10: wire round-trip/rejection, adapter post/error/auth, use-case-through-remote);
+  `melos run analyze` 3/3 clean + `melos run test` (app + domain) green. **Follow-ups (non-blocking, need GCP
+  creds):** deploy the image to Cloud Run + set `ASSEMBLY_SERVICE_URL`; wire the OIDC `token_provider`; flip the
+  long jobs to true fire-and-return; the Flutter job-doc watcher UI. **Next: Phase F** (Phase 5 hardening).
+- **2026-12-12 (36)** — **Emulator unblock (Phase E prerequisite) DONE.** firebase-tools 15.39.0 was
+  `fail fast`-refusing JDK < 25 ("Please install a JDK at version 25 or above"), so the 14 Phase-D Firestore
+  rules cases (incl. the 2 new `jobs` cases) couldn't run. Installed Homebrew **`openjdk@25`** (25.0.5.1,
+  keg-only, **no sudo**) and repointed `~/.zshrc` `JAVA_HOME` `openjdk@17`→`openjdk@25` (+ refreshed the stale
+  "Java 17 for Flutter/Android" comment). Confirmed the deliberately-pinned Flutter/Android toolchain still
+  works on 25 before flipping the default: **Gradle 9.1.0 / AGP 9.0.1** launches its daemon on JDK 25
+  (`gradlew --version` → `Launcher JVM: 25.0.5.1`). Both rules suites now green via `emulators:exec`:
+  **firestore 14/14 + storage 10/10**, and the "firebase-tools@16 will drop JDK < 25" warning is gone.
+  Updated `CLAUDE.md` (Commands + Verified toolchain) to JDK 25-as-default. Phase E (Cloud Run ffmpeg + CI)
+  is now unblocked.
+- **2026-12-12 (35)** — **Phase D (infra: model catalog + async job pattern) — server side DONE.**
+  **(1) Model catalog.** Recovered the deleted `legacy/web-ts/src/lib/models.ts` from git history
+  (`git show f4323ee^:…`) and ported its full descriptive catalog into `infrastructure/ai/models.py`:
+  `AgentModelOption` / `ImageModelOption` / `VideoModelProfile` frozen dataclasses (with `to_contract()`
+  camelCase), the `AGENT_MODELS` (3) / `IMAGE_MODELS` (3) / `VIDEO_MODEL_PROFILES` (4) lists, accessors
+  (`get_agent_model_option` / `get_image_model_option` / `get_video_model_profile`) and validators
+  (`is_valid_image_model` / `…_resolution` / `is_valid_video_model` / `…_resolution`). Every credit field is
+  **derived from the existing (tested) credit dicts** (`_AGENT_MODELS`/`_IMAGE_CREDITS`/`_DRAFT_FRAME_CREDITS`/
+  `_VIDEO_CREDITS_PER_SEC`) so the UI catalog and the billing math share ONE source — `test_model_catalog.py`
+  asserts the equality. Ids reconciled to the live Phase-C ids: the video profiles use
+  `gemini-omni-flash-preview` (the legacy `gemini-omni-1.2-flash` 404s), image/agent ids unchanged.
+  **(2) Async job pattern** (ARCHITECTURE §6). New `domain/entities/job.py` — `Job` + `JobStatus`
+  (generating/ready/error) + `JobType` (frame/scene/assembly); `JobStorePort` (`create`/`mark_ready`/
+  `mark_error`); `FirestoreJobStore` (writes `jobs/{jobId}` via the Admin SDK, server timestamps) +
+  `InMemoryJobStore` fake; a pure `application/jobs/JobCoordinator` that writes the `generating` doc, runs the
+  use case (`Result[T]`), then flips the doc to `ready` (with the result contract) or `error`. Wired into the
+  three long-job handlers (frames / scenes-video / assembly) via `container.job_coordinator()`; each response
+  now carries `jobId` **plus** the original result keys (back-compatible with the pre-job synchronous
+  contract, so the existing Flutter slices keep working). `firestore.rules` gained a `jobs/{jobId}` collection:
+  owner-readable (`get`/`list`), **all client writes denied** (Admin SDK is the sole writer) — default-deny
+  preserved. Tests: `test_model_catalog.py` (9) + `test_job_coordinator.py` (4: generating→ready with result,
+  generating→error returns the failure, doc exists as `generating` before work runs, unique ids) + 2 new
+  rules cases (13 ownership isolation on job docs, 14 server-only writes). **Gate: ruff + mypy clean, 155
+  pytest pass (+13).** **Blocker:** the firestore-rules emulator suite could NOT be run — firebase-tools
+  15.39.0 now refuses JDK < 25 (only JDK 21 installed); rules authored to the existing collection pattern,
+  run deferred (see Blockers). **Follow-ups (non-blocking):** the Flutter job-doc **watcher** UI and flipping
+  the Functions to true fire-and-return (couples to the Cloud Run image, Phase E). **Next: Phase E.**
+- **2026-12-12 (34)** — **Phase C gaps CLOSED — all 7 capabilities now live-confirmed (7/7).** Studied the
+  SDK's real endpoint/type definitions (not trial-and-error) and fixed both blocked capabilities against the
+  live API. **Root cause:** Lyria + TTS live on the **Interactions API** and are **v1beta-only** (the default
+  client is v1); the earlier `generate_content`/`generate_content_stream` + `generationConfig.speechConfig`
+  paths were wrong. **generate-song (Lyria):** rewired to `lyria-3.5` via `interactions.create` (v1beta) →
+  `output_audio`; live run returned a 2.97 MB mp3 → GeneratedAudio. Accepts custom lyrics + structure tags
+  ([Verse 1]/[Chorus]). **generate-voiceover (TTS):** rewired to the Interactions API (v1beta,
+  `gemini-3.8-flash{,-lite}-tts`) with full fine-grained controls — single-voice `speech_config=[{voice}]`
+  (106 KB mp3 live) and multi-speaker 2–10 voices via `{speakers:[{speaker,voice}]}` + per-turn speaker
+  annotations (60 KB mp3 live); per-span **mood/expression** via a `speech_metadata` annotation `style`;
+  configurable `mime_type`/`language`. **Changes:** `GeminiClient.sdk(api_version=...)`; rewrote
+  `lyria_adapter.py` + `tts_adapter.py`; extended `VoiceoverRequest`/`VoiceTurn` (ports) + the voiceover use
+  case + handler to accept structured `turns`/`speakers`/`style` (all optional, single-voice call unchanged);
+  `models.py` Lyria id → `lyria-3.5`. Tests updated + 2 new (single-voice style passthrough, structured
+  multi-speaker routing). **Gate: ruff + mypy clean, 142 pytest pass.** `docs/reference/api-verification.md`
+  updated with the exact request shapes. Note on fine-grained extras: pitch is not a discrete API field —
+  pitch/mood/expression are driven by the `style` text; voices are the prebuilt set (Kore/Puck/Zephyr/
+  Charon/Fenrir). **Phase C is now fully MET (7/7).** Next: Phase D.
+- **2026-12-11 (33)** — **Phase C (live-key wiring) — PARTIAL (5/7 capabilities live-confirmed)**, real
+  Gemini key from `.env`, cheapest params per call. **Key auth works**; the live endpoint is real
+  (`generativelanguage.googleapis.com`) and forward-dated (old `gemini-2.0`/`1.5` are 404'd in favour of
+  `gemini-3.8-flash`). Ran `c.models.list()` for the authoritative live catalog and reconciled every id:
+  **PASS (decode into domain types):** director/text (`gemini-3.5-flash-lite`), recommend-scenes
+  (RawSceneRecommendation, 2 scenes), transcribe-song (RawTranscription), generate-frame (GeneratedImage,
+  924 KB JPEG), generate-scene video (GeneratedVideo, 1.4 MB mp4). **Two live-grounded fixes:** (a) video
+  model `gemini-omni-1.2-flash` → **`gemini-omni-flash-preview`** (the real omni id; "only supports
+  Interactions API", and `interactions.create` returns `output_video` — adapter path was already correct);
+  (b) transcribe model `gemini-3.5-transcribe` (404) → **`gemini-3.8-flash`** (align `gemini-4-hydrogen`
+  valid). Updated the two tests that pinned the old video id. **BLOCKED (documented, no live confirm):**
+  generate-song (Lyria) — no `lyria-*`/sync music model exists; music is only the **async realtime
+  websocket** `client.aio.live.music` (set_weighted_prompts/play/receive), so the `generate_content_stream`
+  adapter needs a full async-session rewrite with an unknown realtime model id; generate-voiceover (TTS) —
+  no `*-tts` model exists, `generationConfig.speechConfig` is rejected (400), and the omni Interactions
+  `response_format:{type:audio}` path accepts but emits no audio (voice/format/modalities/audio params all
+  rejected) — real TTS request shape is doc-blocked. **Credit note:** the live API bills via token usage
+  metadata, not the app's internal "credit" units (`USD_PER_CREDIT=0.015`, legacy-ported); the credit
+  estimates are an app-side economic model and compute correctly, but a live USD reconciliation needs the
+  provider's price sheet (deferred). Functions gate green: **ruff + mypy clean, 140 pytest pass**. Findings
+  appended to `docs/reference/api-verification.md`. **Next:** finish Phase C's two gaps (async live-music
+  for Lyria; TTS request shape) when the API specifics are available, else proceed to Phase D.
+- **2026-12-11 (32)** — **Phase B (API & interface verification) — DONE** (no live keys; static SDK
+  introspection only). Installed the real SDK to introspect it: **`google-genai` current version is
+  `3.9.0`**, not the "1.x" the plan assumed. **Call shapes:** every adapter's `generate_content` /
+  `generate_content_stream` payload validates against the SDK's own pydantic models — the camelCase config
+  keys work because the `types.*` models set `populate_by_name=True` + a `to_camel` alias_generator, so
+  `responseMimeType`/`responseSchema`/`maxOutputTokens`/`responseModalities`/`speechConfig`/`imageConfig`
+  and the `{"parts":[{"inlineData":{…}}]}` contents all round-trip cleanly. **Model ids:** every id in
+  `models.py` and the adapters is **real** — they all appear in the SDK's `Interaction.model` enum (agent
+  `gemini-3.5-flash-lite`/`-4-hydrogen`/`-4-neon`, image `-3.1-flash-lite-image`/`-3-pro-image`/
+  `-nano-banana-3`, tts `-3.8-flash-tts`/`-lite-tts`, transcribe `-3.5-transcribe`, lyria
+  `lyria-3-{pro,clip}-preview`, video `gemini-omni-1.2-flash`); no alias→real mapping layer is needed.
+  **One bug fixed:** `video_adapter` called `sdk.beta.interactions.create(...)` but **`client.beta` does
+  not exist** — corrected to `sdk.interactions.create(...)`; its image/text input items, the
+  `response_format` video block, `previous_interaction_id` chaining, and the `output_video`
+  (`VideoContent.data`/`.mime_type`) decode were all otherwise **correct** (validated against
+  `CreateInteractionRequestBody`). **Pins:** `google-genai>=3.9.0,<4`, `firebase-functions>=0.7.0,<1`,
+  `firebase-admin>=7.8.0,<8`; the `firebase-functions` handler API (`https_fn.on_request`/`Request`/
+  `Response`, `options.set_global_options`/`MemoryOption`) matches the pinned 0.7.0. Findings cached in
+  `docs/reference/api-verification.md`. Functions gate green: **ruff + mypy clean, 140 pytest pass**.
+  **Residual (Phase C, live):** confirm the Lyria music surface (`generate_content_stream` vs
+  `interactions`) and that each capability decodes into its domain type on one cheap live run.
+  **Next: Phase C** (live-key wiring + emulator integration).
+- **2026-12-11 (31)** — **Phase A (environment unblock) — DONE**. The two long-standing local-testing
+  blockers are cleared, so the authored-but-never-run security-rules suites now execute. **(1) Java:** the
+  machine already has Oracle **JDK 21.0.2** (the default `java` is Homebrew 17); the emulators run by
+  selecting it per-run with `JAVA_HOME=$(/usr/libexec/java_home -v 21)` — no system default changed, no
+  install needed. **(2) Functions discovery:** `firebase emulators:start` now discovers and lists all 13
+  functions incl. `status` (`/__/functions.yaml` → 200; the `status` endpoint returns valid JSON). The old
+  `Cannot determine backend specification. Timeout after 10000` does **not** reproduce with the complete
+  `functions/venv` (firebase-functions **0.7.0** + functions-framework **3.10.3**) under firebase-tools
+  **15.39.0** — the manifest also generates standalone in ~0.45s, so 0.7.0 is fine as pinned. **(3) Rules
+  tests:** ran both suites via `emulators:exec` — **Firestore Dirty-Dozen 12/12** and **storage rules
+  10/10** green (firestore-emulator v1.22.0, storage-rules-runtime v1.1.3; harness
+  @firebase/rules-unit-testing 4.0.1 / firebase 11.10.0). Recorded the verified toolchain in CLAUDE.md
+  "Commands"; gitignored the test `node_modules/` and committed the test lockfile. Forward note:
+  firebase-tools 16 will require JDK 25. **Next: Phase B** (API/interface verification, no live keys).
+- **2026-12-11 (30)** — Phase 5 **legacy deleted**. With the parity gate passed, removed `legacy/web-ts/`
+  (44 files, 4.7M) from the tree; the old React/Express TypeScript source stays recoverable from git
+  history. Updated the authoritative references — CLAUDE.md (golden rule #6, repo map, guardrail), this
+  file, ADR 0007. The migration's reference app is now fully retired; the Flutter + Python stack stands on
+  its own.
+- **2026-12-11 (29)** — Phase 5 parity gap #4 (the **last capability**) **ported: the Project Director
+  Agent (`agent-direct`)**. Full vertical slice: domain types (`RawScenePatch` / `RawDirectorResult` /
+  `SceneDirectionResult`) + `SceneRedirectorPort`; a pure `DirectScenesUseCase` that refines the timeline
+  (scope all/single + optional custom instruction) **without re-timing** — it patches only direction
+  fields, versioning the Project Memory File and appending the instruction to `userDirectives`; a
+  `GeminiSceneRedirectorAdapter` + fake; container wiring; a `direct_scenes` handler + Function. Flutter:
+  `SceneDirectionRepository` + `ApiSceneDirectionRepository`, a `directScenes` controller action that
+  persists the patched timeline + memory, and UI — a "Direct all (AI)" button plus a per-scene "Direct"
+  action, both with an optional-instruction dialog. 14 pytest + 4 app tests; ruff/mypy + analyze clean.
+  **Parity gate re-run → PASSED** (22/23; `audio/sample` reclassified out-of-scope). `legacy/web-ts/`
+  can now be deleted on the owner's go-ahead.
+- **2026-12-11 (28)** — Phase 5 parity gaps #2–3 **ported: the characters/projects edit UIs**. Both are
+  non-AI Firestore-direct writes, so they stay client-side (no Function). Character Vault cards get an
+  edit (pencil) action opening an edit sheet → new `CharacterVaultController.updateDetails` (name / role /
+  style DNA, with validation; id, source and images preserved). The project detail page gets an edit
+  action → existing `save`, editing title / concept / visual style / target age **and the credit budget**
+  (ties into budget enforcement). 3 app tests (character persist + empty-name guard, project save);
+  `FakeCharacterRepository` now records updates. 92 app tests green; analyze clean. Parity now 21/23 — only
+  `agent-direct` remains (plus the droppable `audio/sample`). `legacy/web-ts/` still kept.
+- **2026-12-11 (27)** — Phase 5 parity gap #1 **ported: local beat-grid "Free timeline"** (the legacy
+  `/analyze` `local_grid`). Since it needs no AI/key, it migrated as a **pure Dart** `buildLocalBeatGrid`
+  (`tonecraft_domain`) — not a Function — that chunks the audio into 8–12s scenes with section/cast/
+  performance defaults (0 credits), persisted via the existing scene repo. New controller method
+  `buildLocalTimeline` + a "Free timeline / Rebuild free grid" button beside "Recommend scenes" on the
+  detail page. 13 domain + 4 app tests; analyze clean. Parity audit now 19/23; 3 gaps left (agent-direct,
+  2 edit UIs). `legacy/web-ts/` still kept.
+- **2026-12-11 (26)** — Phase 5 **legacy parity gate run — NOT passed** (analysis only; nothing deleted).
+  Mapped all 23 `legacy/web-ts/server.ts` routes to migrated state: 18 resolved (17 at parity + local-media
+  superseded by GCS), 5 open. Blockers: `/analyze` local beat-grid (non-AI 0-credit timeline), `/agent-direct`
+  (per-scene agentic refinement) — both live legacy features with no migrated equivalent; `/audio/sample`
+  (demo WAV, not in legacy UI, droppable); characters/projects **edit UIs** (repos+rules ready, no screen/tests).
+  `legacy/web-ts/` kept until these are ported or consciously descoped. Audit recorded in the Phase 5 checklist.
+- **2026-12-11 (25)** — Phase 5 **responsive audit** across all screens. Studio + character-vault grids
+  moved from fixed 1/2/3 columns (`SliverGridDelegateWithFixedCrossAxisCount` by `Breakpoints`) to
+  `SliverGridDelegateWithMaxCrossAxisExtent` (380 / 420) so cards keep a readable width and flow 1→N
+  columns from phone to a wide desktop/web window; the now-unused `Breakpoints` import dropped from both.
+  Create bottom sheets (new project / new character) capped at 640px so they centre on web instead of a
+  full-width strip. Sign-in / access-denied / status were already centred + capped. Verified the web app
+  boots and sign-in renders correctly in-browser at 1280 and 375 widths (served the release build; auth is
+  invite-only so deeper screens need Firebase config, still deferred — audited in code). 85 app tests
+  green; analyze clean; `flutter build web --release` clean.
+- **2026-12-11 (24)** — Phase 5 start: **Flutter web target enabled**. Scaffolded `web/` (index.html +
+  manifest + icons) via `flutter create --platforms web`, branded for ToneCraft (title, description,
+  theme `#2563EB`, `orientation: any`), and ran `flutter config --enable-web`. `flutter build web
+  --release` compiles clean and the Wasm dry run passes — the codebase was already web-safe (no
+  `dart:io`/`File`/`Platform` in `lib/` or packages). Deleted the `flutter create` boilerplate
+  `widget_test.dart` (counter template, would have failed), and documented `FirebaseBootstrap` as
+  web-safe (web always needs explicit options, so it runs on fakes until `firebase_options.dart` exists).
+  Responsive: project detail page now caps + centers its content column (~820px) on wide viewports
+  (`MediaQuery` width → symmetric padding) instead of full-bleed; studio grid already adapted columns.
+  85 app tests green (boilerplate removed); analyze clean.
+- **2026-12-11 (23)** — Phase 4 **server-side budget enforcement** (Functions): a billed action is
+  refused before any paid API call when it would exceed the project's credit budget. New `BudgetGuard`
+  (`application/credits/budget_guard.py`) + two ports — `ProjectBudgetPort` (→ `FirestoreProjectBudget`,
+  reads `projects/{id}.creditBudget`, owner-checked) and `LedgerReadPort` (→ `FirestoreLedgerRead`, sums
+  the project's ledger spend). All 8 billed use cases (frame, scene, character, song, voice-over, director,
+  script, transcribe) compute planned credits up front and call `guard.check(...)` before the AI call,
+  returning `BudgetFailure` on overrun (no generation, storage or ledger write). Wired to every use case in
+  `container.py`; guard is an optional ctor arg (absent = no cap) so existing tests are untouched, and
+  unscoped ids (`""`/`project`/`vault`/None, e.g. global character vault) bypass the cap. No-budget and
+  `≤0` budgets mean no cap; `==budget` is allowed, `>budget` refused. New `InMemoryLedgerRead` +
+  `FakeProjectBudget` fakes, `test_budget_guard.py` (7) + `test_budget_enforcement.py` (5, incl. "paid call
+  skipped" + prior-spend). 126 pytest green; ruff/mypy clean. Closes the ledger loop (client read/estimates
+  + server write/enforce).
+- **2026-12-11 (22)** — Phase 4 **credit ledger + estimates** (Flutter): surfaces spend + projected cost.
+  New `CreditLedgerEntry` + `CreditSummary` + `LedgerRepository` (domain) and `FirestoreLedgerRepository`
+  (owner/project-scoped read of `/creditLedger`, sorted newest-first in memory — no composite index); the
+  Functions already append entries server-side via the Admin SDK. New pure `estimateProjectCost` in
+  `credit.dart` mirrors the backend rates exactly (video per-sec by resolution, `_IMAGE_CREDITS`,
+  draft/agent credits, chorus-reuse dedup, free reframe + assembly) and returns line-by-line credits +
+  USD. UI: a Credits section with a projected-render-cost card (budget bar vs `project.creditBudget`) and
+  the live per-project ledger (spend summary + charge list). New `FakeLedgerRepository` +
+  `credit_estimate_test.dart` (11 cases) + `ledger_stream_test.dart` (2). 85 app tests green; analyze
+  clean. Server-side budget enforcement deferred (the `BudgetFailure` type already exists for it).
+- **2026-12-11 (21)** — Phase 4 **assembly client slice** (Flutter): wires the `assemble_video`
+  backend. New `AssemblyRepository` port + `AssembledVideo` (domain) and `ApiAssemblyRepository`
+  (posts format/audio/scenes/characters + deliverable flags). `Project` gains an `outputs`
+  (`ProjectOutputs` of two `ProjectOutput` slots); `ProjectDto` reads/writes the rules-limited
+  `outputs` map (keys `long16x9`/`short9x16`, only produced slots written). `assembleVideo` on the
+  controller renders one ratio and persists the export onto the matching slot, forwarding subtitles /
+  upscale / Shorts mode from the project. UI: an Export section with per-ratio Export/Re-export
+  buttons (gated on audio + scenes), an animatic-fallback toggle, and a produced-outputs list with
+  mode · duration · copy-link. New `FakeAssemblyRepository` + `assembly_test.dart` (7 cases) + DTO
+  outputs round-trip tests (3). 72 app tests green; analyze clean. In-app video player deferred.
+- **2026-12-11 (20)** — Phase 4 **video assembly** (backend): `assemble_video` stitches approved
+  scene clips + master audio into one finished MP4 (16:9 long / 9:16 Shorts), ported from the legacy
+  `/assemble`. New `MediaAssemblyPort` + `AssemblySpec`/`AssemblySegment` (domain); `FfmpegMediaAssembler`
+  adapter (normalize each segment to target WxH/fps/yuv420p → slice per-scene audio window → concat →
+  mux, burning a karaoke SRT or stream-copying; scratch dir, runs on Cloud Run per ADR-0002) +
+  `FakeMediaProbe`/`FakeMediaAssembler`. `AssembleVideoUseCase` (pure planning): Shorts highlight
+  selection with `native_full` override, chorus-reuse source mapping, per-scene duration + audio-start,
+  cumulative SRT, target dims (1280×720 / 1920×1080 upscale / 1080×1920), clip-vs-animatic sourcing
+  (final > draft > lead-char ref), output naming + mode label; no extra credits (no ledger write).
+  Handler + `assemble_video` function (2 GB / 540 s) + container wiring. 114 pytest green (15 new);
+  ruff + mypy clean. Client export UI + the live ffmpeg/Cloud Run image are deferred.
+- **2026-12-11 (19)** — Phase 4 **video client slice** (Flutter): wires the `generate_scene` backend.
+  New `VideoGenerationRepository` port + `GeneratedSceneVideo` (domain) and `ApiVideoGenerationRepository`
+  (posts scene/previousScene/characters/agentMemory + resolution/videoModel from deliverables). `Scene`
+  gains `clip{16x9,9x16}Url` + `videoInteractionId{16x9,9x16}` (+ `hasClip*` getters, copyWith, props);
+  `SceneDto` reads/writes them (rules already allow the keys). `ProjectStudioController.generateScene`
+  renders one aspect ratio and persists clip URL + native interaction id + `status*: ready`, leaving the
+  other ratio untouched; a continuation forwards the previous scene so the server chains from its
+  interaction id. UI: per-scene 16:9 / 9:16 clip buttons (gated on a starting frame, "Re-render" once a
+  clip exists) + a clip-ready preview (keyframe with a play affordance). New `FakeVideoGenerationRepository`
+  + `video_generation_test.dart` (9 cases: per-ratio persistence, resolution/model from deliverables,
+  previous-scene chaining, world-bible forward, failure writes nothing). 62 app tests green; analyze clean.
+  Deferred: an inline mp4 player (needs a video_player dep).
+- **2026-12-11 (18)** — Phase 4 **generate-scene** (backend): per-scene video generation. New
+  VideoGenerationPort + VideoGenerationRequest + VideoStoragePort + GeneratedVideo entity; GeminiOmni
+  video adapter (v1beta `interactions`, maps inline bytes + interaction id, chains extensions via
+  `previous_interaction_id`) + GcsVideoStorage + fakes. GenerateSceneUseCase: validates scene; selects
+  model/resolution; clamps duration (extension 3–10s, fresh 3–15s); builds the fresh-vs-extension prompt
+  with world-bible + reference notes; performance direction by lipSyncIntensity; locks the approved
+  starting keyframe (final > draft) + up to character sheets as references; bills duration × per-sec
+  (models.py select_video_model/select_video_resolution/clamp_video_duration/video_credits). Handler +
+  generate_scene function + container wiring (video provider + video storage). 99 pytest green (12 new:
+  validation, fresh 720p credits, 1080p per-sec, duration clamps, extension chaining + guard, aspect-aware
+  prev id, provider failure, performance variants). ruff + mypy clean. Files-API/ffmpeg extension fallbacks
+  + client slice deferred.
+- **2026-12-11 (17)** — Phase 3 **director-memory persistence** (Flutter): close out the AI director loop.
+  `Project` gains an optional `agentMemory` (ProjectMemory); `ProjectDto` reads/writes it as the
+  rules-compat `agentMemory` map (every isValidAgentMemory key, ISO-string `updatedAt` — not a Firestore
+  timestamp). `recommendScenes` now persists the director's memory onto the project alongside sceneCount,
+  and `generateFrame` forwards `project.agentMemory.worldBible` to `generate_frame` so keyframes get
+  world-bible continuity across sessions. 56 app tests green (DTO memory round-trip + required keys + ISO
+  updatedAt; memory persisted on recommend; world-bible forwarded on frame). analyze + format clean. Phase
+  3 app work complete; only ffmpeg 640px draft compaction stays deferred.
+- **2026-12-11 (16)** — Phase 3 **frame + approval client** (Flutter): the per-scene review gate. New
+  `FrameGenerationRepository` port + `GeneratedFrame`; `ApiFrameGenerationRepository` → `generate_frame`
+  (builds the scene/previousScene/characters/agentMemory body). Controller `generateFrame` (draft/final,
+  reprompt uses the current draft as base + bumps history) persists the URL + status onto the scene;
+  `toggleSceneApproval` flips the gate. Each scene card gains Draft/Redraft + Final-frame buttons, a
+  Reprompt dialog, an inline 16:9 frame preview, and an Approve toggle (enabled once a frame exists).
+  Scene characters are matched from the vault by `characterIds` and passed as reference sheets. 52 app
+  tests green (draft/final persistence, reprompt-as-base + history, previous-scene forwarding, provider
+  failure, approval toggle). analyze + format clean.
+- **2026-12-11 (15)** — Phase 3 **scenes client** (Flutter): the AI director surfaced in the app. New
+  `Scene` + `ProjectMemory` domain entities and `SceneRepository` / `SceneRecommendationRepository`
+  ports; a rules-compat `SceneDto` (every `isValidScene` hasAll key, null-for-optional strings, server
+  timestamps — a test caught the missing `clip16x9Url`/`clip9x16Url` required keys); `FirestoreSceneRepository`
+  (live `watchScenes`, atomic `replaceScenes` batch); `ApiSceneRecommendationRepository` →
+  `recommend_scenes`. Controller `recommendScenes(project)` plans → stamps owner/project id → persists →
+  syncs `sceneCount`. Project detail page gains a live scene timeline + "Recommend scenes" button. 47 app
+  tests green (recommend action + DTO rules-compat). Director-memory persistence + per-scene frame/approval
+  UI are the next slice.
+- **2026-12-11 (14)** — Phase 3 **generate-frame** (backend): scene starting-keyframe generator. Draft
+  (cheap: lite 2 / pro 3 / nano 4 credits, 1K) + final (model+size: e.g. pro 2K = 7) tiers via the
+  ImageGenerationPort (extended with multimodal `reference_images`). Assembles up to 5 reference images —
+  current frame (reprompt base), up to 4 locked character sheets, previous-scene keyframe — with the
+  matching reference notes, plus worldBible/singer/camera/reprompt prompt lines (ported verbatim).
+  select_frame_model/select_frame_size/frame_credits helpers. GenerateFrameUseCase + handler +
+  generate_frame function + container wiring. 87 pytest green (10 new). ruff + mypy clean. (ffmpeg 640px
+  draft compaction + live keys deferred.)
+- **2026-12-11 (13)** — Phase 3 **recommend-scenes** (backend): the AI director. Scene domain
+  (SectionType/LipSyncIntensity enums, RawScene, ScenePlan mirroring firestore.rules isValidScene,
+  ProjectMemory, SceneRecommendationResult). SceneDirectorPort + Gemini structured-output adapter
+  (16k tokens, JSON schema; attaches audio inline when transcript < 30 chars via MediaFetchPort) + fake.
+  Pure, verbatim-ported normalization: contiguous 0..totalDuration partition, duration clamp (15s, or
+  10s when extendPreviousScene), section/lip-sync/singer resolution, offscreen-singer clearing, chorus
+  reuse (songs only), last-scene gap close; + resolve_total_duration/suggested_scene_count/planner
+  (hydrogen default, neon on request) + ProjectMemory seeding. Bills agent_credits(planner,'all')
+  (hydrogen 2 / neon 4). Handler + recommend_scenes function + container wiring. 77 pytest green (18 new),
+  ruff + mypy clean. (Live keys deferred.)
+- **2026-12-11 (12)** — Security: **storage.rules per-owner isolation**. Replaced the Phase-0
+  authenticated-only baseline with default-deny + ownership isolation for client audio uploads
+  (`audio/{uid}/**`) + upload hygiene (audio/* MIME, <50 MB). Generated media (Admin SDK, public URL)
+  is unaffected; the allowlist stays in firestore.rules (Storage rules can't read Firestore). Added
+  10 adversarial storage-rules tests (default-deny, isolation on read/write/delete, MIME + path hygiene)
+  and a `test:emulator:storage` script. Emulator run deferred (Java 21).
+- **2026-12-11 (11)** — Phase 2 **transcribe / song / voice-over** (client): project detail page gains
+  "Transcribe audio" (when audio attached -> persists transcriptText), "Generate song" (from lyrics ->
+  attaches AudioAsset) and "Voice-over" (from script -> attaches AudioAsset). New domain ports
+  TranscriptionRepository (+ GeneratedTranscript) and AudioGenerationRepository (+ GeneratedAudioAsset);
+  Api{Transcription,AudioGeneration}Repository adapters; providers; controller.transcribe / generateSong /
+  generateVoiceover (guard clauses: audio / lyrics / script required). 37 Flutter green (6 new). analyze clean.
+  Phase 2 AI capabilities now wired end to end (live keys/emulator deferred).
+- **2026-12-11 (10)** — Phase 2 **audio upload** (client): project detail page gains an audio card.
+  File picker (file_picker) -> upload bytes to Firebase Storage (`audio/{ownerId}/{projectId}/{file}`)
+  -> probe via `audio_probe` (best-effort; attaches with durationSec 0 if ffprobe unavailable) ->
+  AudioAsset persisted onto the project. New domain ports AudioUploader + AudioProbeRepository (+ AudioMetadata),
+  FirebaseAudioUploader + ApiAudioProbeRepository adapters, providers, controller.uploadAudio. Added
+  firebase_storage ^14 + file_picker ^8. 31 Flutter green (4 new). analyze clean. (storage.rules per-owner
+  tightening + ffprobe live deferred.)
+- **2026-12-11 (9)** — Phase 2 **client slice**: project detail page. Tapping a project card opens
+  `/projects/:id`; "Song lyrics" / "Story script" buttons call `generate_script` via
+  ApiScriptGenerationRepository and persist the draft onto `project.scriptText`. New domain port
+  ScriptGenerationRepository (+ GeneratedScript / ScriptCastMember), provider, controller.generateScript,
+  go_router route. 27 Flutter tests green (2 new: persist-on-success, failure-writes-nothing), analyze clean.
+- **2026-12-11 (8)** — Phase 2 **audio backend** complete: audio_probe (MediaFetch→ffprobe metadata;
+  client uploads to Storage direct), generate_song (Lyria: clip-preview 6 / pro-preview 12 credits,
+  streaming adapter), generate_voiceover (TTS: lite 2 / multi 4 credits, voice allowlist Kore/Puck/Zephyr/
+  Charon/Fenrir). New ports: AudioProbe, AudioStorage, MusicGeneration, Voiceover + StoredAudioResult/
+  AudioMetadata/GeneratedAudio domain. Gemini Lyria + TTS adapters, GcsAudioStorage, ffprobe adapter,
+  in-memory fakes. 3 functions wired. 59 pytest green, ruff + mypy clean. (ffprobe + live model keys deferred.)
+- **2026-12-11 (7)** — Phase 2 **generate-script** (backend): Script domain (ScriptDocType lyric/
+  storyscript, ScriptResult); GenerateScriptUseCase with pure, unit-tested prompt building (lyric vs
+  storyscript templates ported verbatim, cast list w/ styleDna cap, user notes) + fence cleaning + agent-
+  model credit billing (flash-lite 1 / hydrogen 2 / neon 4). TextGenerationPort + Gemini text adapter +
+  fake. Agent-model catalog (select_agent_model, agent_credits) added to models. generate_script function
+  wired. 43 pytest green, ruff + mypy clean.
+- **2026-12-11 (6)** — Phase 2 **transcribe-song** (backend): Transcript domain (RawSegment/
+  RawTranscription → normalized TranscriptSegment/TranscriptResult); TranscribeSongUseCase with pure,
+  unit-tested segment normalization (contiguous, clamped, 0..total) + mm:ss transcript formatting + 2-credit
+  ledger. MediaFetchPort + TranscriptionPort; two-step Gemini adapter (gemini-3.5-transcribe + gemini-4-
+  hydrogen w/ JSON schema), GcsMediaFetch (http + gs://), in-memory fakes. transcribe_song function wired.
+  33 pytest green, ruff + mypy clean.
+- **2026-12-11 (5)** — Phase 2 **Projects CRUD** (client): shared domain Project + Deliverables + AudioAsset
+  value objects and ProjectRepository port (mirrors isValidProject); Firestore-direct repo + DTO (full
+  create shape, update-key discipline, optional-enum omission so null never fails an enum rule), providers
+  (+newProjectId, projectProvider family), Project Studio page (list/create/delete, entry-method toggle)
+  as the new landing route; added NotFoundFailure to core. 25 Flutter tests green, analyze clean.
+- **2026-12-11 (4)** — Phase 1 **backend** done: server authorize gate (TokenVerifier + Allowlist ports →
+  AuthorizeRequestUseCase; verify ID token + invite-only allowlist, admin short-circuit) and
+  `characters_generate` function (ImageGeneration/ImageStorage/Ledger ports; ported legacy prompt +
+  model/size selection + credit math at 0.015/credit; Gemini image adapter, GCS storage, Firestore
+  append-only ledger). Admin allowlist management (`admin_allowlist` function, ManageAllowlistUseCase,
+  admin-gated) with validation + admin-immutability. Dirty-Dozen rules suite authored (12 adversarial
+  cases, infra/firebase/test) — emulator run deferred (Java 21 blocker). 24 pytest green, ruff + mypy clean.
+- **2026-12-11 (3)** — Phase 1 **client** done: shared domain for auth/allowlist/characters (entities + ports);
+  Google sign-in (firebase_auth + google_sign_in) + allowlist gate (Firestore self-check) + router guard;
+  Character Vault (Firestore-direct CRUD + API-backed AI generation repo) with list/create/delete UI. Added
+  dio auth-token interceptor + POST. 15 Flutter tests green, analyze clean. Also captured the owner's
+  creative-intelligence requests in docs/FEATURE_BACKLOG.md. Backend authorize gate + generation function next.
+- **2026-12-11 (2)** — Phase 0 **complete**: scaffolded Dart workspace (app + `tonecraft_core` +
+  `tonecraft_domain`) and Python Functions backend (clean layers, ports, registry, container, Gemini client
+  stub). Built the `/status` reference vertical slice end‑to‑end. Flutter: analyze clean, 3 tests pass.
+  Functions: ruff + mypy clean, 4 tests pass. Added `firebase.json`/emulator config, `storage.rules`,
+  `.env.example`, `.gitignore`, root README. Emulator run deferred (Java 21+ / firebase-tools version).
+- **2026-12-11 (1)** — Phase 0 kickoff: explored legacy app; created branch; reorganized legacy/infra; wrote
+  planning docs (requirements, architecture, migration, 6 ADRs, AI adapters, API contract, agentic workflow);
+  authored `CLAUDE.md`, 7 agents, skills, and this progress memory.
+
+## How the orchestrator uses this file
+1. Read **Current phase / focus / next up / blockers** + the capability matrix.
+2. Pick the next `⬜`/`🟡` capability from the current phase in `MIGRATION_PLAN.md` order.
+3. Delegate per `AGENTIC_WORKFLOW.md` (porter → backend/adapter → flutter → guardian/auditor).
+4. On completion, update the matrix cells, check the phase checklist, append a changelog line, and bump the
+   header fields. Never let this file drift from reality.

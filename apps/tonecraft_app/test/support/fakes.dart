@@ -1,0 +1,597 @@
+import 'dart:typed_data';
+
+import 'package:tonecraft_core/tonecraft_core.dart';
+import 'package:tonecraft_domain/tonecraft_domain.dart';
+
+/// In-memory [AuthRepository] for tests.
+class FakeAuthRepository implements AuthRepository {
+  FakeAuthRepository({this.user, this.signInResult});
+
+  AuthUser? user;
+  Result<AuthUser>? signInResult;
+
+  @override
+  Stream<AuthUser?> authStateChanges() => Stream.value(user);
+
+  @override
+  AuthUser? get currentUser => user;
+
+  @override
+  Future<Result<AuthUser>> signInWithGoogle() async {
+    final result =
+        signInResult ?? const Result.err(AuthFailure('no result configured'));
+    if (result case Ok<AuthUser>(:final value)) user = value;
+    return result;
+  }
+
+  @override
+  Future<Result<void>> signOut() async {
+    user = null;
+    return const Result.ok(null);
+  }
+
+  @override
+  Future<Result<String>> idToken({bool forceRefresh = false}) async =>
+      const Result.ok('fake-token');
+}
+
+/// In-memory [CharacterRepository] that records writes.
+class FakeCharacterRepository implements CharacterRepository {
+  final List<Character> created = [];
+  final List<Character> updated = [];
+  final List<String> deleted = [];
+  Result<Character>? updateResult;
+
+  @override
+  Future<Result<Character>> createCharacter(Character character) async {
+    created.add(character);
+    return Result.ok(character);
+  }
+
+  @override
+  Future<Result<void>> deleteCharacter(String id) async {
+    deleted.add(id);
+    return const Result.ok(null);
+  }
+
+  @override
+  Future<Result<List<Character>>> listCharacters(String ownerId) async =>
+      Result.ok(created.where((c) => c.ownerId == ownerId).toList());
+
+  @override
+  Stream<List<Character>> watchCharacters(String ownerId) =>
+      Stream.value(created.where((c) => c.ownerId == ownerId).toList());
+
+  @override
+  Future<Result<Character>> updateCharacter(Character character) async {
+    if (updateResult case final r?) return r;
+    updated.add(character);
+    return Result.ok(character);
+  }
+}
+
+/// In-memory [ProjectRepository] that records writes.
+class FakeProjectRepository implements ProjectRepository {
+  final List<Project> created = [];
+  final List<Project> updated = [];
+  final List<String> deleted = [];
+
+  @override
+  Future<Result<Project>> createProject(Project project) async {
+    created.add(project);
+    return Result.ok(project);
+  }
+
+  @override
+  Future<Result<Project>> updateProject(Project project) async {
+    updated.add(project);
+    return Result.ok(project);
+  }
+
+  @override
+  Future<Result<void>> deleteProject(String id) async {
+    deleted.add(id);
+    return const Result.ok(null);
+  }
+
+  @override
+  Future<Result<Project>> getProject(String id) async {
+    for (final p in created) {
+      if (p.id == id) return Result.ok(p);
+    }
+    return const Result.err(NotFoundFailure('not found'));
+  }
+
+  @override
+  Future<Result<List<Project>>> listProjects(String ownerId) async =>
+      Result.ok(created.where((p) => p.ownerId == ownerId).toList());
+
+  @override
+  Stream<List<Project>> watchProjects(String ownerId) =>
+      Stream.value(created.where((p) => p.ownerId == ownerId).toList());
+}
+
+/// In-memory [ScriptGenerationRepository] for tests.
+class FakeScriptGenerationRepository implements ScriptGenerationRepository {
+  FakeScriptGenerationRepository({this.result});
+
+  Result<GeneratedScript>? result;
+  final List<String> docTypes = [];
+  String? lastProjectId;
+
+  @override
+  Future<Result<GeneratedScript>> generate({
+    required String docType,
+    required String title,
+    required String concept,
+    required String visualStyle,
+    required String targetAge,
+    String vocalMode = 'mixed',
+    String? agentModel,
+    String? userNotes,
+    String? projectId,
+    List<ScriptCastMember> cast = const [],
+  }) async {
+    docTypes.add(docType);
+    lastProjectId = projectId;
+    return result ??
+        Result.ok(
+          GeneratedScript(
+            scriptText: 'Twinkle twinkle little star ($docType)',
+            docType: docType,
+            modelUsed: 'gemini-fake',
+            creditsUsed: 1,
+          ),
+        );
+  }
+}
+
+/// In-memory [AudioUploader] that records uploads and returns a fake URL.
+class FakeAudioUploader implements AudioUploader {
+  FakeAudioUploader({this.result});
+
+  Result<String>? result;
+  final List<String> uploadedPaths = [];
+  Uint8List? lastBytes;
+
+  @override
+  Future<Result<String>> upload({
+    required Uint8List bytes,
+    required String ownerId,
+    required String projectId,
+    required String filename,
+    required String contentType,
+  }) async {
+    lastBytes = bytes;
+    uploadedPaths.add('audio/$ownerId/$projectId/$filename');
+    return result ?? Result.ok('https://fake.store/$projectId/$filename');
+  }
+}
+
+/// In-memory [AudioProbeRepository].
+class FakeAudioProbeRepository implements AudioProbeRepository {
+  FakeAudioProbeRepository({this.result});
+
+  Result<AudioMetadata>? result;
+
+  @override
+  Future<Result<AudioMetadata>> probe({
+    required String url,
+    String? mimeType,
+  }) async {
+    return result ??
+        Result.ok(
+          AudioMetadata(
+            durationSec: 42,
+            mimeType: mimeType ?? 'audio/mpeg',
+            sampleRate: 44100,
+            channels: 2,
+          ),
+        );
+  }
+}
+
+/// In-memory [TranscriptionRepository].
+class FakeTranscriptionRepository implements TranscriptionRepository {
+  FakeTranscriptionRepository({this.result});
+
+  Result<GeneratedTranscript>? result;
+  AudioAsset? lastAudio;
+
+  @override
+  Future<Result<GeneratedTranscript>> transcribe({
+    required AudioAsset audio,
+    String? projectId,
+    String? title,
+  }) async {
+    lastAudio = audio;
+    return result ??
+        Result.ok(
+          const GeneratedTranscript(
+            transcriptText: 'Twinkle twinkle little star',
+            modelUsed: 'gemini-fake',
+            creditsUsed: 2,
+          ),
+        );
+  }
+}
+
+/// In-memory [AudioGenerationRepository].
+class FakeAudioGenerationRepository implements AudioGenerationRepository {
+  FakeAudioGenerationRepository({this.songResult, this.voiceoverResult});
+
+  Result<GeneratedAudioAsset>? songResult;
+  Result<GeneratedAudioAsset>? voiceoverResult;
+  final List<String> calls = [];
+
+  @override
+  Future<Result<GeneratedAudioAsset>> generateSong({
+    required String lyrics,
+    String songLength = 'clip',
+    String style = '',
+    String? projectId,
+    String? title,
+  }) async {
+    calls.add('song:$songLength');
+    return songResult ??
+        const Result.ok(
+          GeneratedAudioAsset(
+            url: 'https://fake.store/song.mp3',
+            mimeType: 'audio/mpeg',
+            durationSec: 30,
+            modelUsed: 'lyria-3-clip-preview',
+            creditsUsed: 6,
+          ),
+        );
+  }
+
+  @override
+  Future<Result<GeneratedAudioAsset>> generateVoiceover({
+    required String scriptText,
+    String voiceName = 'Kore',
+    bool multiSpeaker = false,
+    String? projectId,
+    String? title,
+  }) async {
+    calls.add('voiceover:$voiceName');
+    return voiceoverResult ??
+        const Result.ok(
+          GeneratedAudioAsset(
+            url: 'https://fake.store/voice.wav',
+            mimeType: 'audio/wav',
+            durationSec: 12,
+            modelUsed: 'gemini-3.8-flash-lite-tts',
+            creditsUsed: 2,
+          ),
+        );
+  }
+}
+
+/// In-memory [SceneRepository] that records the timeline writes.
+class FakeSceneRepository implements SceneRepository {
+  Result<void>? replaceResult;
+  final List<List<Scene>> replaced = [];
+  final List<Scene> updated = [];
+
+  @override
+  Stream<List<Scene>> watchScenes(String projectId, String ownerId) =>
+      Stream.value(replaced.isEmpty ? const [] : replaced.last);
+
+  @override
+  Future<Result<void>> replaceScenes(
+    String projectId,
+    String ownerId,
+    List<Scene> scenes,
+  ) async {
+    if (replaceResult case Err<void>(:final failure)) {
+      return Result.err(failure);
+    }
+    replaced.add(scenes);
+    return const Result.ok(null);
+  }
+
+  @override
+  Future<Result<Scene>> updateScene(Scene scene) async {
+    updated.add(scene);
+    return Result.ok(scene);
+  }
+}
+
+/// In-memory [SceneRecommendationRepository].
+class FakeSceneRecommendationRepository
+    implements SceneRecommendationRepository {
+  FakeSceneRecommendationRepository({this.result});
+
+  Result<SceneRecommendation>? result;
+  String? lastProjectId;
+  String? lastProductionFlow;
+
+  @override
+  Future<Result<SceneRecommendation>> recommend({
+    required String projectId,
+    required String productionFlow,
+    required String audioUrl,
+    required String audioMimeType,
+    required double audioDurationSec,
+    String scriptText = '',
+    String transcriptText = '',
+    String concept = '',
+    String visualStyle = '3D Stop-Motion Felt Storybook',
+    String targetAge = 'Toddlers 2–5 yrs',
+    String vocalMode = 'mixed',
+    String title = 'ToneCraft Video',
+    List<String> castCharacterIds = const [],
+    String? agentModel,
+  }) async {
+    lastProjectId = projectId;
+    lastProductionFlow = productionFlow;
+    return result ??
+        Result.ok(
+          SceneRecommendation(
+            scenes: [
+              fakeScene(id: 'scene_1', index: 0),
+              fakeScene(id: 'scene_2', index: 1),
+            ],
+            memory: const ProjectMemory(
+              worldBible: 'A felt storybook world.',
+              characterContinuity: '',
+              storyArcSummary: '',
+            ),
+            modelUsed: 'gemini-4-hydrogen',
+            creditsUsed: 2,
+          ),
+        );
+  }
+}
+
+/// In-memory [SceneDirectionRepository] (the Director Agent).
+class FakeSceneDirectionRepository implements SceneDirectionRepository {
+  FakeSceneDirectionRepository({this.result});
+
+  Result<SceneDirection>? result;
+  String? lastScope;
+  String? lastTargetSceneId;
+  String? lastCustomInstruction;
+  int lastSceneCount = 0;
+
+  @override
+  Future<Result<SceneDirection>> direct({
+    required String projectId,
+    required List<Scene> scenes,
+    required Project project,
+    List<Character> characters = const [],
+    String scope = 'all',
+    String? targetSceneId,
+    String customInstruction = '',
+    String? agentModel,
+  }) async {
+    lastScope = scope;
+    lastTargetSceneId = targetSceneId;
+    lastCustomInstruction = customInstruction;
+    lastSceneCount = scenes.length;
+    return result ??
+        Result.ok(
+          SceneDirection(
+            scenes: [
+              fakeScene(id: 'scene_1', index: 0),
+              fakeScene(id: 'scene_2', index: 1, title: 'Directed Chorus'),
+            ],
+            memory: const ProjectMemory(
+              worldBible: 'A directed felt world.',
+              characterContinuity: '',
+              storyArcSummary: '',
+              version: 2,
+            ),
+            agentNotes: 'Directed all scenes.',
+            modelUsed: 'gemini-3.5-flash-lite',
+            creditsUsed: 1,
+          ),
+        );
+  }
+}
+
+/// In-memory [FrameGenerationRepository].
+class FakeFrameGenerationRepository implements FrameGenerationRepository {
+  FakeFrameGenerationRepository({this.result});
+
+  Result<GeneratedFrame>? result;
+  final List<String> tiers = [];
+  bool lastUseCurrentFrameAsBase = false;
+  String? lastRepromptInstruction;
+  int lastCharacterCount = 0;
+  Scene? lastPreviousScene;
+  String lastWorldBible = '';
+
+  @override
+  Future<Result<GeneratedFrame>> generate({
+    required String tier,
+    required Scene scene,
+    required String aspectRatio,
+    required String visualStyle,
+    required String projectTitle,
+    required String projectId,
+    Scene? previousScene,
+    String worldBible = '',
+    List<Character> characters = const [],
+    String? imageModel,
+    String? imageSize,
+    String? repromptInstruction,
+    bool useCurrentFrameAsBase = false,
+  }) async {
+    tiers.add(tier);
+    lastUseCurrentFrameAsBase = useCurrentFrameAsBase;
+    lastRepromptInstruction = repromptInstruction;
+    lastCharacterCount = characters.length;
+    lastPreviousScene = previousScene;
+    lastWorldBible = worldBible;
+    return result ??
+        Result.ok(
+          GeneratedFrame(
+            frameUrl: 'https://fake.store/${scene.id}_$tier.png',
+            tier: tier,
+            modelUsed: 'gemini-fake-image',
+            imageSize: tier == 'final' ? '2K' : '640px low-res',
+            creditsUsed: tier == 'final' ? 7 : 2,
+          ),
+        );
+  }
+}
+
+/// In-memory [VideoGenerationRepository].
+class FakeVideoGenerationRepository implements VideoGenerationRepository {
+  FakeVideoGenerationRepository({this.result});
+
+  Result<GeneratedSceneVideo>? result;
+  final List<String> aspectRatios = [];
+  Scene? lastPreviousScene;
+  String lastWorldBible = '';
+  String? lastResolution;
+  String? lastVideoModel;
+  int lastCharacterCount = 0;
+
+  @override
+  Future<Result<GeneratedSceneVideo>> generate({
+    required Scene scene,
+    required String aspectRatio,
+    required String visualStyle,
+    required String projectTitle,
+    required String projectId,
+    Scene? previousScene,
+    String worldBible = '',
+    List<Character> characters = const [],
+    String? videoModel,
+    String? resolution,
+  }) async {
+    aspectRatios.add(aspectRatio);
+    lastPreviousScene = previousScene;
+    lastWorldBible = worldBible;
+    lastResolution = resolution;
+    lastVideoModel = videoModel;
+    lastCharacterCount = characters.length;
+    final tall = aspectRatio == '9:16';
+    return result ??
+        Result.ok(
+          GeneratedSceneVideo(
+            clipUrl:
+                'https://fake.store/${scene.id}_${tall ? "9x16" : "16x9"}'
+                '.mp4',
+            interactionId: 'int_${scene.id}_${tall ? "tall" : "wide"}',
+            extendedFromPrevious: previousScene != null,
+            creditsUsed: 32,
+            durationSec: 8,
+            modelUsed: 'gemini-omni-1.2-flash',
+            resolutionUsed: resolution ?? '720p',
+          ),
+        );
+  }
+}
+
+/// In-memory [AssemblyRepository].
+class FakeAssemblyRepository implements AssemblyRepository {
+  FakeAssemblyRepository({this.result});
+
+  Result<AssembledVideo>? result;
+  final List<String> formats = [];
+  int lastSceneCount = 0;
+  int lastCharacterCount = 0;
+  bool lastBurnSubtitles = false;
+  bool lastUpscale1080p = false;
+  bool lastAllowAnimaticFallback = false;
+  String? lastShortsMode;
+  String? lastAudioUrl;
+
+  @override
+  Future<Result<AssembledVideo>> assemble({
+    required String projectId,
+    required String projectTitle,
+    required String audioUrl,
+    required String aspectRatio,
+    required List<Scene> scenes,
+    List<Character> characters = const [],
+    bool burnSubtitles = false,
+    bool upscale1080p = false,
+    bool allowAnimaticFallback = false,
+    String shortsMode = 'reframe_highlights',
+  }) async {
+    formats.add(aspectRatio);
+    lastSceneCount = scenes.length;
+    lastCharacterCount = characters.length;
+    lastBurnSubtitles = burnSubtitles;
+    lastUpscale1080p = upscale1080p;
+    lastAllowAnimaticFallback = allowAnimaticFallback;
+    lastShortsMode = shortsMode;
+    lastAudioUrl = audioUrl;
+    final tall = aspectRatio == '9:16';
+    return result ??
+        Result.ok(
+          AssembledVideo(
+            format: aspectRatio,
+            mode: tall
+                ? 'Native 9:16 AI Shorts Master'
+                : '16:9 YouTube Long Master',
+            url:
+                'https://fake.store/outputs/${tall ? "short9x16" : "long16x9"}.mp4',
+            filename: '${tall ? "short9x16" : "long16x9"}.mp4',
+            durationSec: 24,
+            sceneCount: scenes.length,
+            renderedAt: '2026-12-11T00:00:00Z',
+            isAnimaticPreview: allowAnimaticFallback,
+          ),
+        );
+  }
+}
+
+/// In-memory [LedgerRepository].
+class FakeLedgerRepository implements LedgerRepository {
+  FakeLedgerRepository({this.entries = const []});
+
+  final List<CreditLedgerEntry> entries;
+  String? lastOwnerId;
+  String? lastProjectId;
+
+  @override
+  Stream<List<CreditLedgerEntry>> watchLedger(
+    String ownerId, {
+    String? projectId,
+  }) {
+    lastOwnerId = ownerId;
+    lastProjectId = projectId;
+    final filtered = entries
+        .where(
+          (e) =>
+              e.ownerId == ownerId &&
+              (projectId == null || e.projectId == projectId),
+        )
+        .toList();
+    return Stream.value(filtered);
+  }
+}
+
+/// A planning-only scene (no ownerId/projectId — as the director returns it).
+Scene fakeScene({required String id, required int index, String? title}) =>
+    Scene(
+      id: id,
+      projectId: '',
+      ownerId: '',
+      index: index,
+      title: title ?? 'Scene ${index + 1}',
+      startSec: index * 8,
+      endSec: index * 8 + 8,
+      durationSec: 8,
+      lyrics: 'la la la',
+      sectionType: 'Verse',
+      characterIds: const [],
+      lipSyncIntensity: 'full_singing',
+      visualPrompt: 'A cozy felt scene.',
+      cameraMotion: 'slow push in',
+      isRecommendedShort: false,
+      shortReason: '',
+      includeInShort: false,
+    );
+
+const tUser = AuthUser(
+  uid: 'uid-1',
+  email: 'creator@example.com',
+  emailVerified: true,
+  displayName: 'Creator',
+);

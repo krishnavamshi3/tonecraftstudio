@@ -1,0 +1,749 @@
+import 'dart:async';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:tonecraft_core/tonecraft_core.dart';
+import 'package:tonecraft_domain/tonecraft_domain.dart';
+
+import '../../../core/di/core_providers.dart';
+import '../../auth/presentation/auth_providers.dart';
+import '../data/api_assembly_repository.dart';
+import '../data/api_audio_generation_repository.dart';
+import '../data/api_audio_probe_repository.dart';
+import '../data/api_frame_generation_repository.dart';
+import '../data/api_scene_direction_repository.dart';
+import '../data/api_scene_recommendation_repository.dart';
+import '../data/api_script_generation_repository.dart';
+import '../data/api_transcription_repository.dart';
+import '../data/api_video_generation_repository.dart';
+import '../data/firebase_audio_uploader.dart';
+import '../data/firestore_ledger_repository.dart';
+import '../data/firestore_project_repository.dart';
+import '../data/firestore_scene_repository.dart';
+
+const _kDefaultVisualStyle = '3D Stop-Motion Felt Storybook';
+const _kDefaultTargetAge = 'Toddlers 2–5 yrs';
+
+final projectRepositoryProvider = Provider<ProjectRepository>((ref) {
+  return FirestoreProjectRepository(FirebaseFirestore.instance);
+});
+
+final scriptGenerationRepositoryProvider = Provider<ScriptGenerationRepository>(
+  (ref) {
+    return ApiScriptGenerationRepository(ref.watch(apiClientProvider));
+  },
+);
+
+final audioUploaderProvider = Provider<AudioUploader>((ref) {
+  return FirebaseAudioUploader(FirebaseStorage.instance);
+});
+
+final audioProbeRepositoryProvider = Provider<AudioProbeRepository>((ref) {
+  return ApiAudioProbeRepository(ref.watch(apiClientProvider));
+});
+
+final transcriptionRepositoryProvider = Provider<TranscriptionRepository>((
+  ref,
+) {
+  return ApiTranscriptionRepository(ref.watch(apiClientProvider));
+});
+
+final audioGenerationRepositoryProvider = Provider<AudioGenerationRepository>((
+  ref,
+) {
+  return ApiAudioGenerationRepository(ref.watch(apiClientProvider));
+});
+
+final sceneRepositoryProvider = Provider<SceneRepository>((ref) {
+  return FirestoreSceneRepository(FirebaseFirestore.instance);
+});
+
+final sceneRecommendationRepositoryProvider =
+    Provider<SceneRecommendationRepository>((ref) {
+      return ApiSceneRecommendationRepository(ref.watch(apiClientProvider));
+    });
+
+final sceneDirectionRepositoryProvider = Provider<SceneDirectionRepository>((
+  ref,
+) {
+  return ApiSceneDirectionRepository(ref.watch(apiClientProvider));
+});
+
+final frameGenerationRepositoryProvider = Provider<FrameGenerationRepository>((
+  ref,
+) {
+  return ApiFrameGenerationRepository(ref.watch(apiClientProvider));
+});
+
+final videoGenerationRepositoryProvider = Provider<VideoGenerationRepository>((
+  ref,
+) {
+  return ApiVideoGenerationRepository(ref.watch(apiClientProvider));
+});
+
+final assemblyRepositoryProvider = Provider<AssemblyRepository>((ref) {
+  return ApiAssemblyRepository(ref.watch(apiClientProvider));
+});
+
+final ledgerRepositoryProvider = Provider<LedgerRepository>((ref) {
+  return FirestoreLedgerRepository(FirebaseFirestore.instance);
+});
+
+/// Live credit-ledger entries for one project (owner-scoped), newest first.
+final projectLedgerStreamProvider = StreamProvider.autoDispose
+    .family<List<CreditLedgerEntry>, String>((ref, projectId) {
+      final uid = ref.watch(authStateProvider).valueOrNull?.uid;
+      if (uid == null) return Stream.value(const []);
+      return ref
+          .watch(ledgerRepositoryProvider)
+          .watchLedger(uid, projectId: projectId);
+    });
+
+/// Live scene timeline for a project, ordered by index.
+final scenesStreamProvider = StreamProvider.autoDispose
+    .family<List<Scene>, String>((ref, projectId) {
+      final uid = ref.watch(authStateProvider).valueOrNull?.uid;
+      if (uid == null) return Stream.value(const []);
+      return ref.watch(sceneRepositoryProvider).watchScenes(projectId, uid);
+    });
+
+/// Live list of the signed-in owner's projects, newest first.
+final projectsStreamProvider = StreamProvider.autoDispose<List<Project>>((ref) {
+  final uid = ref.watch(authStateProvider).valueOrNull?.uid;
+  if (uid == null) return Stream.value(const []);
+  return ref.watch(projectRepositoryProvider).watchProjects(uid);
+});
+
+/// A single project by id (one-shot).
+final projectProvider = FutureProvider.autoDispose.family<Project, String>((
+  ref,
+  id,
+) async {
+  final result = await ref.watch(projectRepositoryProvider).getProject(id);
+  return switch (result) {
+    Ok<Project>(:final value) => value,
+    Err<Project>(:final failure) => throw failure,
+  };
+});
+
+/// Generate a URL-safe project id (matches firestore.rules `isValidId`).
+String newProjectId() {
+  final rand = Random.secure();
+  final hex = List.generate(
+    5,
+    (_) => rand.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
+  return 'proj_$hex';
+}
+
+/// Generate a URL-safe audio asset id.
+String newAudioId() {
+  final rand = Random.secure();
+  final hex = List.generate(
+    5,
+    (_) => rand.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
+  return 'audio_$hex';
+}
+
+String _extForMime(String mimeType) {
+  if (mimeType.contains('wav')) return 'wav';
+  if (mimeType.contains('ogg')) return 'ogg';
+  if (mimeType.contains('mp4') || mimeType.contains('m4a')) return 'm4a';
+  return 'mp3';
+}
+
+/// Create / update / delete actions for the Project Studio.
+class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
+  @override
+  FutureOr<void> build() {}
+
+  ProjectRepository get _repo => ref.read(projectRepositoryProvider);
+  ScriptGenerationRepository get _scriptGen =>
+      ref.read(scriptGenerationRepositoryProvider);
+  AudioUploader get _audioUploader => ref.read(audioUploaderProvider);
+  AudioProbeRepository get _audioProbe =>
+      ref.read(audioProbeRepositoryProvider);
+  TranscriptionRepository get _transcription =>
+      ref.read(transcriptionRepositoryProvider);
+  AudioGenerationRepository get _audioGen =>
+      ref.read(audioGenerationRepositoryProvider);
+  SceneRepository get _scenes => ref.read(sceneRepositoryProvider);
+  SceneRecommendationRepository get _sceneRec =>
+      ref.read(sceneRecommendationRepositoryProvider);
+  SceneDirectionRepository get _sceneDirection =>
+      ref.read(sceneDirectionRepositoryProvider);
+  FrameGenerationRepository get _frameGen =>
+      ref.read(frameGenerationRepositoryProvider);
+  VideoGenerationRepository get _videoGen =>
+      ref.read(videoGenerationRepositoryProvider);
+  AssemblyRepository get _assembly => ref.read(assemblyRepositoryProvider);
+
+  /// Create a new project from the minimum a creator supplies; the rest falls
+  /// back to studio defaults (matching the legacy POST /api/projects shape).
+  Future<Result<Project>> create({
+    required String title,
+    String concept = '',
+    String? visualStyle,
+    String? targetAge,
+    EntryMethod? entryMethod,
+    ProductionFlow? productionFlow,
+  }) async {
+    final uid = ref.read(authStateProvider).valueOrNull?.uid;
+    if (uid == null) {
+      return const Result.err(AuthFailure('You must be signed in.'));
+    }
+    final now = DateTime.now();
+    final project = Project(
+      id: newProjectId(),
+      ownerId: uid,
+      title: title.trim().isEmpty ? 'Untitled Nursery Rhyme' : title.trim(),
+      concept: concept.trim(),
+      visualStyle: (visualStyle ?? _kDefaultVisualStyle).trim(),
+      targetAge: (targetAge ?? _kDefaultTargetAge).trim(),
+      entryMethod: entryMethod,
+      productionFlow: productionFlow,
+      castCharacterIds: const [],
+      deliverables: const Deliverables(),
+      approvedForGeneration: false,
+      sceneCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    );
+    return _withState(() => _repo.createProject(project));
+  }
+
+  Future<Result<Project>> save(Project project) {
+    return _withState(() => _repo.updateProject(project));
+  }
+
+  /// Generate song lyrics / a story script for [project] via the Studio API,
+  /// then persist the draft onto the project's `scriptText`.
+  Future<Result<Project>> generateScript({
+    required Project project,
+    required String docType,
+    String? userNotes,
+    List<ScriptCastMember> cast = const [],
+  }) async {
+    return _withState(() async {
+      final draft = await _scriptGen.generate(
+        docType: docType,
+        title: project.title,
+        concept: project.concept,
+        visualStyle: project.visualStyle,
+        targetAge: project.targetAge,
+        vocalMode: project.vocalMode?.wire ?? 'mixed',
+        userNotes: userNotes,
+        projectId: project.id,
+        cast: cast,
+      );
+      return switch (draft) {
+        Ok<GeneratedScript>(:final value) => await _repo.updateProject(
+          project.copyWith(scriptText: value.scriptText),
+        ),
+        Err<GeneratedScript>(:final failure) => Result.err(failure),
+      };
+    });
+  }
+
+  /// Upload a picked audio file to Storage, probe its metadata (best-effort),
+  /// and attach the resulting [AudioAsset] to [project].
+  Future<Result<Project>> uploadAudio({
+    required Project project,
+    required Uint8List bytes,
+    required String originalName,
+    required String mimeType,
+  }) async {
+    return _withState(() async {
+      final audioId = newAudioId();
+      final filename = '$audioId.${_extForMime(mimeType)}';
+
+      final uploaded = await _audioUploader.upload(
+        bytes: bytes,
+        ownerId: project.ownerId,
+        projectId: project.id,
+        filename: filename,
+        contentType: mimeType,
+      );
+
+      return switch (uploaded) {
+        Err<String>(:final failure) => Result.err(failure),
+        Ok<String>(:final value) => await _attachAudio(
+          project: project,
+          audioId: audioId,
+          filename: filename,
+          originalName: originalName,
+          url: value,
+          mimeType: mimeType,
+        ),
+      };
+    });
+  }
+
+  Future<Result<Project>> _attachAudio({
+    required Project project,
+    required String audioId,
+    required String filename,
+    required String originalName,
+    required String url,
+    required String mimeType,
+  }) async {
+    // Probe is best-effort: if ffprobe is unavailable the asset still attaches
+    // (durationSec 0 until a later probe fills it in).
+    final probed = await _audioProbe.probe(url: url, mimeType: mimeType);
+    final meta = switch (probed) {
+      Ok<AudioMetadata>(:final value) => value,
+      Err<AudioMetadata>() => AudioMetadata(durationSec: 0, mimeType: mimeType),
+    };
+
+    final asset = AudioAsset(
+      id: audioId,
+      filename: filename,
+      originalName: originalName,
+      url: url,
+      durationSec: meta.durationSec,
+      mimeType: meta.mimeType,
+      sampleRate: meta.sampleRate,
+      channels: meta.channels,
+      isSample: false,
+    );
+    return _repo.updateProject(project.copyWith(audio: asset));
+  }
+
+  /// Transcribe the project's attached audio and persist `transcriptText`.
+  Future<Result<Project>> transcribe(Project project) async {
+    final audio = project.audio;
+    if (audio == null) {
+      return const Result.err(
+        ValidationFailure('Upload audio before transcribing.'),
+      );
+    }
+    return _withState(() async {
+      final result = await _transcription.transcribe(
+        audio: audio,
+        projectId: project.id,
+        title: project.title,
+      );
+      return switch (result) {
+        Ok<GeneratedTranscript>(:final value) => await _repo.updateProject(
+          project.copyWith(transcriptText: value.transcriptText),
+        ),
+        Err<GeneratedTranscript>(:final failure) => Result.err(failure),
+      };
+    });
+  }
+
+  /// Generate a song from the project's lyrics (scriptText) and attach it.
+  Future<Result<Project>> generateSong(
+    Project project, {
+    String songLength = 'clip',
+  }) async {
+    final lyrics = project.scriptText?.trim() ?? '';
+    if (lyrics.isEmpty) {
+      return const Result.err(ValidationFailure('Generate song lyrics first.'));
+    }
+    return _withState(() async {
+      final result = await _audioGen.generateSong(
+        lyrics: lyrics,
+        songLength: songLength,
+        style: project.visualStyle,
+        projectId: project.id,
+        title: project.title,
+      );
+      return _attachGeneratedAudio(
+        project,
+        result,
+        originalName: 'Generated song',
+      );
+    });
+  }
+
+  /// Generate a voice-over from the project's story script and attach it.
+  Future<Result<Project>> generateVoiceover(
+    Project project, {
+    String voiceName = 'Kore',
+    bool multiSpeaker = false,
+  }) async {
+    final script = project.scriptText?.trim() ?? '';
+    if (script.isEmpty) {
+      return const Result.err(
+        ValidationFailure('Generate a story script first.'),
+      );
+    }
+    return _withState(() async {
+      final result = await _audioGen.generateVoiceover(
+        scriptText: script,
+        voiceName: voiceName,
+        multiSpeaker: multiSpeaker,
+        projectId: project.id,
+        title: project.title,
+      );
+      return _attachGeneratedAudio(
+        project,
+        result,
+        originalName: 'Generated voice-over',
+      );
+    });
+  }
+
+  Future<Result<Project>> _attachGeneratedAudio(
+    Project project,
+    Result<GeneratedAudioAsset> result, {
+    required String originalName,
+  }) async {
+    return switch (result) {
+      Err<GeneratedAudioAsset>(:final failure) => Result.err(failure),
+      Ok<GeneratedAudioAsset>(:final value) => await _repo.updateProject(
+        project.copyWith(
+          audio: AudioAsset(
+            id: newAudioId(),
+            filename: value.url.split('/').last,
+            originalName: originalName,
+            url: value.url,
+            durationSec: value.durationSec,
+            mimeType: value.mimeType,
+            isSample: false,
+          ),
+        ),
+      ),
+    };
+  }
+
+  /// Ask the AI director to plan the scene timeline from the project's audio +
+  /// script, persist the scenes to the subcollection, and update `sceneCount`.
+  /// Director memory persistence (project.agentMemory) is a later refinement.
+  Future<Result<List<Scene>>> recommendScenes(Project project) async {
+    final uid = ref.read(authStateProvider).valueOrNull?.uid;
+    if (uid == null) {
+      return const Result.err(AuthFailure('You must be signed in.'));
+    }
+    final audio = project.audio;
+    if (audio == null || audio.url.isEmpty) {
+      return const Result.err(
+        ValidationFailure('Add audio before recommending scenes.'),
+      );
+    }
+    return _withState(() async {
+      final recommended = await _sceneRec.recommend(
+        projectId: project.id,
+        productionFlow: project.productionFlow?.wire ?? 'song_lyrics',
+        audioUrl: audio.url,
+        audioMimeType: audio.mimeType,
+        audioDurationSec: audio.durationSec,
+        scriptText: project.scriptText ?? '',
+        transcriptText: project.transcriptText ?? '',
+        concept: project.concept,
+        visualStyle: project.visualStyle,
+        targetAge: project.targetAge,
+        vocalMode: project.vocalMode?.wire ?? 'mixed',
+        title: project.title,
+        castCharacterIds: project.castCharacterIds,
+      );
+      if (recommended case Err<SceneRecommendation>(:final failure)) {
+        return Result.err(failure);
+      }
+      final rec = (recommended as Ok<SceneRecommendation>).value;
+      final scenes = rec.scenes
+          .map((s) => s.copyWith(ownerId: uid, projectId: project.id))
+          .toList(growable: false);
+
+      final saved = await _scenes.replaceScenes(project.id, uid, scenes);
+      if (saved case Err<void>(:final failure)) {
+        return Result.err(failure);
+      }
+      // Sync sceneCount + persist the director's memory onto the project, so
+      // frame generation gets world-bible continuity across sessions. The
+      // timeline stream remains the source of truth for the scenes themselves.
+      await _repo.updateProject(
+        project.copyWith(sceneCount: scenes.length, agentMemory: rec.memory),
+      );
+      return Result.ok(scenes);
+    });
+  }
+
+  /// Build a free, instant scene timeline locally (no AI, **0 credits**) from the
+  /// project's audio duration + cast, and persist it — the migrated equivalent
+  /// of the legacy "Build Local Beat-Grid Timeline". Overwrites the timeline.
+  Future<Result<List<Scene>>> buildLocalTimeline({
+    required Project project,
+    List<Character> characters = const [],
+  }) async {
+    final uid = ref.read(authStateProvider).valueOrNull?.uid;
+    if (uid == null) {
+      return const Result.err(AuthFailure('You must be signed in.'));
+    }
+    final audio = project.audio;
+    if (audio == null || audio.url.isEmpty) {
+      return const Result.err(
+        ValidationFailure(
+          'Add audio first — the beat grid chunks the track into scenes.',
+        ),
+      );
+    }
+    return _withState(() async {
+      final scenes = buildLocalBeatGrid(
+        projectId: project.id,
+        ownerId: uid,
+        durationSec: audio.durationSec,
+        concept: project.concept,
+        cast: _resolveCast(project, characters),
+        vocalMode: project.vocalMode?.wire ?? 'mixed',
+      );
+      final saved = await _scenes.replaceScenes(project.id, uid, scenes);
+      if (saved case Err<void>(:final failure)) {
+        return Result.err(failure);
+      }
+      await _repo.updateProject(project.copyWith(sceneCount: scenes.length));
+      return Result.ok(scenes);
+    });
+  }
+
+  /// Run the server-side Project Director Agent over the current timeline (the
+  /// migrated `agent-direct`). [scope] is 'all' (re-direct every scene) or
+  /// 'single' (refine only [targetSceneId]); an optional [customInstruction]
+  /// steers the pass. The Function returns the full patched timeline + a
+  /// version-bumped memory, which we persist. Costs credits (AI).
+  Future<Result<SceneDirection>> directScenes({
+    required Project project,
+    required List<Scene> scenes,
+    List<Character> characters = const [],
+    String scope = 'all',
+    String? targetSceneId,
+    String customInstruction = '',
+  }) async {
+    final uid = ref.read(authStateProvider).valueOrNull?.uid;
+    if (uid == null) {
+      return const Result.err(AuthFailure('You must be signed in.'));
+    }
+    if (scenes.isEmpty) {
+      return const Result.err(
+        ValidationFailure(
+          'Build a scene timeline before running the Director Agent.',
+        ),
+      );
+    }
+    return _withState(() async {
+      final directed = await _sceneDirection.direct(
+        projectId: project.id,
+        scenes: scenes,
+        project: project,
+        characters: characters,
+        scope: scope,
+        targetSceneId: targetSceneId,
+        customInstruction: customInstruction,
+      );
+      if (directed case Err<SceneDirection>(:final failure)) {
+        return Result.err(failure);
+      }
+      final direction = (directed as Ok<SceneDirection>).value;
+      final patched = direction.scenes
+          .map((s) => s.copyWith(ownerId: uid, projectId: project.id))
+          .toList(growable: false);
+
+      final saved = await _scenes.replaceScenes(project.id, uid, patched);
+      if (saved case Err<void>(:final failure)) {
+        return Result.err(failure);
+      }
+      await _repo.updateProject(
+        project.copyWith(
+          sceneCount: patched.length,
+          agentMemory: direction.memory,
+        ),
+      );
+      return Result.ok(direction);
+    });
+  }
+
+  /// Cast for the local grid: the project's chosen cast, or the first three
+  /// available characters as a fallback (mirrors the legacy `activeCast`).
+  List<Character> _resolveCast(Project project, List<Character> characters) {
+    if (characters.isEmpty) return const [];
+    final cast = characters
+        .where((c) => project.castCharacterIds.contains(c.id))
+        .toList();
+    return cast.isNotEmpty ? cast : characters.take(3).toList();
+  }
+
+  /// Generate a starting keyframe for [scene] (draft = cheap preview, final =
+  /// model/size-selected), then persist the URL + status onto the scene. A
+  /// [repromptInstruction] refines the existing draft and bumps the history.
+  Future<Result<Scene>> generateFrame({
+    required Scene scene,
+    required Project project,
+    required String tier,
+    Scene? previousScene,
+    List<Character> characters = const [],
+    String? repromptInstruction,
+  }) async {
+    final isFinal = tier == 'final';
+    final reprompting = repromptInstruction != null && scene.hasDraftFrame;
+    return _withState(() async {
+      final res = await _frameGen.generate(
+        tier: tier,
+        scene: scene,
+        aspectRatio: project.deliverables.generate16x9 ? '16:9' : '9:16',
+        visualStyle: project.visualStyle,
+        projectTitle: project.title,
+        projectId: project.id,
+        worldBible: project.agentMemory?.worldBible ?? '',
+        previousScene: previousScene,
+        characters: characters,
+        imageModel: project.deliverables.imageModel,
+        imageSize: project.deliverables.imageSize,
+        repromptInstruction: repromptInstruction,
+        useCurrentFrameAsBase: reprompting,
+      );
+      if (res case Err<GeneratedFrame>(:final failure)) {
+        return Result.err(failure);
+      }
+      final frame = (res as Ok<GeneratedFrame>).value;
+      final history = reprompting
+          ? scene.repromptHistoryCount + 1
+          : scene.repromptHistoryCount;
+      final updated = isFinal
+          ? scene.copyWith(
+              finalFrameUrl: frame.frameUrl,
+              finalFrameStatus: 'ready',
+              finalFrameSize: frame.imageSize,
+              repromptHistoryCount: history,
+            )
+          : scene.copyWith(
+              draftFrameUrl: frame.frameUrl,
+              draftFrameStatus: 'ready',
+              repromptHistoryCount: history,
+            );
+      return _scenes.updateScene(updated);
+    });
+  }
+
+  /// Render a per-scene video clip for the given [aspectRatio] ('16:9' or
+  /// '9:16'), then persist the clip URL + native interaction id + status onto
+  /// the scene. A continuation scene chains seamlessly from [previousScene]'s
+  /// interaction id (the server requires the previous clip to exist first).
+  Future<Result<Scene>> generateScene({
+    required Scene scene,
+    required Project project,
+    required String aspectRatio,
+    Scene? previousScene,
+    List<Character> characters = const [],
+  }) async {
+    final tall = aspectRatio == '9:16';
+    return _withState(() async {
+      final res = await _videoGen.generate(
+        scene: scene,
+        aspectRatio: aspectRatio,
+        visualStyle: project.visualStyle,
+        projectTitle: project.title,
+        projectId: project.id,
+        worldBible: project.agentMemory?.worldBible ?? '',
+        previousScene: previousScene,
+        characters: characters,
+        videoModel: project.deliverables.videoModel,
+        resolution: project.deliverables.resolution.wire,
+      );
+      if (res case Err<GeneratedSceneVideo>(:final failure)) {
+        return Result.err(failure);
+      }
+      final video = (res as Ok<GeneratedSceneVideo>).value;
+      final updated = tall
+          ? scene.copyWith(
+              clip9x16Url: video.clipUrl,
+              videoInteractionId9x16: video.interactionId,
+              status9x16: 'ready',
+            )
+          : scene.copyWith(
+              clip16x9Url: video.clipUrl,
+              videoInteractionId16x9: video.interactionId,
+              status16x9: 'ready',
+            );
+      return _scenes.updateScene(updated);
+    });
+  }
+
+  /// Assemble the approved scene clips + master audio into one finished MP4 for
+  /// [aspectRatio] ('16:9' or '9:16'), then persist the export onto the project's
+  /// matching `outputs` slot. Deliverable flags (subtitles, upscale, Shorts mode)
+  /// come from the project; [allowAnimaticFallback] lets scenes without a clip
+  /// render as a 0-credit storyboard still.
+  Future<Result<Project>> assembleVideo({
+    required Project project,
+    required List<Scene> scenes,
+    required String aspectRatio,
+    List<Character> characters = const [],
+    bool allowAnimaticFallback = false,
+  }) async {
+    final audio = project.audio;
+    if (audio == null || audio.url.isEmpty) {
+      return const Result.err(
+        ValidationFailure('Add audio before assembling a video.'),
+      );
+    }
+    if (scenes.isEmpty) {
+      return const Result.err(
+        ValidationFailure('Plan a scene timeline before assembling.'),
+      );
+    }
+    return _withState(() async {
+      final res = await _assembly.assemble(
+        projectId: project.id,
+        projectTitle: project.title,
+        audioUrl: audio.url,
+        aspectRatio: aspectRatio,
+        scenes: scenes,
+        characters: characters,
+        burnSubtitles: project.deliverables.burnSubtitles,
+        upscale1080p: project.deliverables.upscaleTo1080pWithFfmpeg,
+        allowAnimaticFallback: allowAnimaticFallback,
+        shortsMode: project.deliverables.shortsMode.wire,
+      );
+      if (res case Err<AssembledVideo>(:final failure)) {
+        return Result.err(failure);
+      }
+      final out = (res as Ok<AssembledVideo>).value;
+      final output = ProjectOutput(
+        url: out.url,
+        filename: out.filename,
+        durationSec: out.durationSec,
+        mode: out.mode,
+        renderedAt: out.renderedAt,
+        isAnimaticPreview: out.isAnimaticPreview,
+      );
+      return _repo.updateProject(
+        project.copyWith(
+          outputs: project.outputs.withOutput(aspectRatio, output),
+        ),
+      );
+    });
+  }
+
+  /// Flip a scene's review-gate approval (the timeline is the source of truth).
+  Future<Result<Scene>> toggleSceneApproval(Scene scene) {
+    return _withState(
+      () => _scenes.updateScene(
+        scene.copyWith(sceneApproved: !scene.sceneApproved),
+      ),
+    );
+  }
+
+  Future<Result<void>> delete(String id) {
+    return _withState(() => _repo.deleteProject(id));
+  }
+
+  Future<Result<T>> _withState<T>(Future<Result<T>> Function() action) async {
+    state = const AsyncLoading();
+    final result = await action();
+    state = result.fold(
+      (f) => AsyncError(f, StackTrace.current),
+      (_) => const AsyncData(null),
+    );
+    return result;
+  }
+}
+
+final projectStudioControllerProvider =
+    AutoDisposeAsyncNotifierProvider<ProjectStudioController, void>(
+      ProjectStudioController.new,
+    );

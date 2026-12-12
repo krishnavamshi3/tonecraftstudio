@@ -1,0 +1,10 @@
+# Firebase Cloud Functions (Python, gen2) — Studio API runtime deps.
+# Pins verified on 2026-12-11 (Phase B, docs/reference/api-verification.md); the
+# emulator runtime (functions/venv) runs firebase-functions 0.7.0 / admin 7.8.0.
+firebase-functions>=0.7.0,<1
+firebase-admin>=7.8.0,<8
+
+# AI provider SDK (imported lazily, only inside infrastructure/ai/gemini/client.py).
+# Call shapes + every model id in models.py verified against 3.9.0. Stay on 3.x:
+# the Omni video path is client.interactions.create (no client.beta before 3.x).
+google-genai>=3.9.0,<4

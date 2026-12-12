@@ -1,0 +1,276 @@
+"""Composition root. The ONLY place implementations are bound to ports and
+AI providers are named. Everything else depends on abstractions.
+"""
+
+from __future__ import annotations
+
+import os
+
+from .application.admin.manage_allowlist_use_case import ManageAllowlistUseCase
+from .application.assembly.assemble_video_use_case import AssembleVideoUseCase
+from .application.audio.generate_song_use_case import GenerateSongUseCase
+from .application.audio.generate_voiceover_use_case import (
+    GenerateVoiceoverUseCase,
+)
+from .application.audio.probe_audio_use_case import ProbeAudioUseCase
+from .application.auth.authorize_request_use_case import AuthorizeRequestUseCase
+from .application.characters.generate_character_image_use_case import (
+    GenerateCharacterImageUseCase,
+)
+from .application.credits.budget_guard import BudgetGuard
+from .application.frames.generate_frame_use_case import GenerateFrameUseCase
+from .application.jobs.job_coordinator import JobCoordinator
+from .application.ratelimit.rate_limit_guard import RateLimitGuard
+from .application.scenes.direct_scenes_use_case import DirectScenesUseCase
+from .application.scenes.generate_scene_use_case import GenerateSceneUseCase
+from .application.scenes.recommend_scenes_use_case import RecommendScenesUseCase
+from .application.scripts.generate_script_use_case import GenerateScriptUseCase
+from .application.status.get_status_use_case import GetStatusUseCase
+from .application.transcription.transcribe_song_use_case import (
+    TranscribeSongUseCase,
+)
+from .domain.ports import (
+    ImageGenerationPort,
+    MediaAssemblyPort,
+    MediaProbePort,
+    MusicGenerationPort,
+    SceneDirectorPort,
+    SceneRedirectorPort,
+    TextGenerationPort,
+    TranscriptionPort,
+    VideoGenerationPort,
+    VoiceoverPort,
+)
+from .infrastructure.ai.gemini.client import GeminiClient
+from .infrastructure.ai.gemini.image_adapter import GeminiImageAdapter
+from .infrastructure.ai.gemini.lyria_adapter import GeminiLyriaAdapter
+from .infrastructure.ai.gemini.scene_director_adapter import (
+    GeminiSceneDirectorAdapter,
+)
+from .infrastructure.ai.gemini.scene_redirector_adapter import (
+    GeminiSceneRedirectorAdapter,
+)
+from .infrastructure.ai.gemini.text_adapter import GeminiTextAdapter
+from .infrastructure.ai.gemini.transcription_adapter import (
+    GeminiTranscriptionAdapter,
+)
+from .infrastructure.ai.gemini.tts_adapter import GeminiTtsAdapter
+from .infrastructure.ai.gemini.video_adapter import GeminiOmniVideoAdapter
+from .infrastructure.ai.registry import AiProviderRegistry
+from .infrastructure.auth.firebase_token_verifier import FirebaseTokenVerifier
+from .infrastructure.auth.firestore_allowlist import FirestoreAllowlist
+from .infrastructure.auth.firestore_allowlist_admin import FirestoreAllowlistAdmin
+from .infrastructure.config.env_config import (
+    EnvStudioConfig,
+    rate_limit_config_from_env,
+)
+from .infrastructure.media.ffmpeg_assembler import FfmpegMediaAssembler
+from .infrastructure.media.ffmpeg_probe import FfmpegMediaProbe
+from .infrastructure.media.ffprobe_adapter import FfprobeAudioAdapter
+from .infrastructure.media.gcs_media_fetch import GcsMediaFetch
+from .infrastructure.media.remote_assembler import RemoteMediaAssembler
+from .infrastructure.media.remote_probe import RemoteMediaProbe
+from .infrastructure.persistence.firestore_jobs import FirestoreJobStore
+from .infrastructure.persistence.firestore_ledger import FirestoreLedger
+from .infrastructure.persistence.firestore_ledger_read import FirestoreLedgerRead
+from .infrastructure.persistence.firestore_project_budget import (
+    FirestoreProjectBudget,
+)
+from .infrastructure.ratelimit.firestore_usage_counter import FirestoreUsageCounter
+from .infrastructure.storage.gcs_audio_storage import GcsAudioStorage
+from .infrastructure.storage.gcs_image_storage import GcsImageStorage
+from .infrastructure.storage.gcs_video_storage import GcsVideoStorage
+
+
+class Container:
+    def __init__(self) -> None:
+        self._config = EnvStudioConfig()
+        self._gemini = GeminiClient()
+
+        # ffmpeg assembly runs on the dedicated Cloud Run render image (ADR-0002);
+        # the Functions runtime has no ffmpeg binary. When ASSEMBLY_SERVICE_URL is
+        # set we POST the resolved AssemblySpec to that service; otherwise we keep
+        # the in-process ffmpeg path (used only where ffmpeg is actually present —
+        # local/integration — and otherwise reported unavailable by the probe).
+        assembly_service_url = os.environ.get("ASSEMBLY_SERVICE_URL", "").strip()
+        self._media: MediaProbePort
+        self._assembler: MediaAssemblyPort
+        if assembly_service_url:
+            self._media = RemoteMediaProbe()
+            self._assembler = RemoteMediaAssembler(assembly_service_url)
+        else:
+            self._media = FfmpegMediaProbe()
+            self._assembler = FfmpegMediaAssembler()
+
+        self._registry = AiProviderRegistry()
+        # The one place AI providers are named. Add new providers here only.
+        self._registry.register(
+            "image", "gemini", lambda cfg: GeminiImageAdapter(self._gemini)
+        )
+        self._registry.register(
+            "transcription",
+            "gemini",
+            lambda cfg: GeminiTranscriptionAdapter(self._gemini),
+        )
+        self._registry.register(
+            "text", "gemini", lambda cfg: GeminiTextAdapter(self._gemini)
+        )
+        self._registry.register(
+            "music", "lyria", lambda cfg: GeminiLyriaAdapter(self._gemini)
+        )
+        self._registry.register(
+            "voiceover", "gemini-tts", lambda cfg: GeminiTtsAdapter(self._gemini)
+        )
+        self._registry.register(
+            "director", "gemini", lambda cfg: GeminiSceneDirectorAdapter(self._gemini)
+        )
+        self._registry.register(
+            "redirector",
+            "gemini",
+            lambda cfg: GeminiSceneRedirectorAdapter(self._gemini),
+        )
+        self._registry.register(
+            "video", "gemini", lambda cfg: GeminiOmniVideoAdapter(self._gemini)
+        )
+
+        self._admin_email = os.environ.get("STUDIO_ADMIN_EMAIL", "")
+        self._verifier = FirebaseTokenVerifier()
+        self._allowlist = FirestoreAllowlist(self._admin_email)
+        self._allowlist_admin = FirestoreAllowlistAdmin()
+        self._storage = GcsImageStorage()
+        self._audio_storage = GcsAudioStorage()
+        self._video_storage = GcsVideoStorage()
+        self._media_fetch = GcsMediaFetch()
+        self._audio_probe = FfprobeAudioAdapter()
+        self._ledger = FirestoreLedger()
+        # Budget enforcement: reads the project's cap + its ledger spend so a
+        # billed action can be refused before any paid API call.
+        self._budget = BudgetGuard(
+            FirestoreProjectBudget(), FirestoreLedgerRead()
+        )
+        # Gemini rate-limit guard: refuses a call before it reaches the provider
+        # when a configured usage window is full (a clean 429, not a provider
+        # quota error). Counters are shared across instances via Firestore so a
+        # *global* cap is not multiplied by the instance count. All limits default
+        # to 0 (disabled), so this is a no-op until GEMINI_RL_* is set.
+        self._rate_limiter = RateLimitGuard(
+            FirestoreUsageCounter(), rate_limit_config_from_env()
+        )
+        # Async job lifecycle store for long jobs (frames/scenes/assembly).
+        self._jobs = FirestoreJobStore()
+
+    @property
+    def registry(self) -> AiProviderRegistry:
+        return self._registry
+
+    def job_coordinator(self) -> JobCoordinator:
+        """Wraps a long job (frame/scene/assembly) in the watchable job
+        lifecycle (ARCHITECTURE §6)."""
+        return JobCoordinator(self._jobs)
+
+    def get_status_use_case(self) -> GetStatusUseCase:
+        return GetStatusUseCase(self._config, self._media)
+
+    def authorize_use_case(self) -> AuthorizeRequestUseCase:
+        return AuthorizeRequestUseCase(self._verifier, self._allowlist)
+
+    def generate_character_use_case(self) -> GenerateCharacterImageUseCase:
+        image: ImageGenerationPort = self._registry.resolve("image", "gemini")
+        return GenerateCharacterImageUseCase(
+            image, self._storage, self._ledger, self._budget, self._rate_limiter
+        )
+
+    def manage_allowlist_use_case(self) -> ManageAllowlistUseCase:
+        return ManageAllowlistUseCase(self._allowlist_admin, self._admin_email)
+
+    def transcribe_song_use_case(self) -> TranscribeSongUseCase:
+        transcription: TranscriptionPort = self._registry.resolve(
+            "transcription", "gemini"
+        )
+        return TranscribeSongUseCase(
+            self._media_fetch,
+            transcription,
+            self._ledger,
+            self._budget,
+            self._rate_limiter,
+        )
+
+    def generate_script_use_case(self) -> GenerateScriptUseCase:
+        text_gen: TextGenerationPort = self._registry.resolve("text", "gemini")
+        return GenerateScriptUseCase(
+            text_gen, self._ledger, self._budget, self._rate_limiter
+        )
+
+    def probe_audio_use_case(self) -> ProbeAudioUseCase:
+        return ProbeAudioUseCase(self._media_fetch, self._audio_probe)
+
+    def generate_song_use_case(self) -> GenerateSongUseCase:
+        music: MusicGenerationPort = self._registry.resolve("music", "lyria")
+        return GenerateSongUseCase(
+            music,
+            self._audio_storage,
+            self._audio_probe,
+            self._ledger,
+            self._budget,
+            self._rate_limiter,
+        )
+
+    def generate_voiceover_use_case(self) -> GenerateVoiceoverUseCase:
+        voiceover: VoiceoverPort = self._registry.resolve("voiceover", "gemini-tts")
+        return GenerateVoiceoverUseCase(
+            voiceover,
+            self._audio_storage,
+            self._audio_probe,
+            self._ledger,
+            self._budget,
+            self._rate_limiter,
+        )
+
+    def recommend_scenes_use_case(self) -> RecommendScenesUseCase:
+        director: SceneDirectorPort = self._registry.resolve("director", "gemini")
+        return RecommendScenesUseCase(
+            director,
+            self._media_fetch,
+            self._ledger,
+            self._budget,
+            self._rate_limiter,
+        )
+
+    def direct_scenes_use_case(self) -> DirectScenesUseCase:
+        redirector: SceneRedirectorPort = self._registry.resolve(
+            "redirector", "gemini"
+        )
+        return DirectScenesUseCase(
+            redirector, self._ledger, self._budget, self._rate_limiter
+        )
+
+    def generate_scene_use_case(self) -> GenerateSceneUseCase:
+        video: VideoGenerationPort = self._registry.resolve("video", "gemini")
+        return GenerateSceneUseCase(
+            video,
+            self._video_storage,
+            self._media_fetch,
+            self._ledger,
+            self._budget,
+            self._rate_limiter,
+        )
+
+    def generate_frame_use_case(self) -> GenerateFrameUseCase:
+        image: ImageGenerationPort = self._registry.resolve("image", "gemini")
+        return GenerateFrameUseCase(
+            image,
+            self._storage,
+            self._media_fetch,
+            self._ledger,
+            self._budget,
+            self._rate_limiter,
+        )
+
+    def assemble_video_use_case(self) -> AssembleVideoUseCase:
+        return AssembleVideoUseCase(
+            self._media, self._media_fetch, self._assembler, self._video_storage
+        )
+
+
+def build_container() -> Container:
+    return Container()

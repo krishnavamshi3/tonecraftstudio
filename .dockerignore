@@ -1,0 +1,8 @@
+# Build context for the Cloud Run render image is the repo root, but the image
+# needs only the pure media-assembly package + the service. Exclude everything,
+# then add back exactly those two trees (and strip bytecode).
+*
+!functions/tonecraft
+!infra/cloudrun
+**/__pycache__
+**/*.pyc

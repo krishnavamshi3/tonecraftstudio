@@ -1,0 +1,44 @@
+name: tonecraft_app
+description: ToneCraft — VKLabs agentic AI video studio (Flutter client for mobile, tablet, and future web).
+publish_to: none
+version: 0.1.0+1
+resolution: workspace
+
+environment:
+  sdk: ^3.12.0
+  flutter: ">=3.44.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+
+  # State + DI (composition root). See ADR-0004.
+  flutter_riverpod: ^2.6.1
+  # Routing with auth guard.
+  go_router: ^14.6.0
+  # Networking to the Functions API.
+  dio: ^5.7.0
+  equatable: ^2.0.7
+
+  # Shared pure-Dart packages (clean-architecture inner layers).
+  tonecraft_core:
+    path: ../../packages/tonecraft_core
+  tonecraft_domain:
+    path: ../../packages/tonecraft_domain
+  # Firebase: auth (Google sign-in), Firestore (data + allowlist), added in Phase 1.
+  firebase_core: ^5.2.0
+  firebase_auth: ^7.1.0
+  cloud_firestore: ^7.2.0
+  google_sign_in: ^7.2.0
+  # Audio upload: object storage + file picker (Phase 2 audio slice).
+  firebase_storage: ^14.1.0
+  file_picker: ^8.1.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

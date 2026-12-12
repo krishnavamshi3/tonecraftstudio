@@ -1,0 +1,230 @@
+# ToneCraft API Contract (Client ⇄ Functions)
+
+> Single source of truth for request/response shapes. Both the Flutter `tonecraft_domain` DTOs and the
+> Python `domain` entities conform to this. Ported endpoint‑by‑endpoint from `legacy/web-ts/server.ts`.
+> In Phase 2 this becomes JSON Schema / OpenAPI to codegen both sides. Status: **skeleton**.
+
+All privileged calls carry `Authorization: Bearer <firebase_id_token>`; the server verifies it and
+re‑checks the allowlist. Errors: `{ "error": string, "code": string }` with an HTTP status.
+
+**Rate limiting (any AI capability).** When a configured Gemini usage limit is reached, the call is
+refused *before* it reaches the provider with HTTP **429** and body
+`{ "error": string, "code": "rate_limited", "retryAfterSeconds": number }` — `retryAfterSeconds` is the
+time until the breached window resets, so the client can show "try again in Ns" rather than an opaque
+error. Limits are server-configured (`GEMINI_RL_GLOBAL_RPM`, `GEMINI_RL_USER_RPM`, `GEMINI_RL_USER_RPD`;
+see [ENV_SETUP.md](./ENV_SETUP.md)) and disabled by default. Design: [ADR-0008](./adr/0008-gemini-rate-limit-guard.md).
+
+## Legacy endpoint inventory (to port)
+
+| # | Method | Path | Capability | Phase |
+|---|---|---|---|---|
+| 1 | GET | `/api/status` | studio/model/ffmpeg health | 0 ✅ |
+| 2 | GET | `/api/characters` | list characters | 1 |
+| 3 | POST | `/api/characters` | create (+image upload) | 1 |
+| 4 | PATCH | `/api/characters/:id` | update (+image) | 1 |
+| 5 | DELETE | `/api/characters/:id` | delete | 1 |
+| 6 | POST | `/api/characters/generate` | AI character art | 1 |
+| 7 | POST | `/api/audio` (upload) | audio asset + ffprobe | 2 |
+| 8 | POST | `/api/audio/sample` | sample audio | 2 |
+| 9 | GET | `/api/projects` | list projects | 2 |
+| 10 | POST | `/api/projects` | create project | 2 |
+| 11 | PUT | `/api/projects/:id` | update project | 2 |
+| 12 | DELETE | `/api/projects/:id` | delete project | 2 |
+| 13 | GET | `/api/projects/:id/local-media` | project media | 2 |
+| 14 | POST | `/api/projects/:id/analyze` | analyze | 3 |
+| 15 | POST | `/api/projects/:id/generate-script` | script gen | 2 |
+| 16 | POST | `/api/projects/:id/generate-song` | music gen (Lyria) | 2 |
+| 17 | POST | `/api/projects/:id/generate-voiceover` | TTS | 2 |
+| 18 | POST | `/api/projects/:id/transcribe-song` | transcription | 2 |
+| 19 | POST | `/api/projects/:id/recommend-scenes` | scene plan | 3 |
+| 20 | POST | `/api/projects/:id/agent-direct` | re‑prompt scene/timeline | 3 |
+| 21 | POST | `/api/projects/:id/generate-frame` | starting frames | 3 |
+| 22 | POST | `/api/projects/:id/generate-scene` | video clip | 4 |
+| 23 | POST | `/api/projects/:id/assemble` | FFmpeg assembly/export | 4 |
+| 24 | GET | `/api/ledger` | credit ledger | 4 |
+
+> In Functions these become callable/HTTPS functions (e.g. `studio_status`, `characters_list`,
+> `project_recommend_scenes`). Long jobs (21–23) use the async job pattern (ARCHITECTURE §6).
+
+## 1. GET /api/status  →  StudioStatus  *(ported, Phase 0)*
+
+Response:
+```json
+{
+  "geminiConfigured": true,
+  "ffmpegAvailable": true,
+  "models": {
+    "agent": "gemini-3.5-flash-lite",
+    "transcription": "gemini-3.5-flash-lite",
+    "planner": "gemini-3.5-flash-lite",
+    "draftImage": "gemini-3.1-flash-lite-image",
+    "image": "gemini-3.1-flash-lite-image",
+    "video": "gemini-omni-1.2-flash"
+  }
+}
+```
+
+## Characters (Phase 1)
+
+**CRUD is Firestore-direct** (client ↔ `/characters/{id}`, enforced by `firestore.rules`), not Functions —
+mirrors the legacy client. Shape per `isValidCharacter`: `id, ownerId, projectId?, name, role, source,
+styleDna, lipSyncStyle, accentColor, referenceImages[], usedInProjects, createdAt, updatedAt`. Create/update
+use server timestamps; update may only change `projectId,name,role,styleDna,lipSyncStyle,accentColor,
+referenceImages,usedInProjects,updatedAt`.
+
+**AI generation is a Function** (needs the Gemini key):
+`POST characters_generate` (Bearer ID token) →
+request `{ name, prompt, imageModel?, imageSize?, projectId? }` →
+response `{ referenceImageUrl, modelUsed, styleDna }`. The client then persists the character via Firestore.
+
+## Projects (Phase 2)
+
+**CRUD is Firestore-direct** (client ↔ `/projects/{id}`, enforced by `isValidProject`), not Functions.
+Create must send the full `hasAll` shape: `id, ownerId, title, concept, visualStyle, targetAge,
+castCharacterIds, audio (null ok), deliverables, approvedForGeneration, approvedAt (null ok), outputs ({}),
+sceneCount, createdAt, updatedAt`; optional `vocalMode / productionFlow / entryMethod / creditBudget /
+scriptText / transcriptText` only when set (a null would fail the enum rules). Scenes live in the
+`/projects/{id}/scenes` subcollection (Phase 3), not on the project doc. `local-media` (legacy #13) is
+superseded — it recovered assets from the local filesystem, irrelevant with GCS + Firestore.
+
+## Script generation (Phase 2)
+
+`generate_script` (Bearer ID token):
+- request `{ docType: 'lyric'|'storyscript', agentModel?, userNotes?, projectId?,
+  project: { title, concept, visualStyle, targetAge, vocalMode }, characters: [{ name, role, styleDna }] }`
+- response `{ scriptText, docType, modelUsed, creditsUsed }`
+
+Builds a doc-type-specific prompt (ported verbatim), runs the selected agent model, strips code fences,
+and bills the agent model's batch credits (flash-lite 1 / hydrogen 2 / neon 4). The client persists
+`scriptText` onto the project.
+
+## Audio: probe + generation (Phase 2)
+
+The client uploads the audio file straight to Cloud Storage, then calls these (all Bearer ID token):
+
+- `audio_probe` — request `{ url, mimeType? }` → `{ durationSec, mimeType, sampleRate, channels }`
+  (ffprobe metadata to complete the project's `AudioAsset`).
+- `generate_song` — request `{ lyrics, songLength?: 'clip'|'full_track', style?, projectId?, title? }` →
+  `{ audio: { url, mimeType, durationSec }, modelUsed, creditsUsed }`. Lyria **`lyria-3.5`** (Interactions
+  API, v1beta); clip=6 / full=12 credits. `lyrics` may include structure tags (`[Verse 1]`, `[Chorus]`).
+- `generate_voiceover` — request `{ scriptText, voiceName?, multiSpeaker?, projectId?, title?,` **fine-grained
+  (all optional):** `style?, language?, mimeType?, speakers?, turns? }` →
+  `{ audio: { url, mimeType, durationSec }, modelUsed, creditsUsed }`. TTS **`gemini-3.8-flash{,-lite}-tts`**
+  (Interactions API, v1beta); single=2 / multi=4 credits. `voiceName` ∈ {Kore, Puck, Zephyr, Charon, Fenrir}
+  (defaults to Kore). **Single-voice:** `scriptText` + `voiceName` (+ `style` for mood/expression, `language`,
+  `mimeType`). **Multi-speaker:** `speakers` (either `{ "<label>": "<voice>" }` or
+  `[{ speaker|name|label, voice }]`, 2–10 entries) **and** `turns` (a.k.a. `segments`):
+  `[{ text, speaker, style? }]` — supplying ≥2 `speakers` + `turns` auto-selects the multi-speaker model.
+  `mimeType` ∈ {audio/mp3 (default), audio/ogg_opus, audio/wav, audio/l16, audio/alaw, audio/mulaw}. There is
+  no discrete pitch field — pitch/mood/expression are driven by the per-span `style` text.
+
+## AI Director — recommend scenes (Phase 3)
+
+`recommend_scenes` (Bearer ID token):
+- request `{ productionFlow: 'song_lyrics'|'story_voiceover', audio: { url, mimeType, durationSec },
+  scriptText?, transcriptText?, concept?, visualStyle?, targetAge?, vocalMode?, castCharacterIds?,
+  characters?: [{ id, name, role, styleDna }], title?, agentModel?, projectId? }`
+- response `{ scenes: [ScenePlan], agentMemory: { worldBible, characterContinuity, storyArcSummary,
+  userDirectives, sceneContinuityLog, version }, modelUsed, creditsUsed }`
+
+Partitions `0..totalDuration` (`max(6, round(durationSec||32))`) into contiguous, non-overlapping
+scenes (duration 3–15s, ≤10s when `extendPreviousScene`), resolves section/lip-sync/singer and chorus
+reuse, and seeds the director memory. `ScenePlan` carries the planning fields of firestore.rules
+`isValidScene` (the client adds `ownerId`/`projectId`/timestamps on write). Planner model is
+`gemini-4-hydrogen` (or `gemini-4-neon` when requested); bills 2 / 4 credits. Audio is attached inline
+to the model when `transcriptText` is shorter than 30 chars.
+
+`direct_scenes` (Bearer ID token) — the Project Director Agent (`agent-direct`):
+- request `{ scope?: 'all'|'single', targetSceneId?, customInstruction?, agentModel?, projectId?,
+  scenes: [ScenePlan], project?: { title, visualStyle, targetAge, concept, vocalMode,
+  castCharacterIds, agentMemory }, characters?: [{ id, name, role, styleDna }] }`
+- response `{ scenes: [ScenePlan], agentMemory: { worldBible, characterContinuity, storyArcSummary,
+  userDirectives, sceneContinuityLog, version }, agentNotes, modelUsed, creditsUsed }`
+
+Refines an existing timeline against the persistent Project Memory File — either one scene
+(`scope: 'single'` + `targetSceneId`) or all scenes (`scope: 'all'`), steered by an optional
+`customInstruction`. Unlike `recommend_scenes` it **never re-times** the timeline: each scene's
+`start/end/durationSec`, `lyrics` and `index` are preserved and only the direction fields
+(`title`, `sectionType`, `characterIds`, `singingCharacterId`, `lipSyncIntensity`,
+`extendPreviousScene`, `visualPrompt`, `cameraMotion`, `shortReason`) are patched — with the same
+valid-cast / section / singer / scene-1-never-extends rules as recommend. Returns the **full** merged
+timeline (both scopes), a version-bumped memory (the `customInstruction` is appended to
+`userDirectives`), and `agentNotes`. Low-cost agent models: `gemini-3.5-flash-lite` (default) /
+`gemini-4-hydrogen` / `gemini-4-neon`; bills per-batch for `all`, per-scene for `single` (1/2/4 vs 1/1/2).
+
+## Starting-frame generation (Phase 3)
+
+`generate_frame` (Bearer ID token):
+- request `{ tier?: 'draft'|'final', scene: ScenePlan, previousScene?: ScenePlan,
+  aspectRatio?: '16:9'|'9:16', imageModel?, imageSize?, repromptInstruction?,
+  useCurrentFrameAsBase?, visualStyle?, projectTitle?, agentMemory?,
+  characters?: [{ id, name, role, styleDna, referenceImages: [url] }], projectId? }`
+- response `{ frameUrl, tier, modelUsed, imageSize, creditsUsed }`
+
+Generates a single starting keyframe. Draft tier is cheap and 1K (credits: lite 2 / pro 3 / nano 4);
+final tier honors `imageModel`/`imageSize` on resolution-capable models (e.g. pro 2K = 7). Attaches up
+to 5 reference images in order — the current frame (when `useCurrentFrameAsBase`), up to 4 locked
+character sheets, and the previous scene's keyframe — for character + continuity locking. `ffmpeg`
+640px draft compaction is deferred.
+
+## Per-scene video generation (Phase 4)
+
+`generate_scene` (Bearer ID token):
+- request `{ scene: ScenePlan, previousScene?: ScenePlan, aspectRatio?: '16:9'|'9:16',
+  resolution?: '360p'|'720p'|'1080p'|'4k', videoModel?, visualStyle?, projectTitle?,
+  agentMemory?, characters?: [{ id, name, role, styleDna, lipSyncStyle, referenceImages: [url] }],
+  projectId? }`
+- response `{ clipUrl, interactionId, extendedFromPrevious, creditsUsed, durationSec,
+  modelUsed, resolutionUsed }`
+
+Renders a single scene clip with `gemini-omni-1.2-flash`, locking the scene's approved
+starting keyframe (final > draft) as the first frame and attaching character reference
+sheets. Performance direction follows `lipSyncIntensity` (reaction-only / off-screen action /
+gentle hum / full singing). When `scene.extendPreviousScene` and index > 1, it chains a
+seamless continuation from `previousScene.videoInteractionId{16x9,9x16}` — if that id is
+missing it asks the creator to render the previous scene first. Duration clamps to 3–10s on
+an extension turn, 3–15s fresh. Credits = duration × per-sec (360p 2 / 720p 4 / 1080p 7 /
+4k 12). The Files-API upload + FFmpeg last-frame extension fallbacks are deferred.
+
+## Video assembly / export (Phase 4)
+
+`assemble_video` (Bearer ID token):
+- request `{ format: '16:9'|'9:16', audio: { url }, scenes: [ScenePlan],
+  characters?: [{ id, referenceImages: [url] }], burnSubtitles?, upscale1080p?,
+  allowAnimaticFallback?, shortsMode?: 'reframe_highlights'|'native_highlights'|'native_full',
+  projectId?, projectTitle? }`
+- response `{ output: { format, mode, url, filename, durationSec, sceneCount,
+  renderedAt, isAnimaticPreview } }`
+
+Stitches the approved scene clips + master audio into one finished MP4. 9:16 Shorts take only
+`includeInShort` scenes (unless `shortsMode: native_full`), preferring a native tall clip and
+smart-cropping the wide clip otherwise; 16:9 takes every scene. Chorus reuse sources a clip
+from `reuseSourceSceneId`. Each segment is normalized to the exact target WxH (1280×720, or
+1920×1080 when `upscale1080p`; 1080×1920 for 9:16), 24fps; the matching audio window is sliced
+from `startSec`. With `burnSubtitles`, a cumulative karaoke SRT is burned in. When a scene has
+no clip and `allowAnimaticFallback` is set, its approved starting frame (or lead-character
+reference) is held as a 0-credit animatic still. Assembly adds **no extra credits**. The FFmpeg
+pipeline runs on the Cloud Run render image (ADR-0002); on the Functions runtime it returns
+`ffmpeg_unavailable`.
+
+## Transcription (Phase 2)
+
+`transcribe_song` (Bearer ID token):
+- request `{ audio: { url, mimeType, durationSec, originalName? }, title?, projectId? }`
+- response `{ transcriptText, segments: [{ startSec, endSec, section, text }], rawTranscript,
+  modelUsed, creditsUsed }`
+
+Reads the audio via `MediaFetchPort`, runs a two-step Gemini flow (transcribe → timestamp align),
+normalizes to contiguous non-overlapping segments spanning `0..totalDur`, and bills 2 credits. The
+client then persists `transcriptText` onto the project (and the segments feed scene recommendation in
+Phase 3).
+
+## Admin — allowlist (Phase 1)
+
+`admin_allowlist` (Bearer ID token; **admin only** — verified via `authorize_admin`):
+- `GET` → `{ users: [{ email, role, active, note }] }`
+- `POST { email, role: 'creator'|'viewer', active?, note? }` → `{ user: {...} }` (upsert; the admin
+  email itself is immutable and always approved).
+- `DELETE { email }` → `{ removed: email }` (the admin email cannot be removed).
+
+(Remaining contracts are filled in as each capability is ported — Definition of Done step 1.)

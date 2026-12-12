@@ -1,0 +1,286 @@
+"""Generate a scene's starting keyframe (cheap draft or final high-res), with
+character-sheet + previous-frame references and reprompt support.
+Ported from legacy POST /api/projects/:id/generate-frame."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from ...domain.entities.authenticated_user import AuthenticatedUser
+from ...domain.entities.ledger import LedgerEntry
+from ...domain.entities.media import FetchedMedia
+from ...domain.failures import ProviderFailure, ValidationFailure
+from ...domain.ports import (
+    ImageGenerationPort,
+    ImageGenerationRequest,
+    ImageStoragePort,
+    LedgerPort,
+    MediaFetchPort,
+)
+from ...domain.result import Err, Ok, Result
+from ...infrastructure.ai.models import (
+    frame_credits,
+    select_frame_model,
+    select_frame_size,
+    usd_for_credits,
+)
+from ..credits.budget_guard import BudgetGuard
+from ..ratelimit.rate_limit_guard import RateLimitGuard
+
+_DEFAULT_STYLE = "3D Stop-Motion Felt Storybook"
+_MAX_PARTS = 6  # reference-image cap before the text prompt (mirrors legacy)
+
+
+@dataclass(frozen=True)
+class FrameCharacter:
+    id: str
+    name: str
+    role: str
+    style_dna: str = ""
+    reference_image_url: str = ""
+
+
+@dataclass(frozen=True)
+class GenerateFrameRequest:
+    scene_id: str
+    scene_index: int
+    scene_title: str
+    section_type: str
+    visual_prompt: str
+    camera_motion: str = ""
+    ideation_notes: str = ""
+    character_ids: tuple[str, ...] = ()
+    singing_character_id: str | None = None
+    draft_frame_url: str | None = None
+    final_frame_url: str | None = None
+    tier: str = "draft"  # 'draft' | 'final'
+    aspect_ratio: str = "16:9"  # '16:9' | '9:16'
+    image_model: str | None = None
+    image_size: str | None = None
+    reprompt_instruction: str | None = None
+    use_current_frame_as_base: bool = False
+    visual_style: str = _DEFAULT_STYLE
+    project_title: str = "Nursery Rhyme Project"
+    world_bible: str | None = None
+    prev_scene_title: str | None = None
+    prev_draft_frame_url: str | None = None
+    prev_final_frame_url: str | None = None
+    characters: tuple[FrameCharacter, ...] = ()
+    project_id: str | None = None
+
+
+@dataclass(frozen=True)
+class FrameResult:
+    frame_url: str
+    tier: str
+    model_used: str
+    image_size: str
+    credits_used: int
+
+    def to_contract(self) -> dict[str, object]:
+        label = "640px low-res" if self.tier == "draft" else self.image_size
+        return {
+            "frameUrl": self.frame_url,
+            "tier": self.tier,
+            "modelUsed": self.model_used,
+            "imageSize": label,
+            "creditsUsed": self.credits_used,
+        }
+
+
+def scene_characters(request: GenerateFrameRequest) -> list[FrameCharacter]:
+    return [c for c in request.characters if c.id in request.character_ids]
+
+
+def build_frame_prompt(
+    request: GenerateFrameRequest, ref_notes: list[str], singer_name: str | None
+) -> str:
+    lines = [
+        f"Children's nursery rhyme animated film STARTING KEYFRAME ({request.aspect_ratio}).",
+        f"Art Style: {request.visual_style or _DEFAULT_STYLE}.",
+    ]
+    if request.world_bible:
+        lines.append(f"Project World Bible: {request.world_bible[:450]}")
+    if ref_notes:
+        lines.append("Visual References:\n" + "\n".join(ref_notes))
+    lines.append(
+        f'Scene {request.scene_index}: "{request.scene_title}" ({request.section_type}).'
+    )
+    lines.append(f"Visual Staging: {request.visual_prompt}")
+    if request.ideation_notes.strip():
+        lines.append(f"Creator Ideation Notes: {request.ideation_notes.strip()}")
+    lines.append(
+        f"{singer_name} is framed clearly as the on-screen singer."
+        if singer_name
+        else "Off-screen singer: characters are mid-action with joyful, expressive "
+        "poses (not lip-syncing to camera)."
+    )
+    if request.camera_motion:
+        lines.append(f"Camera Composition: {request.camera_motion}.")
+    if request.reprompt_instruction and request.reprompt_instruction.strip():
+        lines.append(
+            "IMPORTANT REPROMPT / EDIT CHANGE REQUESTED BY CREATOR: "
+            f"{request.reprompt_instruction.strip()}"
+        )
+    lines.append(
+        "Single crisp film still frame (first frame of the shot), clean storybook "
+        "lighting, zero on-screen text, no subtitles, no UI overlays, no watermarks."
+    )
+    return "\n\n".join(lines)
+
+
+class GenerateFrameUseCase:
+    def __init__(
+        self,
+        image: ImageGenerationPort,
+        storage: ImageStoragePort,
+        media_fetch: MediaFetchPort,
+        ledger: LedgerPort,
+        budget: BudgetGuard | None = None,
+        rate_limiter: RateLimitGuard | None = None,
+    ) -> None:
+        self._image = image
+        self._storage = storage
+        self._media = media_fetch
+        self._ledger = ledger
+        self._budget = budget
+        self._rate_limiter = rate_limiter
+
+    def execute(
+        self, request: GenerateFrameRequest, user: AuthenticatedUser
+    ) -> Result[FrameResult]:
+        if not request.scene_id.strip():
+            return Err(
+                ValidationFailure(
+                    "Scene payload is required to generate a starting frame."
+                )
+            )
+
+        model = select_frame_model(request.image_model, request.tier)
+        size = select_frame_size(model, request.tier, request.image_size)
+        credits = frame_credits(model, request.tier, size)
+
+        if self._budget is not None:
+            denied = self._budget.check(
+                owner_id=user.uid,
+                project_id=request.project_id,
+                planned_credits=credits,
+            )
+            if denied is not None:
+                return Err(denied)
+
+        if self._rate_limiter is not None:
+            denied = self._rate_limiter.check_and_reserve(
+                owner_id=user.uid, model=model
+            )
+            if denied is not None:
+                return Err(denied)
+
+        ref_images, ref_notes = self._collect_references(request)
+        singer = _singer_name(request)
+        prompt = build_frame_prompt(request, ref_notes, singer)
+
+        try:
+            image = self._image.generate(
+                ImageGenerationRequest(
+                    prompt=prompt,
+                    model=model,
+                    aspect_ratio=request.aspect_ratio,
+                    image_size=size if request.tier == "final" else None,
+                    reference_images=tuple(ref_images),
+                )
+            )
+        except Exception:  # noqa: BLE001 - map provider error to domain failure
+            return Err(
+                ProviderFailure("Image model did not return a starting frame.")
+            )
+
+        url = self._storage.save_image(
+            image.data, image.mime_type, prefix=f"{request.tier}_frame"
+        )
+
+        action = (
+            f"Scene {request.scene_index} Low-Res Draft Starting Frame"
+            + (" (Reprompt)" if _has_reprompt(request) else "")
+            if request.tier == "draft"
+            else f"Scene {request.scene_index} Final Starting Frame ({size})"
+        )
+        self._ledger.append(
+            LedgerEntry(
+                owner_id=user.uid,
+                project_id=request.project_id or "project",
+                project_title=request.project_title,
+                action=action,
+                model=model,
+                credits=credits,
+                estimated_usd=usd_for_credits(credits),
+            )
+        )
+
+        return Ok(
+            FrameResult(
+                frame_url=url,
+                tier=request.tier,
+                model_used=model,
+                image_size=size,
+                credits_used=credits,
+            )
+        )
+
+    def _collect_references(
+        self, request: GenerateFrameRequest
+    ) -> tuple[list[FetchedMedia], list[str]]:
+        images: list[FetchedMedia] = []
+        notes: list[str] = []
+
+        def add(url: str, note: str) -> None:
+            if not url or len(images) >= _MAX_PARTS - 1:
+                return
+            media = self._fetch(url)
+            if media is None:
+                return
+            images.append(media)
+            notes.append(f"Reference {len(images)} {note}")
+
+        if request.use_current_frame_as_base:
+            base = request.draft_frame_url or request.final_frame_url or ""
+            add(
+                base,
+                "is the CURRENT STARTING FRAME to refine based on the user's "
+                "reprompt instructions.",
+            )
+
+        for ch in scene_characters(request)[:4]:
+            if len(images) >= 4:
+                break
+            add(
+                ch.reference_image_url,
+                f"is character {ch.name} ({ch.role}): {ch.style_dna[:160]}",
+            )
+
+        prev = request.prev_final_frame_url or request.prev_draft_frame_url or ""
+        add(
+            prev,
+            f"is the PREVIOUS SCENE ({request.prev_scene_title}) keyframe — match "
+            "the world palette, lighting, and character scale for continuity.",
+        )
+        return images, notes
+
+    def _fetch(self, url: str) -> FetchedMedia | None:
+        try:
+            return self._media.fetch(url)
+        except Exception:  # noqa: BLE001 - references are best-effort
+            return None
+
+
+def _singer_name(request: GenerateFrameRequest) -> str | None:
+    if not request.singing_character_id:
+        return None
+    for c in scene_characters(request):
+        if c.id == request.singing_character_id:
+            return c.name
+    return None
+
+
+def _has_reprompt(request: GenerateFrameRequest) -> bool:
+    return bool(request.reprompt_instruction and request.reprompt_instruction.strip())

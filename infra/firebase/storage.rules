@@ -1,0 +1,41 @@
+rules_version = '2';
+
+// ToneCraft media storage.
+//
+// Per-owner isolation for client uploads under audio/{ownerId}/**. Generated
+// media (songs, voice-overs, character reference images) is written by Cloud
+// Functions via the Admin SDK — which BYPASSES these rules — and is served to
+// the client by public URL, so the default-deny below never blocks playback.
+//
+// Storage rules cannot read Firestore, so the invite-only allowlist gate lives
+// in firestore.rules + server-side Firebase ID-token verification. Here we
+// enforce authentication + ownership + basic upload hygiene (size + MIME type).
+// Mirrors the ownership model in firestore.rules (isOwner).
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isOwner(ownerId) {
+      return isSignedIn() && request.auth.uid == ownerId;
+    }
+    // A sane audio upload: under 50 MB and an audio/* content type.
+    function isAudioUpload() {
+      return request.resource.size < 50 * 1024 * 1024
+        && request.resource.contentType.matches('audio/.*');
+    }
+
+    // Client audio uploads, namespaced per owner: audio/{uid}/{projectId}/{file}.
+    match /audio/{ownerId}/{allPaths=**} {
+      allow read: if isOwner(ownerId);
+      allow create, update: if isOwner(ownerId) && isAudioUpload();
+      allow delete: if isOwner(ownerId);
+    }
+
+    // Default-deny every other path for client access. Cloud Functions use the
+    // Admin SDK and are unaffected.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
