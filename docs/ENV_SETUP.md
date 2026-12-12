@@ -41,6 +41,13 @@ Leave the rest as-is for emulator-first testing:
 | `FUNCTIONS_REGION` | `us-central1` | leave as-is |
 | `STUDIO_ADMIN_EMAIL` | your email | bootstraps you as the studio admin |
 | `ASSEMBLY_SERVICE_URL` | *(empty)* | filled only after the Cloud Run ffmpeg image is deployed (Phase E) |
+| `GEMINI_RL_GLOBAL_RPM` | *(empty = off)* | Gemini rate guard: max requests/minute across **all** users+models (the primary provider-429 shield) |
+| `GEMINI_RL_USER_RPM` | *(empty = off)* | Gemini rate guard: max requests/minute **per user** |
+| `GEMINI_RL_USER_RPD` | *(empty = off)* | Gemini rate guard: max requests/day **per user** |
+
+The three `GEMINI_RL_*` limits default to `0` (disabled) — leave them empty for emulator testing. Set a
+positive integer to enforce that window; a breach refuses the call with HTTP `429` (`code: rate_limited`)
+*before* hitting Gemini. See [ADR-0008](./adr/0008-gemini-rate-limit-guard.md).
 
 ## Step 4 — how you "upload here"
 

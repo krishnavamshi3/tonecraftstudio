@@ -490,5 +490,15 @@ service cloud.firestore {
 
       allow create, update, delete: if false;
     }
+
+    // --- Collection: /rateLimits/{bucketId} (Gemini usage counters) ---
+    // Server-internal only. The Admin SDK (which bypasses rules) is the ONLY
+    // reader and writer: it atomically increments fixed-window request counters
+    // to enforce Gemini rate limits before a call. Clients never touch these
+    // docs — deny every access (reads included) so counters cannot be probed or
+    // tampered with to bypass the guard.
+    match /rateLimits/{bucketId} {
+      allow read, write: if false;
+    }
   }
 }

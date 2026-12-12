@@ -24,6 +24,7 @@ from ...infrastructure.ai.models import (
     usd_for_credits,
 )
 from ..credits.budget_guard import BudgetGuard
+from ..ratelimit.rate_limit_guard import RateLimitGuard
 from .generate_song_use_case import _duration_of
 
 
@@ -61,12 +62,14 @@ class GenerateVoiceoverUseCase:
         probe: AudioProbePort,
         ledger: LedgerPort,
         budget: BudgetGuard | None = None,
+        rate_limiter: RateLimitGuard | None = None,
     ) -> None:
         self._voiceover = voiceover
         self._storage = storage
         self._probe = probe
         self._ledger = ledger
         self._budget = budget
+        self._rate_limiter = rate_limiter
 
     def execute(
         self, request: GenerateVoiceoverRequest, user: AuthenticatedUser
@@ -90,6 +93,13 @@ class GenerateVoiceoverUseCase:
                 owner_id=user.uid,
                 project_id=request.project_id,
                 planned_credits=selection.credits,
+            )
+            if denied is not None:
+                return Err(denied)
+
+        if self._rate_limiter is not None:
+            denied = self._rate_limiter.check_and_reserve(
+                owner_id=user.uid, model=selection.model_id
             )
             if denied is not None:
                 return Err(denied)

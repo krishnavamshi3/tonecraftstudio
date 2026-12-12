@@ -22,6 +22,7 @@ from ...domain.ports import LedgerPort, MediaFetchPort, TranscriptionPort
 from ...domain.result import Err, Ok, Result
 from ...infrastructure.ai.models import usd_for_credits
 from ..credits.budget_guard import BudgetGuard
+from ..ratelimit.rate_limit_guard import RateLimitGuard
 
 _TRANSCRIBE_CREDITS = 2
 _DEFAULT_DURATION_SEC = 32.0
@@ -101,11 +102,13 @@ class TranscribeSongUseCase:
         transcription: TranscriptionPort,
         ledger: LedgerPort,
         budget: BudgetGuard | None = None,
+        rate_limiter: RateLimitGuard | None = None,
     ) -> None:
         self._media = media
         self._transcription = transcription
         self._ledger = ledger
         self._budget = budget
+        self._rate_limiter = rate_limiter
 
     def execute(
         self, request: TranscribeSongRequest, user: AuthenticatedUser
@@ -120,6 +123,13 @@ class TranscribeSongUseCase:
                 owner_id=user.uid,
                 project_id=request.project_id,
                 planned_credits=_TRANSCRIBE_CREDITS,
+            )
+            if denied is not None:
+                return Err(denied)
+
+        if self._rate_limiter is not None:
+            denied = self._rate_limiter.check_and_reserve(
+                owner_id=user.uid, model="transcription"
             )
             if denied is not None:
                 return Err(denied)
