@@ -1,17 +1,23 @@
 """Firebase Cloud Functions entrypoint (Python, gen2).
 
 Each exported symbol becomes a function. Handlers live in tonecraft/interface and
-are framework-agnostic; this file only adapts them to Firebase request/response.
+are framework-agnostic; this file only adapts them to Firebase request/response
+and emits one structured request log per call (tonecraft.infrastructure
+.observability) for metrics + error budgets.
 """
 
 from __future__ import annotations
 
 import json
+import time
+from collections.abc import Callable
+from typing import Any
 
 import firebase_admin
 from firebase_functions import https_fn, options
 
 from tonecraft.container import build_container
+from tonecraft.infrastructure.observability import log_request
 from tonecraft.interface.admin_handler import handle_admin_allowlist
 from tonecraft.interface.assembly_handler import handle_assemble_video
 from tonecraft.interface.audio_handler import (
@@ -34,15 +40,62 @@ options.set_global_options(region="us-central1")
 if not firebase_admin._apps:  # idempotent across warm invocations
     firebase_admin.initialize_app()
 
+Handler = Callable[[dict[str, Any]], tuple[int, dict[str, object]]]
 
-@https_fn.on_request()
-def status(req: https_fn.Request) -> https_fn.Response:
-    """GET /status — studio health + active models (docs/API_CONTRACT.md §1)."""
-    code, payload = handle_status(build_container())
+
+def _run(
+    name: str,
+    req: https_fn.Request,
+    call: Handler,
+    *,
+    methods: tuple[str, ...] | None = ("POST",),
+) -> https_fn.Response:
+    """Time + dispatch a request, emit one structured log, build the Response.
+
+    `methods` gates the HTTP verb (None = accept any, e.g. health). `call`
+    receives the parsed JSON body and returns `(status, payload)`.
+    """
+    start = time.perf_counter()
+    if methods is not None and req.method not in methods:
+        payload: dict[str, object] = {
+            "error": "Method not allowed.",
+            "code": "validation_error",
+        }
+        return _finish(name, req, 405, payload, start)
+    body = req.get_json(silent=True) or {}
+    code, payload = call(body)
+    return _finish(name, req, code, payload, start)
+
+
+def _finish(
+    name: str,
+    req: https_fn.Request,
+    code: int,
+    payload: dict[str, object],
+    start: float,
+) -> https_fn.Response:
+    log_request(
+        function=name,
+        method=req.method,
+        status=code,
+        latency_ms=(time.perf_counter() - start) * 1000.0,
+        payload=payload,
+    )
     return https_fn.Response(
         json.dumps(payload),
         status=code,
         mimetype="application/json",
+    )
+
+
+@https_fn.on_request()
+def status(req: https_fn.Request) -> https_fn.Response:
+    """GET /status — studio health + active models (docs/API_CONTRACT.md §1)."""
+    return _run(
+        "status",
+        req,
+        lambda _body: handle_status(build_container()),
+        methods=None,
     )
 
 
@@ -52,20 +105,10 @@ def characters_generate(req: https_fn.Request) -> https_fn.Response:
 
     Verifies the Firebase ID token + allowlist, then generates, stores, and bills.
     """
-    if req.method != "POST":
-        return https_fn.Response(
-            json.dumps({"error": "Method not allowed.", "code": "validation"}),
-            status=405,
-            mimetype="application/json",
-        )
-    body = req.get_json(silent=True) or {}
-    code, payload = handle_characters_generate(
-        build_container(), bearer_token(req.headers), body
-    )
-    return https_fn.Response(
-        json.dumps(payload),
-        status=code,
-        mimetype="application/json",
+    return _run(
+        "characters_generate",
+        req,
+        lambda body: handle_characters_generate(build_container(), bearer_token(req.headers), body),
     )
 
 
@@ -76,14 +119,13 @@ def admin_allowlist(req: https_fn.Request) -> https_fn.Response:
     GET lists approved users; POST upserts {email, role, active?, note?};
     DELETE removes {email}. Admin-gated (docs/API_CONTRACT.md).
     """
-    body = req.get_json(silent=True) or {}
-    code, payload = handle_admin_allowlist(
-        build_container(), req.method, bearer_token(req.headers), body
-    )
-    return https_fn.Response(
-        json.dumps(payload),
-        status=code,
-        mimetype="application/json",
+    return _run(
+        "admin_allowlist",
+        req,
+        lambda body: handle_admin_allowlist(
+            build_container(), req.method, bearer_token(req.headers), body
+        ),
+        methods=("GET", "POST", "DELETE"),
     )
 
 
@@ -95,20 +137,10 @@ def transcribe_song(req: https_fn.Request) -> https_fn.Response:
     Verifies the Firebase ID token + allowlist, reads the audio, runs the two-step
     Gemini transcription, and records a ledger entry.
     """
-    if req.method != "POST":
-        return https_fn.Response(
-            json.dumps({"error": "Method not allowed.", "code": "validation_error"}),
-            status=405,
-            mimetype="application/json",
-        )
-    body = req.get_json(silent=True) or {}
-    code, payload = handle_transcribe_song(
-        build_container(), bearer_token(req.headers), body
-    )
-    return https_fn.Response(
-        json.dumps(payload),
-        status=code,
-        mimetype="application/json",
+    return _run(
+        "transcribe_song",
+        req,
+        lambda body: handle_transcribe_song(build_container(), bearer_token(req.headers), body),
     )
 
 
@@ -119,20 +151,10 @@ def generate_script(req: https_fn.Request) -> https_fn.Response:
     Body: { docType: 'lyric'|'storyscript', agentModel?, userNotes?, projectId?,
     project: {title, concept, visualStyle, targetAge, vocalMode}, characters: [...] }.
     """
-    if req.method != "POST":
-        return https_fn.Response(
-            json.dumps({"error": "Method not allowed.", "code": "validation_error"}),
-            status=405,
-            mimetype="application/json",
-        )
-    body = req.get_json(silent=True) or {}
-    code, payload = handle_generate_script(
-        build_container(), bearer_token(req.headers), body
-    )
-    return https_fn.Response(
-        json.dumps(payload),
-        status=code,
-        mimetype="application/json",
+    return _run(
+        "generate_script",
+        req,
+        lambda body: handle_generate_script(build_container(), bearer_token(req.headers), body),
     )
 
 
@@ -143,20 +165,10 @@ def audio_probe(req: https_fn.Request) -> https_fn.Response:
     Body: { url, mimeType? }. Client uploads to Storage first, then calls this to
     fill in durationSec/sampleRate/channels for the project's AudioAsset.
     """
-    if req.method != "POST":
-        return https_fn.Response(
-            json.dumps({"error": "Method not allowed.", "code": "validation_error"}),
-            status=405,
-            mimetype="application/json",
-        )
-    body = req.get_json(silent=True) or {}
-    code, payload = handle_audio_probe(
-        build_container(), bearer_token(req.headers), body
-    )
-    return https_fn.Response(
-        json.dumps(payload),
-        status=code,
-        mimetype="application/json",
+    return _run(
+        "audio_probe",
+        req,
+        lambda body: handle_audio_probe(build_container(), bearer_token(req.headers), body),
     )
 
 
@@ -166,18 +178,10 @@ def generate_song(req: https_fn.Request) -> https_fn.Response:
 
     Body: { lyrics, songLength?: 'clip'|'full_track', style?, projectId?, title? }.
     """
-    if req.method != "POST":
-        return https_fn.Response(
-            json.dumps({"error": "Method not allowed.", "code": "validation_error"}),
-            status=405,
-            mimetype="application/json",
-        )
-    body = req.get_json(silent=True) or {}
-    code, payload = handle_generate_song(
-        build_container(), bearer_token(req.headers), body
-    )
-    return https_fn.Response(
-        json.dumps(payload), status=code, mimetype="application/json"
+    return _run(
+        "generate_song",
+        req,
+        lambda body: handle_generate_song(build_container(), bearer_token(req.headers), body),
     )
 
 
@@ -187,18 +191,10 @@ def generate_voiceover(req: https_fn.Request) -> https_fn.Response:
 
     Body: { scriptText, voiceName?, multiSpeaker?, projectId?, title? }.
     """
-    if req.method != "POST":
-        return https_fn.Response(
-            json.dumps({"error": "Method not allowed.", "code": "validation_error"}),
-            status=405,
-            mimetype="application/json",
-        )
-    body = req.get_json(silent=True) or {}
-    code, payload = handle_generate_voiceover(
-        build_container(), bearer_token(req.headers), body
-    )
-    return https_fn.Response(
-        json.dumps(payload), status=code, mimetype="application/json"
+    return _run(
+        "generate_voiceover",
+        req,
+        lambda body: handle_generate_voiceover(build_container(), bearer_token(req.headers), body),
     )
 
 
@@ -210,18 +206,10 @@ def recommend_scenes(req: https_fn.Request) -> https_fn.Response:
     transcriptText?, concept?, visualStyle?, targetAge?, vocalMode?,
     castCharacterIds?, characters?, title?, agentModel?, projectId? }.
     """
-    if req.method != "POST":
-        return https_fn.Response(
-            json.dumps({"error": "Method not allowed.", "code": "validation_error"}),
-            status=405,
-            mimetype="application/json",
-        )
-    body = req.get_json(silent=True) or {}
-    code, payload = handle_recommend_scenes(
-        build_container(), bearer_token(req.headers), body
-    )
-    return https_fn.Response(
-        json.dumps(payload), status=code, mimetype="application/json"
+    return _run(
+        "recommend_scenes",
+        req,
+        lambda body: handle_recommend_scenes(build_container(), bearer_token(req.headers), body),
     )
 
 
@@ -234,18 +222,10 @@ def direct_scenes(req: https_fn.Request) -> https_fn.Response:
     agentModel?, projectId?, scenes: [ScenePlan], project?: { title, visualStyle,
     targetAge, concept, vocalMode, castCharacterIds, agentMemory }, characters? }.
     """
-    if req.method != "POST":
-        return https_fn.Response(
-            json.dumps({"error": "Method not allowed.", "code": "validation_error"}),
-            status=405,
-            mimetype="application/json",
-        )
-    body = req.get_json(silent=True) or {}
-    code, payload = handle_direct_scenes(
-        build_container(), bearer_token(req.headers), body
-    )
-    return https_fn.Response(
-        json.dumps(payload), status=code, mimetype="application/json"
+    return _run(
+        "direct_scenes",
+        req,
+        lambda body: handle_direct_scenes(build_container(), bearer_token(req.headers), body),
     )
 
 
@@ -257,18 +237,10 @@ def generate_frame(req: https_fn.Request) -> https_fn.Response:
     imageModel?, imageSize?, repromptInstruction?, useCurrentFrameAsBase?,
     visualStyle?, projectTitle?, agentMemory?, characters?, projectId? }.
     """
-    if req.method != "POST":
-        return https_fn.Response(
-            json.dumps({"error": "Method not allowed.", "code": "validation_error"}),
-            status=405,
-            mimetype="application/json",
-        )
-    body = req.get_json(silent=True) or {}
-    code, payload = handle_generate_frame(
-        build_container(), bearer_token(req.headers), body
-    )
-    return https_fn.Response(
-        json.dumps(payload), status=code, mimetype="application/json"
+    return _run(
+        "generate_frame",
+        req,
+        lambda body: handle_generate_frame(build_container(), bearer_token(req.headers), body),
     )
 
 
@@ -280,18 +252,10 @@ def generate_scene(req: https_fn.Request) -> https_fn.Response:
     videoModel?, visualStyle?, projectTitle?, agentMemory?, characters?,
     projectId? }.
     """
-    if req.method != "POST":
-        return https_fn.Response(
-            json.dumps({"error": "Method not allowed.", "code": "validation_error"}),
-            status=405,
-            mimetype="application/json",
-        )
-    body = req.get_json(silent=True) or {}
-    code, payload = handle_generate_scene(
-        build_container(), bearer_token(req.headers), body
-    )
-    return https_fn.Response(
-        json.dumps(payload), status=code, mimetype="application/json"
+    return _run(
+        "generate_scene",
+        req,
+        lambda body: handle_generate_scene(build_container(), bearer_token(req.headers), body),
     )
 
 
@@ -306,18 +270,10 @@ def assemble_video(req: https_fn.Request) -> https_fn.Response:
     shortsMode?, projectId?, projectTitle? }. FFmpeg assembly runs on the Cloud
     Run render image; on the Functions runtime it returns ffmpeg_unavailable.
     """
-    if req.method != "POST":
-        return https_fn.Response(
-            json.dumps({"error": "Method not allowed.", "code": "validation_error"}),
-            status=405,
-            mimetype="application/json",
-        )
-    body = req.get_json(silent=True) or {}
-    code, payload = handle_assemble_video(
-        build_container(), bearer_token(req.headers), body
-    )
-    return https_fn.Response(
-        json.dumps(payload), status=code, mimetype="application/json"
+    return _run(
+        "assemble_video",
+        req,
+        lambda body: handle_assemble_video(build_container(), bearer_token(req.headers), body),
     )
 
 

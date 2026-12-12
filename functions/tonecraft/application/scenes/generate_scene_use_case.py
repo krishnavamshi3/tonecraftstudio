@@ -42,6 +42,7 @@ from ...infrastructure.ai.models import (
     video_credits,
 )
 from ..credits.budget_guard import BudgetGuard
+from ..ratelimit.rate_limit_guard import RateLimitGuard
 
 _DEFAULT_STYLE = "3D Stop-Motion Felt Storybook"
 
@@ -213,6 +214,7 @@ class GenerateSceneUseCase:
         media_fetch: MediaFetchPort,
         ledger: LedgerPort,
         budget: BudgetGuard | None = None,
+        rate_limiter: RateLimitGuard | None = None,
         *,
         frame_extractor: VideoFrameExtractorPort | None = None,
     ) -> None:
@@ -221,6 +223,7 @@ class GenerateSceneUseCase:
         self._media = media_fetch
         self._ledger = ledger
         self._budget = budget
+        self._rate_limiter = rate_limiter
         self._frame_extractor = frame_extractor
 
     def execute(
@@ -263,6 +266,13 @@ class GenerateSceneUseCase:
                 owner_id=user.uid,
                 project_id=request.project_id,
                 planned_credits=credits,
+            )
+            if denied is not None:
+                return Err(denied)
+
+        if self._rate_limiter is not None:
+            denied = self._rate_limiter.check_and_reserve(
+                owner_id=user.uid, model=model
             )
             if denied is not None:
                 return Err(denied)

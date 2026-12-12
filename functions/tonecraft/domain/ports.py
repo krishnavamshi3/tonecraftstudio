@@ -91,6 +91,31 @@ class ProjectBudgetPort(ABC):
     def budget_for(self, owner_id: str, project_id: str) -> float | None: ...
 
 
+# --- Rate limiting ------------------------------------------------------------
+@dataclass(frozen=True)
+class ReserveResult:
+    """Outcome of one atomic fixed-window reservation. `allowed` is False when the
+    window already holds `limit` reservations; `retry_after_seconds` is the time
+    until that window resets (so the caller can surface a retry hint)."""
+
+    allowed: bool
+    retry_after_seconds: int = 0
+
+
+class UsageCounterPort(ABC):
+    """Durable fixed-window usage counter shared across function instances.
+
+    `try_reserve` atomically increments the counter for `scope`'s current window
+    and reports whether the reservation stayed within `limit`. One call == one
+    guarded dimension (e.g. a per-user-per-minute bucket). Reserving nothing when
+    over the limit keeps a refused call from consuming a slot."""
+
+    @abstractmethod
+    def try_reserve(
+        self, scope: str, limit: int, window_seconds: int, now_epoch: int
+    ) -> ReserveResult: ...
+
+
 # --- Async jobs ---------------------------------------------------------------
 class JobStorePort(ABC):
     """Writes the long-running job lifecycle doc the client watches

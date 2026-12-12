@@ -19,6 +19,7 @@ from ...domain.ports import (
 from ...domain.result import Err, Ok, Result
 from ...infrastructure.ai.models import select_lyria_model, usd_for_credits
 from ..credits.budget_guard import BudgetGuard
+from ..ratelimit.rate_limit_guard import RateLimitGuard
 
 _FULL_TRACK = "full_track"
 
@@ -48,12 +49,14 @@ class GenerateSongUseCase:
         probe: AudioProbePort,
         ledger: LedgerPort,
         budget: BudgetGuard | None = None,
+        rate_limiter: RateLimitGuard | None = None,
     ) -> None:
         self._music = music
         self._storage = storage
         self._probe = probe
         self._ledger = ledger
         self._budget = budget
+        self._rate_limiter = rate_limiter
 
     def execute(
         self, request: GenerateSongRequest, user: AuthenticatedUser
@@ -71,6 +74,13 @@ class GenerateSongUseCase:
                 owner_id=user.uid,
                 project_id=request.project_id,
                 planned_credits=selection.credits,
+            )
+            if denied is not None:
+                return Err(denied)
+
+        if self._rate_limiter is not None:
+            denied = self._rate_limiter.check_and_reserve(
+                owner_id=user.uid, model=selection.model_id
             )
             if denied is not None:
                 return Err(denied)

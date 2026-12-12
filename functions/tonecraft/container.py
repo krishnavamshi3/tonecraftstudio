@@ -20,6 +20,7 @@ from .application.characters.generate_character_image_use_case import (
 from .application.credits.budget_guard import BudgetGuard
 from .application.frames.generate_frame_use_case import GenerateFrameUseCase
 from .application.jobs.job_coordinator import JobCoordinator
+from .application.ratelimit.rate_limit_guard import RateLimitGuard
 from .application.scenes.direct_scenes_use_case import DirectScenesUseCase
 from .application.scenes.generate_scene_use_case import GenerateSceneUseCase
 from .application.scenes.recommend_scenes_use_case import RecommendScenesUseCase
@@ -60,7 +61,10 @@ from .infrastructure.ai.registry import AiProviderRegistry
 from .infrastructure.auth.firebase_token_verifier import FirebaseTokenVerifier
 from .infrastructure.auth.firestore_allowlist import FirestoreAllowlist
 from .infrastructure.auth.firestore_allowlist_admin import FirestoreAllowlistAdmin
-from .infrastructure.config.env_config import EnvStudioConfig
+from .infrastructure.config.env_config import (
+    EnvStudioConfig,
+    rate_limit_config_from_env,
+)
 from .infrastructure.media.ffmpeg_assembler import FfmpegMediaAssembler
 from .infrastructure.media.ffmpeg_probe import FfmpegMediaProbe
 from .infrastructure.media.ffprobe_adapter import FfprobeAudioAdapter
@@ -77,6 +81,7 @@ from .infrastructure.persistence.firestore_ledger_read import FirestoreLedgerRea
 from .infrastructure.persistence.firestore_project_budget import (
     FirestoreProjectBudget,
 )
+from .infrastructure.ratelimit.firestore_usage_counter import FirestoreUsageCounter
 from .infrastructure.storage.gcs_audio_storage import GcsAudioStorage
 from .infrastructure.storage.gcs_image_storage import GcsImageStorage
 from .infrastructure.storage.gcs_video_storage import GcsVideoStorage
@@ -153,6 +158,14 @@ class Container:
         self._budget = BudgetGuard(
             FirestoreProjectBudget(), FirestoreLedgerRead()
         )
+        # Gemini rate-limit guard: refuses a call before it reaches the provider
+        # when a configured usage window is full (a clean 429, not a provider
+        # quota error). Counters are shared across instances via Firestore so a
+        # *global* cap is not multiplied by the instance count. All limits default
+        # to 0 (disabled), so this is a no-op until GEMINI_RL_* is set.
+        self._rate_limiter = RateLimitGuard(
+            FirestoreUsageCounter(), rate_limit_config_from_env()
+        )
         # Async job lifecycle store for long jobs (frames/scenes/assembly).
         self._jobs = FirestoreJobStore()
 
@@ -174,7 +187,7 @@ class Container:
     def generate_character_use_case(self) -> GenerateCharacterImageUseCase:
         image: ImageGenerationPort = self._registry.resolve("image", "gemini")
         return GenerateCharacterImageUseCase(
-            image, self._storage, self._ledger, self._budget
+            image, self._storage, self._ledger, self._budget, self._rate_limiter
         )
 
     def manage_allowlist_use_case(self) -> ManageAllowlistUseCase:
@@ -185,12 +198,18 @@ class Container:
             "transcription", "gemini"
         )
         return TranscribeSongUseCase(
-            self._media_fetch, transcription, self._ledger, self._budget
+            self._media_fetch,
+            transcription,
+            self._ledger,
+            self._budget,
+            self._rate_limiter,
         )
 
     def generate_script_use_case(self) -> GenerateScriptUseCase:
         text_gen: TextGenerationPort = self._registry.resolve("text", "gemini")
-        return GenerateScriptUseCase(text_gen, self._ledger, self._budget)
+        return GenerateScriptUseCase(
+            text_gen, self._ledger, self._budget, self._rate_limiter
+        )
 
     def probe_audio_use_case(self) -> ProbeAudioUseCase:
         return ProbeAudioUseCase(self._media_fetch, self._audio_probe)
@@ -198,7 +217,12 @@ class Container:
     def generate_song_use_case(self) -> GenerateSongUseCase:
         music: MusicGenerationPort = self._registry.resolve("music", "lyria")
         return GenerateSongUseCase(
-            music, self._audio_storage, self._audio_probe, self._ledger, self._budget
+            music,
+            self._audio_storage,
+            self._audio_probe,
+            self._ledger,
+            self._budget,
+            self._rate_limiter,
         )
 
     def generate_voiceover_use_case(self) -> GenerateVoiceoverUseCase:
@@ -209,19 +233,26 @@ class Container:
             self._audio_probe,
             self._ledger,
             self._budget,
+            self._rate_limiter,
         )
 
     def recommend_scenes_use_case(self) -> RecommendScenesUseCase:
         director: SceneDirectorPort = self._registry.resolve("director", "gemini")
         return RecommendScenesUseCase(
-            director, self._media_fetch, self._ledger, self._budget
+            director,
+            self._media_fetch,
+            self._ledger,
+            self._budget,
+            self._rate_limiter,
         )
 
     def direct_scenes_use_case(self) -> DirectScenesUseCase:
         redirector: SceneRedirectorPort = self._registry.resolve(
             "redirector", "gemini"
         )
-        return DirectScenesUseCase(redirector, self._ledger, self._budget)
+        return DirectScenesUseCase(
+            redirector, self._ledger, self._budget, self._rate_limiter
+        )
 
     def generate_scene_use_case(self) -> GenerateSceneUseCase:
         video: VideoGenerationPort = self._registry.resolve("video", "gemini")
@@ -231,13 +262,19 @@ class Container:
             self._media_fetch,
             self._ledger,
             self._budget,
+            self._rate_limiter,
             frame_extractor=self._frame_extractor,
         )
 
     def generate_frame_use_case(self) -> GenerateFrameUseCase:
         image: ImageGenerationPort = self._registry.resolve("image", "gemini")
         return GenerateFrameUseCase(
-            image, self._storage, self._media_fetch, self._ledger, self._budget
+            image,
+            self._storage,
+            self._media_fetch,
+            self._ledger,
+            self._budget,
+            self._rate_limiter,
         )
 
     def assemble_video_use_case(self) -> AssembleVideoUseCase:

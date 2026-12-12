@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../features/admin/presentation/admin_allowlist_page.dart';
+import '../../features/admin/presentation/admin_providers.dart';
 import '../../features/auth/presentation/access_denied_page.dart';
 import '../../features/auth/presentation/auth_providers.dart';
 import '../../features/auth/presentation/sign_in_page.dart';
@@ -59,6 +61,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: CharacterVaultPage.routePath,
         name: CharacterVaultPage.routeName,
         builder: (context, state) => const CharacterVaultPage(),
+      ),
+      GoRoute(
+        path: AdminAllowlistPage.routePath,
+        name: AdminAllowlistPage.routeName,
+        // Admin-only: a non-admin who reaches /admin is bounced to the studio.
+        redirect: (context, state) =>
+            ref.read(isAdminProvider) ? null : ProjectStudioPage.routePath,
+        builder: (context, state) => const AdminAllowlistPage(),
       ),
       GoRoute(
         path: StatusPage.routePath,

@@ -567,6 +567,39 @@ class FakeLedgerRepository implements LedgerRepository {
   }
 }
 
+/// In-memory [AdminAllowlistRepository] that records allowlist mutations.
+class FakeAdminAllowlistRepository implements AdminAllowlistRepository {
+  FakeAdminAllowlistRepository({List<AllowedUser> seed = const []})
+    : _users = {for (final u in seed) u.email: u};
+
+  final Map<String, AllowedUser> _users;
+  final List<AllowedUser> upserted = [];
+  final List<String> removed = [];
+  Result<List<AllowedUser>>? listResult;
+  Result<AllowedUser>? upsertResult;
+
+  @override
+  Future<Result<List<AllowedUser>>> listAllowedUsers() async {
+    if (listResult case final r?) return r;
+    return Result.ok(_users.values.toList(growable: false));
+  }
+
+  @override
+  Future<Result<AllowedUser>> upsertAllowedUser(AllowedUser user) async {
+    if (upsertResult case final r?) return r;
+    upserted.add(user);
+    _users[user.email] = user;
+    return Result.ok(user);
+  }
+
+  @override
+  Future<Result<void>> removeAllowedUser(String email) async {
+    removed.add(email);
+    _users.remove(email);
+    return const Result.ok(null);
+  }
+}
+
 /// A planning-only scene (no ownerId/projectId — as the director returns it).
 Scene fakeScene({required String id, required int index, String? title}) =>
     Scene(
