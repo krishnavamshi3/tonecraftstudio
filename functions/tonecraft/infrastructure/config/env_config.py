@@ -4,10 +4,14 @@ emulator). Implements StudioConfigPort. Never logs secret values."""
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 
 from ...domain.entities.studio_status import StudioModels
 from ...domain.ports import StudioConfigPort
 from ..ai.models import default_models
+
+_MINUTE = 60
+_DAY = 86_400
 
 
 class EnvStudioConfig(StudioConfigPort):
@@ -18,3 +22,43 @@ class EnvStudioConfig(StudioConfigPort):
 
     def active_models(self) -> StudioModels:
         return default_models()
+
+
+@dataclass(frozen=True)
+class RateLimitConfig:
+    """Configured Gemini request-count caps. Each limit is a request count per
+    window; `0` (the default) disables that dimension — mirroring BudgetGuard's
+    "no cap" semantics, so rate limiting is opt-in per environment.
+
+    - `global_rpm`: requests/minute across all users and models (the primary
+      provider-429 shield).
+    - `user_rpm` / `user_rpd`: requests/minute and requests/day per user
+      (fairness + an abuse/cost cap)."""
+
+    global_rpm: int = 0
+    user_rpm: int = 0
+    user_rpd: int = 0
+
+    @property
+    def any_enabled(self) -> bool:
+        return self.global_rpm > 0 or self.user_rpm > 0 or self.user_rpd > 0
+
+
+def _int_env(name: str) -> int:
+    """Reads a non-negative int env var; blank/invalid/negative -> 0 (disabled)."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return 0
+    try:
+        value = int(raw)
+    except ValueError:
+        return 0
+    return value if value > 0 else 0
+
+
+def rate_limit_config_from_env() -> RateLimitConfig:
+    return RateLimitConfig(
+        global_rpm=_int_env("GEMINI_RL_GLOBAL_RPM"),
+        user_rpm=_int_env("GEMINI_RL_USER_RPM"),
+        user_rpd=_int_env("GEMINI_RL_USER_RPD"),
+    )

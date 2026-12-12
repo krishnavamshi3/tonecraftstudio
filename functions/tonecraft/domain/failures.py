@@ -47,6 +47,18 @@ class BudgetFailure(Failure):
 
 
 @dataclass(frozen=True)
+class RateLimitFailure(Failure):
+    """A configured usage limit would be exceeded, so the call is refused *before*
+    reaching the provider (a clean 429 instead of a hard provider quota error).
+    `retry_after_seconds` is the time until the breached window resets, so the
+    client can degrade gracefully (e.g. "try again in Ns")."""
+
+    code: str = "rate_limited"
+    http_status: int = 429
+    retry_after_seconds: int = 0
+
+
+@dataclass(frozen=True)
 class ProviderFailure(Failure):
     """An upstream AI/provider error (mapped from the SDK, never leaked raw)."""
 

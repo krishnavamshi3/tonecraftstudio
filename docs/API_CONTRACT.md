@@ -7,6 +7,13 @@
 All privileged calls carry `Authorization: Bearer <firebase_id_token>`; the server verifies it and
 re‑checks the allowlist. Errors: `{ "error": string, "code": string }` with an HTTP status.
 
+**Rate limiting (any AI capability).** When a configured Gemini usage limit is reached, the call is
+refused *before* it reaches the provider with HTTP **429** and body
+`{ "error": string, "code": "rate_limited", "retryAfterSeconds": number }` — `retryAfterSeconds` is the
+time until the breached window resets, so the client can show "try again in Ns" rather than an opaque
+error. Limits are server-configured (`GEMINI_RL_GLOBAL_RPM`, `GEMINI_RL_USER_RPM`, `GEMINI_RL_USER_RPD`;
+see [ENV_SETUP.md](./ENV_SETUP.md)) and disabled by default. Design: [ADR-0008](./adr/0008-gemini-rate-limit-guard.md).
+
 ## Legacy endpoint inventory (to port)
 
 | # | Method | Path | Capability | Phase |
