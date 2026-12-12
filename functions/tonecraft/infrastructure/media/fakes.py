@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from ...domain.entities.audio import AudioMetadata
-from ...domain.entities.media import FetchedMedia, GeneratedVideo
+from ...domain.entities.media import FetchedMedia, GeneratedImage, GeneratedVideo
 from ...domain.ports import (
     AssemblySpec,
     AudioProbePort,
     MediaAssemblyPort,
     MediaFetchPort,
     MediaProbePort,
+    VideoFrameExtractorPort,
 )
 
 
@@ -72,4 +73,20 @@ class FakeMediaAssembler(MediaAssemblyPort):
             data=b"\x00\x00\x00\x18ftypmp42-fake-master",
             mime_type="video/mp4",
             model="ffmpeg",
+        )
+
+
+class FakeVideoFrameExtractor(VideoFrameExtractorPort):
+    def __init__(self, *, fail: bool = False) -> None:
+        self._fail = fail
+        self.last_video: FetchedMedia | None = None
+
+    def extract_last_frame(self, video: FetchedMedia) -> GeneratedImage:
+        self.last_video = video
+        if self._fail:
+            raise RuntimeError("ffmpeg frame extraction failed")
+        return GeneratedImage(
+            data=b"\x89PNG\r\n\x1a\n-fake-last-frame",
+            mime_type="image/png",
+            model="ffmpeg-lastframe",
         )

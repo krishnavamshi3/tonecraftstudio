@@ -71,6 +71,8 @@ def handle_generate_scene(
         characters=characters,
         prev_interaction_id_16x9=_opt_str(prev.get("videoInteractionId16x9")),
         prev_interaction_id_9x16=_opt_str(prev.get("videoInteractionId9x16")),
+        prev_clip_url_16x9=_opt_str(prev.get("clip16x9Url")),
+        prev_clip_url_9x16=_opt_str(prev.get("clip9x16Url")),
         project_id=_opt_str(body.get("projectId")),
     )
 

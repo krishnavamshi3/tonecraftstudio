@@ -82,6 +82,10 @@ class ApiVideoGenerationRepository implements VideoGenerationRepository {
     'finalFrameUrl': s.finalFrameUrl,
     'videoInteractionId16x9': s.videoInteractionId16x9,
     'videoInteractionId9x16': s.videoInteractionId9x16,
+    // Clip URLs let the server fall back to last-frame extension when the
+    // native interaction id is unavailable (Phase G continuity fallback).
+    'clip16x9Url': s.clip16x9Url,
+    'clip9x16Url': s.clip9x16Url,
   };
 
   Map<String, dynamic> _characterBody(Character c) => {

@@ -3,10 +3,19 @@ keyframe, with character references, lip-sync performance direction, and
 seamless multi-turn extension of the previous scene.
 Ported from legacy POST /api/projects/:id/generate-scene.
 
-The legacy Files-API upload + FFmpeg last-frame extension fallbacks are deferred
-(they need ffmpeg + the Files API); native previous_interaction_id chaining is
-ported. When an extension has no previous interaction id, we ask the creator to
-render the previous scene first (matching the legacy guard)."""
+Extension continuity is resolved in two tiers, mirroring the legacy pipeline:
+1. **Native chaining** (preferred) — ``previous_interaction_id`` extends the
+   previous shot inside the model, pixel-for-pixel.
+2. **Last-frame fallback** (Phase G) — when no interaction id is available (it is
+   aspect-specific and can be absent, e.g. the previous clip was rendered in an
+   earlier session) but the previous clip's URL is, a ``VideoFrameExtractorPort``
+   pulls that clip's final frame (ffmpeg, on the Cloud Run render image) and
+   seeds a fresh image-conditioned shot from it, so the scene still starts on the
+   exact ending composition. The legacy Files-API upload path is superseded by
+   this ffmpeg route (ADR-0002: ffmpeg already runs on Cloud Run).
+
+Only when neither tier can supply continuity do we fall back to the legacy guard
+and ask the creator to render the previous scene first."""
 
 from __future__ import annotations
 
@@ -19,6 +28,7 @@ from ...domain.failures import ProviderFailure, ValidationFailure
 from ...domain.ports import (
     LedgerPort,
     MediaFetchPort,
+    VideoFrameExtractorPort,
     VideoGenerationPort,
     VideoGenerationRequest,
     VideoStoragePort,
@@ -71,6 +81,10 @@ class GenerateSceneRequest:
     # Previous-scene interaction ids for seamless extension (aspect-specific).
     prev_interaction_id_16x9: str | None = None
     prev_interaction_id_9x16: str | None = None
+    # Previous-scene clip URLs (aspect-specific) — the last-frame fallback source
+    # when the native interaction id is unavailable.
+    prev_clip_url_16x9: str | None = None
+    prev_clip_url_9x16: str | None = None
     project_id: str | None = None
 
 
@@ -199,12 +213,15 @@ class GenerateSceneUseCase:
         media_fetch: MediaFetchPort,
         ledger: LedgerPort,
         budget: BudgetGuard | None = None,
+        *,
+        frame_extractor: VideoFrameExtractorPort | None = None,
     ) -> None:
         self._video = video
         self._storage = storage
         self._media = media_fetch
         self._ledger = ledger
         self._budget = budget
+        self._frame_extractor = frame_extractor
 
     def execute(
         self, request: GenerateSceneRequest, user: AuthenticatedUser
@@ -226,14 +243,19 @@ class GenerateSceneUseCase:
             if request.aspect_ratio == "9:16"
             else request.prev_interaction_id_16x9
         )
+        # Tier 2 continuity: no native interaction id, so try the last-frame
+        # fallback (extract the previous clip's final frame and seed from it).
+        continuation_frame: FetchedMedia | None = None
         if is_extension and not prev_id:
-            return Err(
-                ValidationFailure(
-                    f"Scene {request.scene_index} extends the previous scene — "
-                    f"generate Scene {request.scene_index - 1}'s clip first, or turn "
-                    "off Extend Previous Scene."
+            continuation_frame = self._extension_fallback_frame(request)
+            if continuation_frame is None:
+                return Err(
+                    ValidationFailure(
+                        f"Scene {request.scene_index} extends the previous scene — "
+                        f"generate Scene {request.scene_index - 1}'s clip first, or turn "
+                        "off Extend Previous Scene."
+                    )
                 )
-            )
 
         credits = video_credits(resolution, duration)
         if self._budget is not None:
@@ -249,7 +271,10 @@ class GenerateSceneUseCase:
         perf = performance_instruction(request, singer, duration)
 
         if is_extension:
-            refs, notes = self._references(request, max_parts=4, max_per_char=1)
+            if continuation_frame is not None:
+                refs, notes = self._fallback_references(request, continuation_frame)
+            else:
+                refs, notes = self._references(request, max_parts=4, max_per_char=1)
             prompt = build_scene_prompt(
                 request, mode="extension", ref_notes=notes, perf=perf, duration=duration
             )
@@ -306,6 +331,48 @@ class GenerateSceneUseCase:
                 resolution_used=resolution,
             )
         )
+
+    def _extension_fallback_frame(
+        self, request: GenerateSceneRequest
+    ) -> FetchedMedia | None:
+        """Pull the previous clip's final frame (ffmpeg) to seed a fresh shot
+        when native chaining is unavailable. Returns ``None`` when no extractor
+        is configured, no previous clip URL is known, or the fetch/extract fails
+        — the caller then surfaces the legacy "render the previous scene" guard."""
+        if self._frame_extractor is None:
+            return None
+        prev_clip_url = (
+            request.prev_clip_url_9x16
+            if request.aspect_ratio == "9:16"
+            else request.prev_clip_url_16x9
+        )
+        if not prev_clip_url:
+            return None
+        clip = self._fetch(prev_clip_url)
+        if clip is None:
+            return None
+        try:
+            frame = self._frame_extractor.extract_last_frame(clip)
+        except Exception:  # noqa: BLE001 - fallback is best-effort; degrade to the guard
+            return None
+        return FetchedMedia(data=frame.data, mime_type=frame.mime_type)
+
+    def _fallback_references(
+        self, request: GenerateSceneRequest, continuation_frame: FetchedMedia
+    ) -> tuple[list[FetchedMedia], list[str]]:
+        """References for the last-frame fallback: the extracted final frame of
+        the previous scene leads (as the exact continuation anchor), then the
+        character sheets fill the remaining slots."""
+        notes = [
+            f"Reference image 1 is the EXACT FINAL FRAME of Scene "
+            f"{request.scene_index - 1}. Begin frame 1 matching this precise "
+            "composition, character positions, outfits, lighting, and background, "
+            "then continue the motion forward seamlessly with no jump cut."
+        ]
+        more, more_notes = self._references(
+            request, max_parts=4, max_per_char=1, start_count=1
+        )
+        return [continuation_frame] + more, notes + more_notes
 
     def _fresh_references(
         self, request: GenerateSceneRequest
