@@ -251,3 +251,23 @@ test('14: clients cannot write job docs (server-only)', async () => {
   await assertFails(updateDoc(doc(db, 'jobs', 'job_2'), { status: 'ready' }));
   await assertFails(deleteDoc(doc(db, 'jobs', 'job_2')));
 });
+
+// --- Rate-limit counters: server-internal, no client access at all ---
+// The Gemini usage counters are written and read only by the Admin SDK (which
+// bypasses rules). A client must not be able to read them (probing remaining
+// quota) or write them (resetting a bucket to bypass the guard).
+test('15: rate-limit counters are fully server-internal (no client read/write)', async () => {
+  await seed((db) =>
+    setDoc(doc(db, 'rateLimits', 'bucket_1'), {
+      count: 3,
+      scope: 'global|*|rpm',
+      expiresAt: serverTimestamp(),
+    }),
+  );
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+
+  await assertFails(getDoc(doc(db, 'rateLimits', 'bucket_1')));
+  await assertFails(setDoc(doc(db, 'rateLimits', 'bucket_2'), { count: 0 }));
+  await assertFails(updateDoc(doc(db, 'rateLimits', 'bucket_1'), { count: 0 }));
+  await assertFails(deleteDoc(doc(db, 'rateLimits', 'bucket_1')));
+});

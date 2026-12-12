@@ -258,7 +258,7 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
-- **2026-12-12 (38)** — **Phase F (Phase 5 hardening) DONE.** Three workstreams.
+- **2026-12-12 (39)** — **Phase F (Phase 5 hardening) DONE.** Three workstreams.
   **(1) Admin allowlist UI** (capability #7, the last 🟡 → ✅). A new admin-only **Access Management** screen
   (`features/admin`): `AdminAllowlistPage` at `/admin` with an invite sheet (email + creator/viewer role +
   optional note) and a per-user manage menu (pause / resume / change role / revoke-with-confirm). Clean-arch
@@ -289,6 +289,19 @@ Cross‑cutting:
   (+9); ruff + mypy clean, **190 pytest** (+18: 7 metrics, 8 cost, 4 load — parametrized). **Deferred
   (unchanged):** `flutterfire configure` (needs a real Firebase project); the observability dashboard +
   alert policies as IaC and distributed tracing (need a GCP project). **Next: Phase G.**
+- **2026-12-12 (38)** — **Gemini rate-limit guard (self-contained, own PR).** Added a `RateLimitGuard`
+  (`application/ratelimit/`) enforced at the same call site as `BudgetGuard`, just before each AI use case's
+  Gemini call, so the backend refuses with a clean **429** (`code: rate_limited`, `retryAfterSeconds`)
+  *before* hitting a provider quota instead of surfacing an opaque 429. Behind a `UsageCounterPort`: the
+  `FirestoreUsageCounter` adapter keeps **fixed-window** counters in a server-only `rateLimits/` collection,
+  reserved atomically via a transaction (shared across instances so a *global* cap isn't multiplied by the
+  instance count); `InMemoryUsageCounter` fake backs tests. Three env-configured request-count limits, all
+  default **OFF** (`0`): `GEMINI_RL_GLOBAL_RPM`, `GEMINI_RL_USER_RPM`, `GEMINI_RL_USER_RPD`
+  (`RateLimitConfig` in `env_config.py`). Wired through `container.py` into all 9 AI use cases
+  (optional `rate_limiter`, default `None`). `firestore.rules` denies all client access to `rateLimits`
+  (Dirty-Dozen case 15). Design: [ADR-0008](./adr/0008-gemini-rate-limit-guard.md). **Gate:** ruff + mypy
+  clean, **185 pytest** (+20: guard under/at/over, window rollover, multi-dimension, per-user isolation,
+  config parsing, HTTP mapping, use-case wiring), rules **15/15** on the JDK-25 emulator.
 - **2026-12-12 (37)** — **Phase E (infra: Cloud Run ffmpeg image + CI) DONE.**
   **(1) Cloud Run render image.** `infra/cloudrun/`: a `python:3.12-slim` + ffmpeg Dockerfile and a tiny
   Flask service (`server.py` — `POST /assemble` reconstructs the `AssemblySpec` from the posted wire JSON and
