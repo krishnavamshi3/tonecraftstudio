@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
+import '../../../design_system/video/inline_video_player.dart';
 import '../../character_vault/presentation/character_providers.dart';
 import 'project_providers.dart';
 
@@ -792,8 +793,8 @@ class _SceneTile extends ConsumerWidget {
 }
 
 /// Per-scene video rendering: a 16:9 / 9:16 generate control for each enabled
-/// deliverable, plus a status line and a clip-ready preview (keyframe thumbnail
-/// with a play affordance — an inline player is a later refinement).
+/// deliverable, plus a status line and a clip-ready preview — a tap-to-play
+/// inline video player (keyframe poster) once the clip has a servable URL.
 class _ClipControls extends StatelessWidget {
   const _ClipControls({
     required this.scene,
@@ -872,17 +873,19 @@ class _ClipControls extends StatelessWidget {
               ),
           ],
         ),
-        if (scene.hasClip16x9 && keyframe != null) ...[
+        if (scene.hasClip16x9) ...[
           const SizedBox(height: 10),
           _ClipPreview(
+            clipUrl: scene.clip16x9Url,
             keyframeUrl: keyframe,
             aspectRatio: 16 / 9,
             label: '16:9 clip ready',
           ),
         ],
-        if (scene.hasClip9x16 && keyframe != null) ...[
+        if (scene.hasClip9x16) ...[
           const SizedBox(height: 10),
           _ClipPreview(
+            clipUrl: scene.clip9x16Url,
             keyframeUrl: keyframe,
             aspectRatio: 9 / 16,
             label: '9:16 clip ready',
@@ -937,15 +940,20 @@ class _ClipButton extends StatelessWidget {
   }
 }
 
+/// A rendered scene clip: an inline [InlineVideoPlayer] when the clip URL is
+/// playable (poster = the approved keyframe), else a static keyframe still with
+/// a ready badge (the clip exists but has no servable URL yet).
 class _ClipPreview extends StatelessWidget {
   const _ClipPreview({
+    required this.clipUrl,
     required this.keyframeUrl,
     required this.aspectRatio,
     required this.label,
     this.compact = false,
   });
 
-  final String keyframeUrl;
+  final String? clipUrl;
+  final String? keyframeUrl;
   final double aspectRatio;
   final String label;
   final bool compact;
@@ -953,55 +961,64 @@ class _ClipPreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final frame = ClipRRect(
-      borderRadius: BorderRadius.circular(8),
-      child: AspectRatio(
+    final Widget preview;
+    if (isPlayableVideoUrl(clipUrl)) {
+      preview = InlineVideoPlayer(
+        url: clipUrl!,
         aspectRatio: aspectRatio,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Image.network(
-              keyframeUrl,
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) =>
-                  Container(color: theme.colorScheme.surfaceContainerHighest),
-            ),
-            Container(color: Colors.black26),
-            Center(
-              child: Icon(
-                Icons.play_circle_fill,
-                size: 40,
-                color: Colors.white.withValues(alpha: 0.92),
-              ),
-            ),
-            Positioned(
-              left: 6,
-              bottom: 6,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.black54,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  label,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: Colors.white,
+        posterUrl: keyframeUrl,
+      );
+    } else {
+      preview = ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: AspectRatio(
+          aspectRatio: aspectRatio,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (keyframeUrl != null)
+                Image.network(
+                  keyframeUrl!,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => Container(
+                    color: theme.colorScheme.surfaceContainerHighest,
+                  ),
+                )
+              else
+                Container(color: theme.colorScheme.surfaceContainerHighest),
+              Container(color: Colors.black26),
+              Positioned(
+                left: 6,
+                bottom: 6,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    label,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: Colors.white,
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
-    );
+      );
+    }
     // Keep a 9:16 preview from dominating the card width.
     return compact
         ? Align(
             alignment: Alignment.centerLeft,
-            child: SizedBox(width: 120, child: frame),
+            child: SizedBox(width: 160, child: preview),
           )
-        : frame;
+        : preview;
   }
 }
 
@@ -1217,36 +1234,49 @@ class _OutputCard extends StatelessWidget {
     final theme = Theme.of(context);
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
-      child: ListTile(
-        leading: Icon(
-          output.isAnimaticPreview
-              ? Icons.auto_stories_outlined
-              : Icons.ondemand_video_outlined,
-        ),
-        title: Text(label, style: theme.textTheme.titleSmall),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(output.mode, style: theme.textTheme.bodySmall),
-            Text(
-              '${output.durationSec}s · ${output.filename}',
-              style: theme.textTheme.bodySmall,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (isPlayableVideoUrl(output.url))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+              child: InlineVideoPlayer(
+                url: output.url,
+                aspectRatio: label.contains('9:16') ? 9 / 16 : 16 / 9,
+              ),
             ),
-          ],
-        ),
-        isThreeLine: true,
-        trailing: IconButton(
-          tooltip: 'Copy link',
-          icon: const Icon(Icons.copy_outlined),
-          onPressed: () {
-            Clipboard.setData(ClipboardData(text: output.url));
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Export link copied.')),
-            );
-          },
-        ),
+          ListTile(
+            leading: Icon(
+              output.isAnimaticPreview
+                  ? Icons.auto_stories_outlined
+                  : Icons.ondemand_video_outlined,
+            ),
+            title: Text(label, style: theme.textTheme.titleSmall),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(output.mode, style: theme.textTheme.bodySmall),
+                Text(
+                  '${output.durationSec}s · ${output.filename}',
+                  style: theme.textTheme.bodySmall,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+            isThreeLine: true,
+            trailing: IconButton(
+              tooltip: 'Copy link',
+              icon: const Icon(Icons.copy_outlined),
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: output.url));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Export link copied.')),
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }

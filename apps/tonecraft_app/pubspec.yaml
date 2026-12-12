@@ -34,6 +34,10 @@ dependencies:
   # Audio upload: object storage + file picker (Phase 2 audio slice).
   firebase_storage: ^14.1.0
   file_picker: ^8.1.2
+  # In-app video preview for scene clips + final exports (Phase G niceties).
+  # Both are web-safe (no dart:io); chewie wraps video_player with controls.
+  video_player: ^2.9.1
+  chewie: ^1.8.5
 
 dev_dependencies:
   flutter_test:

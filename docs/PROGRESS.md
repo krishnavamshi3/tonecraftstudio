@@ -7,13 +7,30 @@
 
 - **Last updated:** 2026-12-12
 - **Branch:** `feat/flutter-clean-architecture-migration`
-- **Current phase:** Phase 5 — Web, Hardening & Legacy Removal (in progress)
-- **Overall completion:** ~95% of code ported (Phase 0–4 complete, legacy deleted). Infra is now in place
-  (Cloud Run ffmpeg render image + remote adapter, async jobs, `models.py`, GitHub Actions CI). Remaining is
-  Phase 5 hardening and deferred niceties — sequenced in
-  [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) as one-session-per-phase (A–G); A–E done.
-- **Current focus:** **Phase E (infra: Cloud Run ffmpeg render image + GitHub Actions CI) is COMPLETE
-  (2026-12-12).** (1) **Cloud Run render image** — `infra/cloudrun/` holds a `python:3.12-slim`+ffmpeg
+- **Current phase:** Phase G — Deferred niceties (**COMPLETE**). This is the last phase of the
+  [EXECUTION_PLAN](./EXECUTION_PLAN.md) A–G sequence; the migration is feature-complete once Phase F
+  (PR #2) and this Phase G PR both land on the migration branch.
+- **Overall completion:** ~100% of code ported (Phase 0–4 complete, legacy deleted). Infra in place
+  (Cloud Run ffmpeg render image + remote adapters, async jobs, `models.py`, GitHub Actions CI). Of the
+  one-session-per-phase sequence (A–G): **A–E + G done on the migration branch**; **F done in parallel
+  (PR #2)**, stacked on the same base. Both PRs stack on `feat/flutter-clean-architecture-migration`.
+- **Current focus:** **Phase G (deferred niceties) is COMPLETE (2026-12-12).** Two slices, both web-safe.
+  **(1) In-app video player** — added `video_player` + `chewie` (both web-safe; `video_player_web`
+  resolved). `InlineVideoPlayer` (`apps/tonecraft_app/lib/design_system/video/`) is a lazy, tap-to-play
+  poster→player: it builds the heavy `VideoPlayerController`/`ChewieController` only on tap, so a detail
+  page with many clips never spins up a controller per card. Wired into the per-scene clip preview
+  (`_ClipPreview`, poster = approved keyframe) and the final-export output card (`_OutputCard`). Pure
+  `isPlayableVideoUrl` guard + a poster-state widget test. **(2) ffmpeg last-frame extension fallback** —
+  when a scene extends the previous one but no native `previous_interaction_id` is available, the use case
+  now extracts the previous clip's **final frame** (`VideoFrameExtractorPort` → ffmpeg on the Cloud Run
+  render image, new `POST /extract-last-frame` route) and seeds a fresh image-conditioned shot from it,
+  instead of refusing. Native chaining stays preferred; with neither source the legacy "render the previous
+  scene first" guard still fires. The legacy **Files-API upload** path is **superseded** by this ffmpeg
+  route (ADR-0002: ffmpeg already runs on Cloud Run), not a separate build. _Deferred:_ an audio waveform
+  scrubber — the plan named no concrete package and it adds little over the player; left out to keep the
+  phase bounded. **Gate:** ruff + mypy clean, **177 pytest** (+12); melos analyze 3/3 + test green;
+  `flutter build web --release` compiles. See changelog (38). _Earlier:_ **Phase E (infra: Cloud Run
+  ffmpeg render image + GitHub Actions CI) is COMPLETE (2026-12-12).** (1) **Cloud Run render image** — `infra/cloudrun/` holds a `python:3.12-slim`+ffmpeg
   Dockerfile and a small Flask service (`server.py`: `POST /assemble` wire-JSON → `AssemblySpec` →
   `FfmpegMediaAssembler` → MP4 body; `GET /healthz`), shipping only the pure `tonecraft` media package (no
   firebase/google-genai on the render path). **(2) Remote adapter** — `RemoteMediaAssembler` (implements
@@ -90,14 +107,17 @@
   Also open in Phase 5: `flutterfire configure` (needs a real project),
   load/observability. Deferred: live ffmpeg/Cloud Run image, an in-app video player, Files-API/ffmpeg
   video-extension fallbacks.
-- **Next up:** **Phase F** of [EXECUTION_PLAN.md](./EXECUTION_PLAN.md) — Phase 5 hardening. Phase E done:
-  Cloud Run ffmpeg image + remote adapter wired, CI live on push/PR. Deferred/non-blocking follow-ups that
-  couple to Phase E: (1) deploy the render image to Cloud Run (needs GCP creds — the build/deploy/private-
-  invoker steps are documented in `infra/cloudrun/README.md`, not run here) and set `ASSEMBLY_SERVICE_URL`
-  on the Functions; (2) wire `RemoteMediaAssembler`'s `token_provider` to a real Google OIDC token for the
-  private service; (3) flip the long-job Functions to true **fire-and-return** (the Cloud Run image now
-  exists to host it); (4) the Flutter **job-doc watcher** UI (client watches `jobs/{jobId}` — the server
-  writes the doc); (5) surface the voiceover fine-grained controls (multi-voice/style) in the detail UI.
+- **Next up:** **Migration wrap-up** — all A–G phases are implemented. Merge **Phase F (PR #2)** and this
+  **Phase G PR** into `feat/flutter-clean-architecture-migration`, then land the umbrella **PR #1**. No new
+  feature phases remain. Deferred/non-blocking **infra follow-ups** (all need GCP creds, documented not run):
+  (1) deploy the render image to Cloud Run (`infra/cloudrun/README.md`) and set `ASSEMBLY_SERVICE_URL` on the
+  Functions — this also activates the Phase-G `RemoteVideoFrameExtractor`; (2) wire the `token_provider`
+  OIDC token on both `RemoteMediaAssembler` and `RemoteVideoFrameExtractor` for the private service;
+  (3) flip the long-job Functions to true **fire-and-return** (the Cloud Run image now exists to host it);
+  (4) the Flutter **job-doc watcher** UI (client watches `jobs/{jobId}`); (5) surface the voiceover
+  fine-grained controls (multi-voice/style) in the detail UI; (6) `flutterfire configure` for a real project.
+  **Requested next (post-migration):** a **Gemini rate-limit guard** app feature — track provider
+  RPM/TPM/RPD usage server-side and refuse an AI call as it approaches ~90% of quota (avoid overage cost).
 - **Blockers (local testing):** **Phase A cleared both emulator blockers (2026-12-11).**
   1. ~~Firestore/Auth/Storage emulators need Java 21+~~ — **RESOLVED**: Oracle JDK 21.0.2 is installed; run
      the emulators with `JAVA_HOME=$(/usr/libexec/java_home -v 21)` (the default `java` is still Homebrew 17,
@@ -211,8 +231,8 @@ Legacy endpoint → new state. `svc` = backend, `ui` = Flutter feature, `tests` 
 | 19 | project:recommend-scenes | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn + Gemini director adapter; pure normalization tested; client: Scene domain + DTO + Firestore repo + recommend action + live timeline UI + agentMemory persisted to project.agentMemory. **Phase C live: PASS** — structured-JSON scene plan decodes to RawSceneRecommendation (`gemini-3.5-flash-lite`))_ |
 | 20 | project:agent-direct | 3 | ✅ | ✅ | ✅ | ✅ | ✅ | _(Director Agent `direct_scenes` Function: scope all/single + custom instruction; patches direction fields without re-timing; 14 pytest + 4 app tests)_ |
 | 21 | project:generate-frame | 3 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; draft 2 / final by model+size; char-sheet + prev-frame refs + reprompt; client: per-scene draft/final/reprompt + frame preview + approval gate; ffmpeg 640px draft later. **Phase C live: PASS** — `gemini-3.1-flash-lite-image` 1K returned a 924 KB JPEG decoding to GeneratedImage)_ |
-| 22 | project:generate-scene (video) | 4 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; omni video from approved keyframe; lip-sync perf direction; 720p default, credits=dur×per-sec; native prev_interaction_id extension. Client: 16:9/9:16 buttons + clip preview + status persistence. Files-API/ffmpeg fallbacks + inline player later. **Phase C live: PASS** — decodes to GeneratedVideo (1.4 MB mp4, 360p/3s) after fixing the model id `gemini-omni-1.2-flash` (404) → `gemini-omni-flash-preview`; `interactions.create` path confirmed correct)_ |
-| 23 | project:assemble (ffmpeg) | 4 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; 16:9/9:16 export, Shorts selection + native_full, chorus reuse, karaoke SRT, animatic fallback; 0 extra credits. **Phase E: the ffmpeg render now runs on the Cloud Run image** — `RemoteMediaAssembler` POSTs the `AssemblySpec` to the service (selected by `ASSEMBLY_SERVICE_URL`), still wrapped in the Phase-D job lifecycle; sample export ffprobe-verified in Docker. Client: Export section + outputs persisted to project.outputs. GCP deploy + in-app player later)_ |
+| 22 | project:generate-scene (video) | 4 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; omni video from approved keyframe; lip-sync perf direction; 720p default, credits=dur×per-sec; native prev_interaction_id extension. Client: 16:9/9:16 buttons + clip preview + status persistence. **Phase G: inline `chewie` player** on the clip preview (tap-to-play, keyframe poster) + the **ffmpeg last-frame extension fallback** (no native interaction id → extract the previous clip's final frame on Cloud Run `POST /extract-last-frame` → seed a fresh image-conditioned shot; legacy Files-API upload path superseded, ADR-0002). **Phase C live: PASS** — decodes to GeneratedVideo (1.4 MB mp4, 360p/3s) after fixing the model id `gemini-omni-1.2-flash` (404) → `gemini-omni-flash-preview`; `interactions.create` path confirmed correct)_ |
+| 23 | project:assemble (ffmpeg) | 4 | ⬜ | ✅ | ✅ | ✅ | ✅ | _(fn; 16:9/9:16 export, Shorts selection + native_full, chorus reuse, karaoke SRT, animatic fallback; 0 extra credits. **Phase E: the ffmpeg render now runs on the Cloud Run image** — `RemoteMediaAssembler` POSTs the `AssemblySpec` to the service (selected by `ASSEMBLY_SERVICE_URL`), still wrapped in the Phase-D job lifecycle; sample export ffprobe-verified in Docker. Client: Export section + outputs persisted to project.outputs. **Phase G: in-app `chewie` player** on the export output card. GCP deploy later)_ |
 | 24 | ledger + cost estimates | 4 | ➖ | ✅ | ✅ | ✅ | ✅ | _(server writes entries + enforces per-project budget before every billed action via BudgetGuard; client: Firestore-direct owner/project ledger read + spend summary, pure credit estimator mirroring backend rates, budget bar)_ |
 
 Cross‑cutting:
@@ -224,7 +244,8 @@ Cross‑cutting:
 | Admin access management | ✅ ManageAllowlistUseCase + admin_allowlist function (admin-gated); 8 tests |
 | Dirty-Dozen rules tests | ✅ 12/12 green on the emulator (Java 21, 2026-12-11) + storage rules 10/10 |
 | firestore.rules ported + Dirty‑Dozen tests | ✅ ported; 12 Dirty-Dozen cases pass on the emulator |
-| Cloud Run ffmpeg image | ✅ `infra/cloudrun/` Dockerfile (python:3.12-slim + ffmpeg) + Flask `server.py` (`/assemble`, `/healthz`); `RemoteMediaAssembler` + `RemoteMediaProbe` + shared `assembly_wire.py`; container selects on `ASSEMBLY_SERVICE_URL`. Built + sample export ffprobe-verified (1280×720 h264+aac). GCP deploy documented, not run (no creds) |
+| Cloud Run ffmpeg image | ✅ `infra/cloudrun/` Dockerfile (python:3.12-slim + ffmpeg) + Flask `server.py` (`/assemble`, `/extract-last-frame`, `/healthz`); `RemoteMediaAssembler` + `RemoteMediaProbe` + `RemoteVideoFrameExtractor` (Phase G) + shared `assembly_wire.py`/`frame_extraction_wire.py`; container selects on `ASSEMBLY_SERVICE_URL`. Built + sample export ffprobe-verified (1280×720 h264+aac). GCP deploy documented, not run (no creds) |
+| In-app video player (Phase G) | ✅ `video_player` + `chewie` (web-safe; `video_player_web`). `InlineVideoPlayer` lazy tap-to-play (keyframe poster) on the scene clip preview + the export output card; `flutter build web --release` compiles. 3 app tests |
 | Async job pattern (jobs collection + watchers) | 🟡 server done (Job entity + `JobStorePort`/`FirestoreJobStore` + `JobCoordinator`, wired into frames/scenes/assembly; `jobs/{jobId}` rules owner-read + server-only-write; coordinator tests; rules suite now green on JDK 25). Assembly runs through the Cloud Run image via `RemoteMediaAssembler`. Client watcher UI + true fire-and-return flip = follow-ups |
 | Model catalog `models.py` (from models.ts) | ✅ full descriptive catalog ported (options/profiles + accessors/validators); credits derived from the tested dicts; live ids; 9 tests |
 | CI (Dart + Python + emulator) | ✅ `.github/workflows/ci.yml` on push/PR — functions (ruff+mypy+pytest, clean venv, py3.11), flutter (melos analyze+test, Dart 3.12), rules (firestore 14 + storage 10 on the emulator, Temurin JDK 25). ffmpeg excluded (FakeMediaAssembler) |
@@ -232,6 +253,24 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+- **2026-12-12 (38)** — **Phase G (deferred niceties) DONE — final phase.** Two web-safe slices.
+  **(1) In-app video player.** Added `video_player` + `chewie` (`video_player_web` resolved, so it runs on
+  web too). New `InlineVideoPlayer` (`apps/tonecraft_app/lib/design_system/video/`) is a lazy tap-to-play
+  poster→player — it builds the heavy `VideoPlayerController`/`ChewieController` only on a tap, so a detail
+  page with many clips stays cheap. Wired into the per-scene clip preview (`_ClipPreview`, poster = approved
+  keyframe) and the final-export output card (`_OutputCard`). Pure `isPlayableVideoUrl` guard + a poster-state
+  widget test (3 app tests). `flutter build web --release` compiles; no `dart:io` in `lib/`.
+  **(2) ffmpeg last-frame video-extension fallback.** When a scene extends the previous one but no native
+  `previous_interaction_id` is available, `GenerateSceneUseCase` now extracts the previous clip's final frame
+  and seeds a fresh image-conditioned shot from it, instead of refusing (two-tier continuity: native id →
+  last-frame fallback → legacy guard). New `VideoFrameExtractorPort` + `FfmpegVideoFrameExtractor` (local) +
+  `RemoteVideoFrameExtractor` (POSTs to the render service) + `frame_extraction_wire` + a `POST
+  /extract-last-frame` route on the Cloud Run image; the container selects remote/local on
+  `ASSEMBLY_SERVICE_URL`; the handler + Flutter video repo forward the previous clip URLs. The legacy
+  **Files-API** upload path is **superseded** by this ffmpeg route (ADR-0002). +12 pytest (6 use-case
+  fallback + 6 wire/remote). **Gate:** ruff + mypy clean (110 src files), **177 pytest**; melos analyze
+  3/3 + test green. _Deferred:_ an audio waveform scrubber (no concrete package named by the plan; adds
+  little over the player). This closes the A–G execution plan.
 - **2026-12-12 (37)** — **Phase E (infra: Cloud Run ffmpeg image + CI) DONE.**
   **(1) Cloud Run render image.** `infra/cloudrun/`: a `python:3.12-slim` + ffmpeg Dockerfile and a tiny
   Flask service (`server.py` — `POST /assemble` reconstructs the `AssemblySpec` from the posted wire JSON and
