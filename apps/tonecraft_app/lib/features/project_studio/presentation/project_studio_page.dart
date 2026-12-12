@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
+import '../../admin/presentation/admin_allowlist_page.dart';
+import '../../admin/presentation/admin_providers.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../../character_vault/presentation/character_vault_page.dart';
 import 'project_providers.dart';
@@ -19,11 +21,18 @@ class ProjectStudioPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final projectsAsync = ref.watch(projectsStreamProvider);
+    final isAdmin = ref.watch(isAdminProvider);
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Project Studio'),
         actions: [
+          if (isAdmin)
+            IconButton(
+              tooltip: 'Access Management',
+              onPressed: () => context.go(AdminAllowlistPage.routePath),
+              icon: const Icon(Icons.admin_panel_settings_outlined),
+            ),
           IconButton(
             tooltip: 'Character Vault',
             onPressed: () => context.go(CharacterVaultPage.routePath),

@@ -12,18 +12,17 @@ abstract interface class AllowlistRepository {
   Future<Result<AccessDecision>> checkAccess(AuthUser user);
 }
 
-/// Port for admin management of the allowlist. Implemented against Firestore
-/// (admin-only per rules) or a privileged Function.
+/// Port for admin management of the allowlist. Implemented against the
+/// privileged, admin-gated `admin_allowlist` Function (the server verifies the
+/// caller is the admin and validates every field).
 abstract interface class AdminAllowlistRepository {
+  /// Every invited account (active and paused).
   Future<Result<List<AllowedUser>>> listAllowedUsers();
 
-  Future<Result<AllowedUser>> addAllowedUser({
-    required String email,
-    required String displayName,
-    required UserRole role,
-  });
+  /// Invite a new account, or update an existing one — pause/resume (`active`),
+  /// change `role`, or edit the `note`. Keyed by lowercased email.
+  Future<Result<AllowedUser>> upsertAllowedUser(AllowedUser user);
 
-  Future<Result<AllowedUser>> updateAllowedUser(AllowedUser user);
-
+  /// Revoke an invite entirely (removes the allowlist doc).
   Future<Result<void>> removeAllowedUser(String email);
 }
