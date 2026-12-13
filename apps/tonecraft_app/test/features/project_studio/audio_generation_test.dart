@@ -7,22 +7,24 @@ import 'package:tonecraft_app/features/project_studio/presentation/project_provi
 
 import '../../support/fakes.dart';
 
-Project _project({String? scriptText, AudioAsset? audio}) => Project(
-  id: 'proj_abc123',
-  ownerId: 'uid-1',
-  title: 'Twinkle',
-  concept: '',
-  visualStyle: '3D Stop-Motion Felt Storybook',
-  targetAge: 'Toddlers 2–5 yrs',
-  castCharacterIds: const [],
-  deliverables: const Deliverables(),
-  approvedForGeneration: false,
-  sceneCount: 0,
-  createdAt: DateTime(2026),
-  updatedAt: DateTime(2026),
-  scriptText: scriptText,
-  audio: audio,
-);
+Project _project({String? scriptText, AudioAsset? audio, ProjectType? type}) =>
+    Project(
+      id: 'proj_abc123',
+      ownerId: 'uid-1',
+      title: 'Twinkle',
+      concept: '',
+      visualStyle: '3D Stop-Motion Felt Storybook',
+      targetAge: 'Toddlers 2–5 yrs',
+      castCharacterIds: const [],
+      deliverables: const Deliverables(),
+      approvedForGeneration: false,
+      sceneCount: 0,
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+      scriptText: scriptText,
+      audio: audio,
+      projectType: type,
+    );
 
 const _audio = AudioAsset(
   id: 'audio_1',
@@ -152,5 +154,61 @@ void main() {
 
     expect(result.isErr, isTrue);
     expect(repo.updated, isEmpty);
+  });
+
+  group('rhyme Short 20–60 s window', () {
+    GeneratedAudioAsset song(double sec) => GeneratedAudioAsset(
+      url: 'https://fake.store/song.mp3',
+      mimeType: 'audio/mpeg',
+      durationSec: sec,
+      modelUsed: 'lyria-3-clip-preview',
+      creditsUsed: 6,
+    );
+
+    test('a generated song over 60 s is rejected and not attached', () async {
+      final repo = FakeProjectRepository();
+      final container = _container(
+        repo: repo,
+        audioGen: FakeAudioGenerationRepository(
+          songResult: Result.ok(song(95)),
+        ),
+      );
+      addTearDown(container.dispose);
+      await container.read(authStateProvider.future);
+
+      final result = await container
+          .read(projectStudioControllerProvider.notifier)
+          .generateSong(
+            _project(scriptText: 'la la', type: ProjectType.rhymeShort),
+          );
+
+      expect(result.isErr, isTrue);
+      expect(repo.updated, isEmpty);
+    });
+
+    test('a 30 s generated song attaches', () async {
+      final repo = FakeProjectRepository();
+      final container = _container(repo: repo);
+      addTearDown(container.dispose);
+      await container.read(authStateProvider.future);
+
+      final result = await container
+          .read(projectStudioControllerProvider.notifier)
+          .generateSong(
+            _project(scriptText: 'la la', type: ProjectType.rhymeShort),
+          );
+
+      expect(result.isOk, isTrue);
+      expect(repo.updated.single.audio?.durationSec, 30);
+    });
+
+    test('durationProblem only limits Shorts types', () {
+      expect(ProjectType.rhymeShort.durationProblem(10), isNotNull);
+      expect(ProjectType.rhymeShort.durationProblem(61), isNotNull);
+      expect(ProjectType.rhymeShort.durationProblem(20), isNull);
+      expect(ProjectType.storyShort.durationProblem(60), isNull);
+      expect(ProjectType.rhymeShort.durationProblem(0), isNull); // unknown
+      expect(ProjectType.rhyme.durationProblem(500), isNull);
+    });
   });
 }

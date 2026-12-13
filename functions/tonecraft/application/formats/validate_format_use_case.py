@@ -11,14 +11,9 @@ from enum import StrEnum
 
 from ...domain.formats.script_format import TcsScene, parse_script
 from ...domain.formats.transcript_format import parse_transcript
+from ...domain.shorts import is_shorts, shorts_duration_message
 
 MAX_FORMAT_CHARS = 60_000
-
-# YouTube Shorts project types (wire values mirror firestore.rules projectType):
-# vertical-only, total running time must land in this window.
-SHORTS_PROJECT_TYPES = frozenset({"rhyme_short", "story_short"})
-SHORTS_MIN_DURATION_SEC = 20
-SHORTS_MAX_DURATION_SEC = 60
 
 
 class FormatKind(StrEnum):
@@ -66,21 +61,6 @@ def _scene_contract(s: TcsScene) -> dict[str, object]:
     }
 
 
-def _shorts_duration_issues(total_sec: float) -> list[dict[str, object]]:
-    if SHORTS_MIN_DURATION_SEC <= total_sec <= SHORTS_MAX_DURATION_SEC:
-        return []
-    return [
-        {
-            "line": 0,
-            "message": (
-                f"A YouTube Short must run {SHORTS_MIN_DURATION_SEC}-"
-                f"{SHORTS_MAX_DURATION_SEC} seconds; this script totals "
-                f"{total_sec:g}s."
-            ),
-        }
-    ]
-
-
 class ValidateFormatUseCase:
     def execute(
         self,
@@ -97,8 +77,10 @@ class ValidateFormatUseCase:
             sres = parse_script(text, known_characters, known_locations)
             sdoc = sres.document
             issues = [{"line": i.line, "message": i.message} for i in sres.issues]
-            if sdoc and project_type in SHORTS_PROJECT_TYPES:
-                issues += _shorts_duration_issues(sdoc.total_duration_sec)
+            if sdoc and is_shorts(project_type):
+                reason = shorts_duration_message(sdoc.total_duration_sec)
+                if reason:
+                    issues.append({"line": 0, "message": reason})
             return ValidationReport(
                 kind,
                 not issues,

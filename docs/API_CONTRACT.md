@@ -256,6 +256,7 @@ Phase 3).
   response gains `issues: string[]` (line-numbered validation problems; empty when valid).
 
 ## Story flow additions  *(Flows slice 4)*
+- `generate_song` and `transcribe_song` also accept `projectType`; for `rhyme_short`/`story_short` they fail validation unless the song/audio is 20–60 s (`generate_song` also refuses `songLength: 'full_track'`), before any billing.
 - `projectType: 'rhyme_short'|'story_short'` (kind `script`): additionally fails with a line-0 issue unless the script's total duration is 20–60 s.
 - `validate_format` (kind `script`) returns, for a **valid** script, `summary.scenes[]`:
   `{number, title, durationSec, mood, setting, characters[], camera, audio, dialogue[{speaker,text}], actions[{character,action,startSec?,endSec?}]}`

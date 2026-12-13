@@ -1,6 +1,7 @@
 import 'package:tonecraft_core/tonecraft_core.dart';
 
 import '../entities/audio_asset.dart';
+import '../entities/project.dart';
 
 /// A transcription draft returned by the server-side transcriber.
 class GeneratedTranscript {
@@ -27,5 +28,6 @@ abstract interface class TranscriptionRepository {
     required AudioAsset audio,
     String? projectId,
     String? title,
+    ProjectType? projectType,
   });
 }

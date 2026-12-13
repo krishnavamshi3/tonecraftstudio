@@ -17,6 +17,7 @@ from ...domain.ports import (
     MusicGenerationRequest,
 )
 from ...domain.result import Err, Ok, Result
+from ...domain.shorts import is_shorts, shorts_duration_message
 from ...infrastructure.ai.models import select_lyria_model, usd_for_credits
 from ..credits.budget_guard import BudgetGuard
 from ..ratelimit.rate_limit_guard import RateLimitGuard
@@ -31,6 +32,7 @@ class GenerateSongRequest:
     style: str = ""
     project_id: str | None = None
     project_title: str | None = None
+    project_type: str | None = None
 
 
 def build_song_prompt(lyrics: str, style: str) -> str:
@@ -67,6 +69,14 @@ class GenerateSongUseCase:
             )
 
         full_track = request.song_length == _FULL_TRACK
+        shorts = is_shorts(request.project_type)
+        if shorts and full_track:
+            return Err(
+                ValidationFailure(
+                    "A YouTube Short must run 20-60 seconds; "
+                    "use the 30s clip, not a full track."
+                )
+            )
         selection = select_lyria_model(full_track)
 
         if self._budget is not None:
@@ -100,8 +110,14 @@ class GenerateSongUseCase:
                 )
             )
 
-        url = self._storage.save_audio(audio.data, audio.mime_type, prefix="lyria")
         duration = _duration_of(audio, self._probe)
+        if shorts and duration > 0:
+            # Reject before storing or billing a clip the Short cannot use.
+            reason = shorts_duration_message(duration, "song")
+            if reason:
+                return Err(ValidationFailure(reason))
+
+        url = self._storage.save_audio(audio.data, audio.mime_type, prefix="lyria")
 
         self._ledger.append(
             LedgerEntry(
