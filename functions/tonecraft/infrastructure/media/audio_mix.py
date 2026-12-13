@@ -13,6 +13,8 @@ voice-over (1..n), then the music (n+1)::
 
 Rules, so it sounds like a produced Short rather than three stacked tracks:
 
+* the voice-over bus is padded to the full video length (a sidechain key that
+  ends early would silence everything after the last voice-over);
 * a voice-over starts with its scene and is **fitted to the scene's slot**: sped
   up by at most 25 % when slightly long, cut at the slot when much longer;
 * while anyone speaks the music and the clips' own sound **duck** (sidechain);
@@ -82,11 +84,17 @@ def build_mix_filter(
     mixed = ["[base]"]
     if n:
         # Sum the voice-overs (they occupy different scenes, so they don't overlap).
+        # Padded with silence to the video's full length: sidechaincompress ends
+        # when its key ends, so an unpadded key would cut the clip sound and music
+        # off right after the last voice-over.
+        pad = f"apad=whole_dur={total_sec:.3f}"
         if n == 1:
-            g.append("[v1]anull[vo]")
+            g.append(f"[v1]{pad}[vo]")
         else:
             ins = "".join(f"[v{i}]" for i in range(1, n + 1))
-            g.append(f"{ins}amix=inputs={n}:normalize=0:dropout_transition=0[vo]")
+            g.append(
+                f"{ins}amix=inputs={n}:normalize=0:dropout_transition=0,{pad}[vo]"
+            )
         # One copy to mix in, plus one sidechain key for each thing being ducked.
         copies = 1 + keys
         labels = ["[vo_mix]"] + [f"[vo_k{k}]" for k in range(1, keys + 1)]
