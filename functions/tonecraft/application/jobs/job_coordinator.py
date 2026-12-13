@@ -58,6 +58,7 @@ class JobCoordinator:
         owner_id: str,
         project_id: str,
         job_type: JobType,
+        scene_id: str | None = None,
         work: Callable[[], Result[T]],
     ) -> Result[JobOutcome]:
         job_id = self._new_id()
@@ -67,6 +68,7 @@ class JobCoordinator:
                 owner_id=owner_id,
                 project_id=project_id,
                 type=job_type,
+                scene_id=scene_id,
             )
         )
         result = work()

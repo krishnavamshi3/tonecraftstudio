@@ -78,6 +78,7 @@ def handle_generate_scene(
         prev_clip_url_16x9=_opt_str(prev.get("clip16x9Url")),
         prev_clip_url_9x16=_opt_str(prev.get("clip9x16Url")),
         project_id=_opt_str(body.get("projectId")),
+        force=body.get("force") is True,
     )
 
     # Long job: wrap scene-video generation in the watchable job lifecycle
@@ -87,6 +88,7 @@ def handle_generate_scene(
         owner_id=user.uid,
         project_id=request.project_id or "project",
         job_type=JobType.SCENE,
+        scene_id=request.scene_id,
         work=lambda: use_case.execute(request, user),
     )
     if isinstance(outcome, Err):

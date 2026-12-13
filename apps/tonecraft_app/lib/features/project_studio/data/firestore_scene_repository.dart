@@ -84,6 +84,19 @@ class FirestoreSceneRepository implements SceneRepository {
     }
   }
 
+  @override
+  Future<Result<Scene?>> getScene(String projectId, String sceneId) async {
+    try {
+      final snap = await _col(projectId).doc(sceneId).get();
+      if (!snap.exists) return const Result.ok(null);
+      return Result.ok(
+        SceneDto.fromFirestore(snap.id, snap.data() ?? const {}),
+      );
+    } on FirebaseException catch (e) {
+      return Result.err(_map(e));
+    }
+  }
+
   Failure _map(FirebaseException e) {
     if (e.code == 'permission-denied') {
       return PermissionFailure(

@@ -86,6 +86,7 @@ def handle_generate_frame(
         owner_id=user.uid,
         project_id=request.project_id or "project",
         job_type=JobType.FRAME,
+        scene_id=request.scene_id,
         work=lambda: use_case.execute(request, user),
     )
     if isinstance(outcome, Err):

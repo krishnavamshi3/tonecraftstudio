@@ -354,6 +354,14 @@ class FakeSceneRepository implements SceneRepository {
   final List<List<Scene>> replaced = [];
   final List<Scene> updated = [];
 
+  /// What the server "persisted" per scene id (tests set this to simulate the
+  /// server-side save); absent = the server did not write the scene.
+  final Map<String, Scene> stored = {};
+
+  @override
+  Future<Result<Scene?>> getScene(String projectId, String sceneId) async =>
+      Result.ok(stored[sceneId]);
+
   @override
   Stream<List<Scene>> watchScenes(String projectId, String ownerId) =>
       Stream.value(replaced.isEmpty ? const [] : replaced.last);
@@ -533,6 +541,7 @@ class FakeVideoGenerationRepository implements VideoGenerationRepository {
 
   Result<GeneratedSceneVideo>? result;
   final List<String> aspectRatios = [];
+  bool lastForce = false;
   Scene? lastPreviousScene;
   String lastWorldBible = '';
   String? lastResolution;
@@ -552,7 +561,9 @@ class FakeVideoGenerationRepository implements VideoGenerationRepository {
     Map<String, CastRole> castRoles = const {},
     String? videoModel,
     String? resolution,
+    bool force = false,
   }) async {
+    lastForce = force;
     aspectRatios.add(aspectRatio);
     lastPreviousScene = previousScene;
     lastWorldBible = worldBible;

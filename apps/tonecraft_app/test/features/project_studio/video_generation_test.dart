@@ -66,6 +66,128 @@ ProviderContainer _container({
 }
 
 void main() {
+  test(
+    'uses the clip the server persisted and does not write it again',
+    () async {
+      final scenes = FakeSceneRepository();
+      final videos = FakeVideoGenerationRepository();
+      final container = _container(scenes: scenes, videos: videos);
+      addTearDown(container.dispose);
+      await container.read(authStateProvider.future);
+      // Simulate the server-side save: the stored scene already has the clip.
+      scenes.stored['scene_1'] = _scene().copyWith(
+        clip16x9Url: 'https://fake.store/scene_1_16x9.mp4',
+        status16x9: 'ready',
+      );
+
+      final result = await container
+          .read(projectStudioControllerProvider.notifier)
+          .generateScene(
+            scene: _scene(),
+            project: _project(),
+            aspectRatio: '16:9',
+          );
+
+      expect((result as Ok<Scene>).value.status16x9, 'ready');
+      expect(scenes.updated, isEmpty); // the client did not double-write
+    },
+  );
+
+  test(
+    'falls back to a client write when the server did not persist',
+    () async {
+      final scenes = FakeSceneRepository(); // nothing stored
+      final videos = FakeVideoGenerationRepository();
+      final container = _container(scenes: scenes, videos: videos);
+      addTearDown(container.dispose);
+      await container.read(authStateProvider.future);
+
+      await container
+          .read(projectStudioControllerProvider.notifier)
+          .generateScene(
+            scene: _scene(),
+            project: _project(),
+            aspectRatio: '16:9',
+          );
+
+      expect(scenes.updated.single.clip16x9Url, isNotNull);
+    },
+  );
+
+  test('re-render sends force; a normal generate does not', () async {
+    final scenes = FakeSceneRepository();
+    final videos = FakeVideoGenerationRepository();
+    final container = _container(scenes: scenes, videos: videos);
+    addTearDown(container.dispose);
+    await container.read(authStateProvider.future);
+    final c = container.read(projectStudioControllerProvider.notifier);
+
+    await c.generateScene(
+      scene: _scene(),
+      project: _project(),
+      aspectRatio: '16:9',
+    );
+    expect(videos.lastForce, isFalse);
+    await c.generateScene(
+      scene: _scene(),
+      project: _project(),
+      aspectRatio: '16:9',
+      force: true,
+    );
+    expect(videos.lastForce, isTrue);
+  });
+
+  test(
+    'Scene.isClipGenerating ignores a crashed (stale) generating status',
+    () {
+      final now = DateTime(2026, 12, 13, 12);
+      Scene s(String status, DateTime? at) =>
+          _scene().copyWith(status16x9: status, updatedAt: at);
+      expect(s('generating', now).isClipGenerating('16:9', now: now), isTrue);
+      expect(
+        s(
+          'generating',
+          now.subtract(const Duration(minutes: 11)),
+        ).isClipGenerating('16:9', now: now),
+        isFalse,
+      );
+      expect(s('ready', now).isClipGenerating('16:9', now: now), isFalse);
+      expect(s('generating', null).isClipGenerating('16:9', now: now), isFalse);
+      expect(s('generating', now).isClipGenerating('9:16', now: now), isFalse);
+    },
+  );
+
+  test('Direct all generates only the remaining clips', () async {
+    final scenes = FakeSceneRepository();
+    final videos = FakeVideoGenerationRepository();
+    final container = _container(scenes: scenes, videos: videos);
+    addTearDown(container.dispose);
+    await container.read(authStateProvider.future);
+
+    final out = await container
+        .read(projectStudioControllerProvider.notifier)
+        .generateAllClips(
+          project: _project(),
+          scenes: [
+            _scene(
+              id: 'scene_1',
+              index: 0,
+            ).copyWith(clip16x9Url: 'https://x/done.mp4', status16x9: 'ready'),
+            _scene(id: 'scene_2', index: 1), // remaining
+            _scene(id: 'scene_3', index: 2).copyWith(
+              status16x9: 'generating',
+              updatedAt: DateTime.now(), // in flight on the server: skipped
+            ),
+            _scene(id: 'scene_4', index: 3), // remaining
+          ],
+          allCharacters: const [],
+        );
+
+    final outcome = (out as Ok<BatchFrameOutcome>).value;
+    expect((outcome.total, outcome.done), (2, 2));
+    expect(scenes.updated.map((s) => s.id), ['scene_2', 'scene_4']);
+  });
+
   test('generateScene refuses a scene with no final starting frame', () async {
     final scenes = FakeSceneRepository();
     final videos = FakeVideoGenerationRepository();

@@ -14,6 +14,7 @@ class GeneratedSceneVideo {
     required this.resolutionUsed,
     this.interactionId,
     this.extendedFromPrevious = false,
+    this.alreadyReady = false,
   });
 
   final String clipUrl;
@@ -21,6 +22,9 @@ class GeneratedSceneVideo {
   /// Native extension handle to chain the next scene seamlessly from this one.
   final String? interactionId;
   final bool extendedFromPrevious;
+
+  /// The scene already had this clip, so nothing was generated or billed.
+  final bool alreadyReady;
   final int creditsUsed;
   final int durationSec;
   final String modelUsed;
@@ -43,5 +47,8 @@ abstract interface class VideoGenerationRepository {
     Map<String, CastRole> castRoles = const {},
     String? videoModel,
     String? resolution,
+
+    /// Re-render even if a ready clip exists (replaces it; costs credits).
+    bool force = false,
   });
 }

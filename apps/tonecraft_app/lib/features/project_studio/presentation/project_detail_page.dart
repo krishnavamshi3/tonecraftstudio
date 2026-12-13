@@ -974,22 +974,47 @@ class _ScenesSection extends ConsumerWidget {
               Builder(
                 builder: (context) {
                   final all = scenesAsync.valueOrNull ?? const <Scene>[];
+                  final ratios = directAllRatios(project);
                   final notReady = all
                       .where((s) => !(s.hasFinalFrame && s.sceneApproved))
                       .length;
+                  var have = 0;
+                  var left = 0;
+                  for (final sc in all) {
+                    for (final r in ratios) {
+                      (r == '9:16' ? sc.hasClip9x16 : sc.hasClip16x9)
+                          ? have++
+                          : left++;
+                    }
+                  }
+                  final allDone = left == 0 && have > 0;
                   return Tooltip(
-                    message: notReady > 0
+                    message: allDone
+                        ? 'Every scene already has its clip. Use Re-render on a '
+                              'scene to replace one.'
+                        : notReady > 0
                         ? '$notReady scene(s) still need an approved final '
                               'starting frame'
-                        : 'Generate the video for every scene, in order, from '
-                              'its starting frame + the previous ending frame',
+                        : 'Generate the video for every scene that has none yet, '
+                              'in order, from its starting frame + the previous '
+                              'ending frame',
                     child: FilledButton.icon(
                       key: const ValueKey('direct-all'),
-                      onPressed: busy || notReady > 0
+                      onPressed: busy || notReady > 0 || allDone
                           ? null
                           : () => _directAllVideos(context, ref, all),
-                      icon: const Icon(Icons.movie_creation_outlined),
-                      label: const Text('Direct all'),
+                      icon: Icon(
+                        allDone
+                            ? Icons.check_circle_outline
+                            : Icons.movie_creation_outlined,
+                      ),
+                      label: Text(
+                        allDone
+                            ? 'All clips generated'
+                            : have > 0
+                            ? 'Generate $left remaining clip(s)'
+                            : 'Direct all',
+                      ),
                     ),
                   );
                 },
@@ -1185,6 +1210,33 @@ class _FrameRunBanner extends ConsumerWidget {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Shown when the scene's stored status says a render is in flight (e.g. it was
+/// started before the app was closed and reopened).
+class _ServerProgressNote extends ConsumerWidget {
+  const _ServerProgressNote({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        children: [
+          const SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+          const SizedBox(width: 8),
+          Expanded(child: Text(text, style: theme.textTheme.bodySmall)),
+        ],
       ),
     );
   }
@@ -1395,6 +1447,13 @@ class _SceneTile extends ConsumerWidget {
               sceneId: scene.id,
               onRetry: busy ? null : (tier) => _frame(context, ref, tier),
             ),
+            for (final t in const ['draft', 'final'])
+              if (scene.isFrameGenerating(t))
+                _ServerProgressNote(
+                  text:
+                      'A $t frame is being generated on the server — it '
+                      'will appear here when it finishes.',
+                ),
             if (scene.visualPrompt.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(
@@ -1643,6 +1702,23 @@ class _SceneTile extends ConsumerWidget {
     WidgetRef ref,
     String aspectRatio,
   ) async {
+    // A scene that already has this clip is only re-rendered on purpose: it
+    // replaces the clip and costs credits again.
+    final has = aspectRatio == '9:16' ? scene.hasClip9x16 : scene.hasClip16x9;
+    if (has) {
+      final credits = clipCredits(scene, project.deliverables.resolution.wire);
+      final ok = await confirmAction(
+        context,
+        title: 'Re-render the $aspectRatio clip?',
+        message:
+            'Replaces scene ${scene.index}\'s current clip with a new one. '
+            'Estimated cost: $credits credits '
+            '(~\$${usdForCredits(credits).toStringAsFixed(2)}).',
+        confirmLabel: 'Re-render',
+        destructive: false,
+      );
+      if (!ok || !context.mounted) return;
+    }
     final messenger = ScaffoldMessenger.of(context);
     final result = await ref
         .read(projectStudioControllerProvider.notifier)
@@ -1652,6 +1728,7 @@ class _SceneTile extends ConsumerWidget {
           aspectRatio: aspectRatio,
           previousScene: previousScene,
           characters: _sceneCharacters(),
+          force: has,
         );
     if (!context.mounted) return;
     switch (result) {
@@ -1799,6 +1876,13 @@ class _ClipControls extends StatelessWidget {
           clips: true,
           onRetry: busy ? null : onGenerate,
         ),
+        for (final r in const ['16:9', '9:16'])
+          if (scene.isClipGenerating(r))
+            _ServerProgressNote(
+              text:
+                  'A $r clip is being generated on the server — it will '
+                  'appear here when it finishes.',
+            ),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,

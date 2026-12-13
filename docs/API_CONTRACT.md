@@ -206,6 +206,9 @@ final tier honors `imageModel`/`imageSize` on resolution-capable models (e.g. pr
 to 5 reference images in order — the current frame (when `useCurrentFrameAsBase`), up to 4 locked
 character sheets, and the previous scene's keyframe — for character + continuity locking. `ffmpeg`
 640px draft compaction is deferred.
+The same server-side save applies to `generate_frame`: with `projectId`, the server marks
+`{draft|final}FrameStatus: 'generating'`, then writes `{draft|final}FrameUrl` (+ `finalFrameSize`,
+`repromptHistoryCount` on a reprompt) and `ready`, or `error` (back to `ready` if a frame existed).
 
 ## Per-scene video generation (Phase 4)
 
@@ -213,9 +216,21 @@ character sheets, and the previous scene's keyframe — for character + continui
 - request `{ scene: ScenePlan, previousScene?: ScenePlan, aspectRatio?: '16:9'|'9:16',
   resolution?: '360p'|'720p'|'1080p'|'4k', videoModel?, visualStyle?, projectTitle?,
   agentMemory?, characters?: [{ id, name, role, styleDna, lipSyncStyle, referenceImages: [url] }],
-  projectId? }`
+  projectId?, force?: boolean }`
 - response `{ clipUrl, interactionId, extendedFromPrevious, creditsUsed, durationSec,
-  modelUsed, resolutionUsed }`
+  modelUsed, resolutionUsed, alreadyReady }`
+- **Frames only, never character sheets:** requires `scene.finalFrameUrl` (else 400, nothing
+  billed); sends the final starting frame + (extensions) the previous clip's last frame, plus
+  `previous_interaction_id` when known; text = animation prompt + director notes.
+- **Server-side save + idempotency** (when `projectId` is given and the scene doc exists): the server
+  claims the scene (`status{16x9|9x16}: 'generating'`), and on success writes `clip{ratio}Url`,
+  `videoInteractionId{ratio}` and `status: 'ready'` onto `projects/{p}/scenes/{id}` itself, so the clip
+  is attached even if the client has gone away. A scene that already has a `ready` clip returns it
+  with `alreadyReady: true`, `creditsUsed: 0` and no model call unless `force: true` (explicit
+  re-render). A scene already `generating` (updated < 10 min ago) returns **409** `in_progress`; a
+  failed run releases the claim (`error`, or back to `ready` if a clip already existed). The client
+  falls back to writing the URL itself only if the stored scene lacks it. The `jobs/{id}` doc also
+  records `sceneId`, and the stored file name includes the scene id.
 
 Renders a single scene clip with `gemini-omni-1.2-flash`, locking the scene's approved
 starting keyframe (final > draft) as the first frame and attaching character reference

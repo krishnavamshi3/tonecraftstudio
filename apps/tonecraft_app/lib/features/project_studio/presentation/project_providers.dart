@@ -1059,17 +1059,26 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       return Result.err(failure);
     }
     final frame = (res as Ok<GeneratedFrame>).value;
+    // Server-side save: use what it wrote; fall back to our own write only if it
+    // did not (e.g. an older deploy).
+    final server = await _storedScene(scene);
+    if (server != null &&
+        (isFinal ? server.finalFrameUrl : server.draftFrameUrl) ==
+            frame.frameUrl) {
+      return Result.ok(server);
+    }
+    final base = server ?? scene;
     final history = reprompting
-        ? scene.repromptHistoryCount + 1
-        : scene.repromptHistoryCount;
+        ? base.repromptHistoryCount + 1
+        : base.repromptHistoryCount;
     final updated = isFinal
-        ? scene.copyWith(
+        ? base.copyWith(
             finalFrameUrl: frame.frameUrl,
             finalFrameStatus: 'ready',
             finalFrameSize: frame.imageSize,
             repromptHistoryCount: history,
           )
-        : scene.copyWith(
+        : base.copyWith(
             draftFrameUrl: frame.frameUrl,
             draftFrameStatus: 'ready',
             repromptHistoryCount: history,
@@ -1121,7 +1130,9 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     bool redo = false,
     void Function(int done, int total)? onProgress,
   }) {
-    bool has(Scene s) => tier == 'final' ? s.hasFinalFrame : s.hasDraftFrame;
+    bool has(Scene s) =>
+        (tier == 'final' ? s.hasFinalFrame : s.hasDraftFrame) ||
+        s.isFrameGenerating(tier);
     return _withState(() async {
       final todo = [
         for (final s in scenes)
@@ -1231,6 +1242,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     Scene? previousScene,
     List<Character> characters = const [],
     String? videoModel,
+    bool force = false,
   }) async {
     // Hard rule: video is generated from the approved final starting frame
     // (never the character sheets), so no frame means no clip.
@@ -1262,6 +1274,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         previousScene: previousScene,
         characters: characters,
         videoModel: videoModel,
+        force: force,
       ),
     );
   }
@@ -1275,6 +1288,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     Scene? previousScene,
     List<Character> characters = const [],
     String? videoModel,
+    bool force = false,
   }) async {
     _setClipRun(scene.id, FrameRun(FrameRunStatus.running, tier: aspectRatio));
     final res = await _clipCoreInner(
@@ -1284,6 +1298,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       previousScene: previousScene,
       characters: characters,
       videoModel: videoModel,
+      force: force,
     );
     _setClipRun(scene.id, switch (res) {
       Ok<Scene>() => FrameRun(FrameRunStatus.done, tier: aspectRatio),
@@ -1303,6 +1318,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     Scene? previousScene,
     List<Character> characters = const [],
     String? videoModel,
+    bool force = false,
   }) async {
     final tall = aspectRatio == '9:16';
     await ref.read(sceneVideoModelProvider(sceneKey(scene)).notifier).ready;
@@ -1324,23 +1340,41 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
           ) ??
           project.deliverables.videoModel,
       resolution: project.deliverables.resolution.wire,
+      force: force,
     );
     if (res case Err<GeneratedSceneVideo>(:final failure)) {
       return Result.err(failure);
     }
     final video = (res as Ok<GeneratedSceneVideo>).value;
+    // The server writes the clip onto the scene itself (so it survives the app
+    // closing). Pick that up; only write it ourselves if the server did not.
+    final server = await _storedScene(scene);
+    if (server != null &&
+        (tall ? server.clip9x16Url : server.clip16x9Url) == video.clipUrl) {
+      return Result.ok(server);
+    }
+    final base = server ?? scene;
     final updated = tall
-        ? scene.copyWith(
+        ? base.copyWith(
             clip9x16Url: video.clipUrl,
             videoInteractionId9x16: video.interactionId,
             status9x16: 'ready',
           )
-        : scene.copyWith(
+        : base.copyWith(
             clip16x9Url: video.clipUrl,
             videoInteractionId16x9: video.interactionId,
             status16x9: 'ready',
           );
     return _scenes.updateScene(updated);
+  }
+
+  /// The scene as stored right now (null if it can't be read or doesn't exist).
+  Future<Scene?> _storedScene(Scene scene) async {
+    final res = await _scenes.getScene(scene.projectId, scene.id);
+    return switch (res) {
+      Ok<Scene?>(:final value) => value,
+      _ => null,
+    };
   }
 
   /// "Direct all": generate the clip(s) for every scene, in order, one after
@@ -1356,8 +1390,12 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
   }) {
     final ratios = directAllRatios(project);
     return _withState(() async {
+      // Remaining = has its final frame, no clip yet, and nothing in flight on
+      // the server for it (the server refuses a second concurrent run).
       bool needs(Scene s, String r) =>
-          s.hasFinalFrame && !(r == '9:16' ? s.hasClip9x16 : s.hasClip16x9);
+          s.hasFinalFrame &&
+          !(r == '9:16' ? s.hasClip9x16 : s.hasClip16x9) &&
+          !s.isClipGenerating(r);
       final total = [
         for (final s in scenes)
           for (final r in ratios)

@@ -6,12 +6,14 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from ...domain.character_images import usable_reference
 from ...domain.entities.authenticated_user import AuthenticatedUser
 from ...domain.entities.ledger import LedgerEntry
 from ...domain.entities.media import FetchedMedia, GeneratedImage
+from ...domain.entities.scene_media import safe_slug
 from ...domain.failures import ProviderFailure, ValidationFailure
 from ...domain.locations import LocationRef
 from ...domain.ports import (
@@ -21,6 +23,7 @@ from ...domain.ports import (
     ImageStoragePort,
     LedgerPort,
     MediaFetchPort,
+    ScenePersistencePort,
 )
 from ...domain.prominence import FRAME_PROMINENCE
 from ...domain.result import Err, Ok, Result
@@ -218,7 +221,9 @@ class GenerateFrameUseCase:
         ledger: LedgerPort,
         budget: BudgetGuard | None = None,
         rate_limiter: RateLimitGuard | None = None,
+        scenes: ScenePersistencePort | None = None,
     ) -> None:
+        self._scenes = scenes
         self._image = image
         self._storage = storage
         self._media = media_fetch
@@ -241,6 +246,64 @@ class GenerateFrameUseCase:
             return self._image.generate(req)
 
     def execute(
+        self, request: GenerateFrameRequest, user: AuthenticatedUser
+    ) -> Result[FrameResult]:
+        """Generate the frame and persist the outcome onto the scene server-side
+        (so it survives the client going away)."""
+        scenes = self._scenes
+        persist = scenes is not None and bool(request.project_id) and bool(request.scene_id)
+        if persist:
+            assert scenes is not None and request.project_id
+            _safely(
+                lambda: scenes.begin_frame(
+                    user.uid, request.project_id or "", request.scene_id, request.tier
+                )
+            )
+        try:
+            result = self._run(request, user)
+        except BaseException:
+            if persist:
+                assert scenes is not None
+                _safely(
+                    lambda: scenes.fail_frame(
+                        user.uid,
+                        request.project_id or "",
+                        request.scene_id,
+                        request.tier,
+                        message="Frame generation failed.",
+                    )
+                )
+            raise
+        if persist:
+            assert scenes is not None
+            if isinstance(result, Err):
+                msg = result.failure.message
+                _safely(
+                    lambda: scenes.fail_frame(
+                        user.uid,
+                        request.project_id or "",
+                        request.scene_id,
+                        request.tier,
+                        message=msg,
+                    )
+                )
+            else:
+                ok = result.value
+                _safely(
+                    lambda: scenes.save_frame(
+                        user.uid,
+                        request.project_id or "",
+                        request.scene_id,
+                        request.tier,
+                        frame_url=ok.frame_url,
+                        image_size=ok.image_size,
+                        reprompted=_has_reprompt(request)
+                        and bool(request.draft_frame_url),
+                    )
+                )
+        return result
+
+    def _run(
         self, request: GenerateFrameRequest, user: AuthenticatedUser
     ) -> Result[FrameResult]:
         if not request.scene_id.strip():
@@ -295,7 +358,9 @@ class GenerateFrameUseCase:
             )
 
         url = self._storage.save_image(
-            image.data, image.mime_type, prefix=f"{request.tier}_frame"
+            image.data,
+            image.mime_type,
+            prefix=f"{request.tier}_frame_{safe_slug(request.scene_id)}",
         )
 
         action = (
@@ -414,6 +479,15 @@ def _singer_name(request: GenerateFrameRequest) -> str | None:
         if c.id == request.singing_character_id:
             return c.name
     return None
+
+
+def _safely(action: Callable[[], None]) -> None:
+    """Scene persistence is best effort: the client write + job doc still carry
+    the result, so a Firestore hiccup must not fail a generation that succeeded."""
+    try:
+        action()
+    except Exception:  # noqa: BLE001
+        _log.exception("scene persistence failed")
 
 
 def _has_reprompt(request: GenerateFrameRequest) -> bool:
