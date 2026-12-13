@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:tonecraft_app/features/project_studio/data/text_file_saver.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
@@ -150,6 +151,55 @@ class FakeScriptGenerationRepository implements ScriptGenerationRepository {
             creditsUsed: 1,
           ),
         );
+  }
+}
+
+/// In-memory [CastSuggestionRepository] for tests.
+class FakeCastSuggestionRepository implements CastSuggestionRepository {
+  FakeCastSuggestionRepository({this.result});
+
+  Result<CastSuggestion>? result;
+  List<CastCandidate> lastCandidates = const [];
+  String? lastConcept;
+  String? lastScriptText;
+  List<String> lastExistingCast = const [];
+  List<Location> lastPlaces = const [];
+  int calls = 0;
+
+  @override
+  Future<Result<CastSuggestion>> suggest({
+    required String title,
+    required String concept,
+    required String visualStyle,
+    required String targetAge,
+    required List<CastCandidate> candidates,
+    String? projectId,
+    String? scriptText,
+    List<String> existingCast = const [],
+    List<Location> places = const [],
+  }) async {
+    calls++;
+    lastScriptText = scriptText;
+    lastExistingCast = existingCast;
+    lastPlaces = places;
+    lastCandidates = candidates;
+    lastConcept = concept;
+    return result ??
+        const Result.ok(CastSuggestion(matches: [], newCharacters: []));
+  }
+}
+
+/// Records saved text files instead of opening a share sheet.
+class FakeTextFileSaver implements TextFileSaver {
+  final saved = <String, String>{};
+
+  @override
+  Future<Result<void>> save({
+    required String filename,
+    required String text,
+  }) async {
+    saved[filename] = text;
+    return const Result.ok(null);
   }
 }
 
@@ -713,3 +763,56 @@ Uint8List validCharacterPng({int width = 1024, int height = 1024}) =>
       height >> 8 & 255,
       height & 255,
     ]);
+
+/// Records AI character/prop generations and returns a fixed image.
+class FakeCharacterGenerationRepository
+    implements CharacterGenerationRepository {
+  final List<({String name, String prompt, String kind})> calls = [];
+  List<String> lastReferences = const [];
+
+  @override
+  Future<Result<GeneratedCharacter>> generate({
+    required String name,
+    required String prompt,
+    String? imageModel,
+    String? imageSize,
+    String? projectId,
+    String kind = 'character',
+    String? baseImageUrl,
+    String? editInstruction,
+    List<String> referenceImageUrls = const [],
+  }) async {
+    lastReferences = referenceImageUrls;
+    calls.add((name: name, prompt: prompt, kind: kind));
+    return Result.ok(
+      GeneratedCharacter(
+        referenceImageUrl: 'https://img/${name.toLowerCase()}.png',
+        modelUsed: 'fake',
+        styleDna: prompt,
+      ),
+    );
+  }
+}
+
+/// In-memory locations: records creates; the live list is overridden in tests
+/// through `locationsStreamProvider`.
+class FakeLocationRepository implements LocationRepository {
+  final List<Location> created = [];
+
+  @override
+  Future<Result<Location>> createLocation(Location location) async {
+    created.add(location);
+    return Result.ok(location);
+  }
+
+  @override
+  Future<Result<Location>> updateLocation(Location location) async =>
+      Result.ok(location);
+
+  @override
+  Future<Result<void>> deleteLocation(String id) async => const Result.ok(null);
+
+  @override
+  Stream<List<Location>> watchLocations(String ownerId) =>
+      Stream.value(List.of(created));
+}

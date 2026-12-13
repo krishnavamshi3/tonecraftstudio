@@ -3,13 +3,16 @@ Ported from legacy /api/characters/generate. Depends only on ports."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import logging
+from dataclasses import dataclass, field
+from urllib.parse import urlparse
 
 from ...domain.entities.authenticated_user import AuthenticatedUser
 from ...domain.entities.ledger import LedgerEntry
 from ...domain.entities.media import FetchedMedia, GeneratedCharacterResult
 from ...domain.failures import ProviderFailure, ValidationFailure
 from ...domain.ports import (
+    ImageGenerationError,
     ImageGenerationPort,
     ImageGenerationRequest,
     ImageStoragePort,
@@ -34,6 +37,29 @@ _LOCATION_TEMPLATE = (
     "no characters, clear layout, consistent props and palette for multi-scene video "
     "continuity, no text, no watermark: {prompt}"
 )
+_PROP_TEMPLATE = (
+    "Children's animation production PROP reference: a single object, centered, shown "
+    "clearly from a three-quarter view on a clean neutral light-gray studio backdrop, "
+    "with consistent shape, colours and materials for multi-scene video continuity, "
+    "no characters, no text, no watermark: {prompt}"
+)
+_REFERENCE_SUFFIX = (
+    " Use the attached reference image(s) only as visual guidance for the look "
+    "(shape, colours, outfit, materials, style); do not copy their background or any text."
+)
+MAX_REFERENCE_IMAGES = 3
+_STORAGE_HOSTS = ("firebasestorage.googleapis.com", "storage.googleapis.com")
+_log = logging.getLogger(__name__)
+
+
+def _is_storage_url(url: str) -> bool:
+    """Reference images must live in our own Storage, never an arbitrary host."""
+    if url.startswith("gs://"):
+        return True
+    parsed = urlparse(url)
+    return parsed.scheme == "https" and parsed.hostname in _STORAGE_HOSTS
+
+
 _EDIT_TEMPLATE = (
     "Edit the attached reference image. Apply ONLY this change and keep everything "
     "else (identity, style, pose, framing, background) identical: {instruction}"
@@ -49,11 +75,14 @@ class GenerateCharacterRequest:
     quality: str | None = None
     project_id: str | None = None
     project_title: str | None = None
-    kind: str = "character"  # 'character' | 'location'
+    kind: str = "character"  # 'character' | 'location' | 'prop'
     # Edit mode (Flow-style "What do you want to change?"): the current image +
     # the requested change; `prompt` may then be blank.
     base_image_url: str | None = None
     edit_instruction: str | None = None
+    # Up to MAX_REFERENCE_IMAGES uploaded images the user wants the result to
+    # resemble (a toy photo, a sketch). Guidance only; never the saved image.
+    reference_image_urls: tuple[str, ...] = field(default_factory=tuple)
 
 
 class GenerateCharacterImageUseCase:
@@ -80,7 +109,8 @@ class GenerateCharacterImageUseCase:
         prompt = request.prompt.strip()
         instruction = (request.edit_instruction or "").strip()
         is_location = request.kind == "location"
-        noun = "Location" if is_location else "Character"
+        is_prop = request.kind == "prop"
+        noun = "Location" if is_location else "Prop" if is_prop else "Character"
         editing = bool(instruction)
         if editing and not request.base_image_url:
             return Err(ValidationFailure("Editing needs the current image."))
@@ -92,6 +122,19 @@ class GenerateCharacterImageUseCase:
             if fetched is None:
                 return Err(ValidationFailure("Could not load the current image to edit."))
             base_refs = (fetched,)
+
+        ref_urls = tuple(u for u in request.reference_image_urls if u)[:MAX_REFERENCE_IMAGES]
+        extra_refs: list[FetchedMedia] = []
+        for ref_url in ref_urls:
+            if not _is_storage_url(ref_url):
+                return Err(ValidationFailure("Reference images must be uploaded through the app."))
+            fetched_ref = self._fetch_base(ref_url)
+            if fetched_ref is None:
+                return Err(
+                    ValidationFailure("Could not load a reference image. Try uploading it again.")
+                )
+            extra_refs.append(fetched_ref)
+        base_refs = base_refs + tuple(extra_refs)
 
         selection = select_image_model(
             request.image_model, request.image_size, quality=request.quality
@@ -113,15 +156,21 @@ class GenerateCharacterImageUseCase:
             if denied is not None:
                 return Err(denied)
 
+        suffix = _REFERENCE_SUFFIX if extra_refs else ""
         try:
             image = self._image.generate(
                 ImageGenerationRequest(
                     prompt=(
-                        _EDIT_TEMPLATE.format(instruction=instruction)
+                        _EDIT_TEMPLATE.format(instruction=instruction) + suffix
                         if editing
-                        else (_LOCATION_TEMPLATE if is_location else _PROMPT_TEMPLATE).format(
-                            prompt=prompt
-                        )
+                        else (
+                            _LOCATION_TEMPLATE
+                            if is_location
+                            else _PROP_TEMPLATE
+                            if is_prop
+                            else _PROMPT_TEMPLATE
+                        ).format(prompt=prompt)
+                        + suffix
                     ),
                     model=selection.model_id,
                     aspect_ratio="16:9" if is_location else "1:1",
@@ -129,12 +178,14 @@ class GenerateCharacterImageUseCase:
                     reference_images=base_refs,
                 )
             )
+        except ImageGenerationError as exc:
+            _log.warning("image model returned no image: %s", exc.reason)
+            return Err(ProviderFailure(exc.reason))
         except Exception:  # noqa: BLE001 - map any provider error to a domain failure
+            _log.exception("image generation failed")
             return Err(ProviderFailure("The image model did not return an image."))
 
-        url = self._storage.save_image(
-            image.data, image.mime_type, prefix="char_ai"
-        )
+        url = self._storage.save_image(image.data, image.mime_type, prefix="char_ai")
 
         scoped = request.project_id
         self._ledger.append(
@@ -147,8 +198,8 @@ class GenerateCharacterImageUseCase:
                     else "Global Character Vault"
                 ),
                 action=(
-                    f'{"Edited" if editing else "Generated"} '
-                    f'{"project" if scoped else "global"} {noun.lower()} '
+                    f"{'Edited' if editing else 'Generated'} "
+                    f"{'project' if scoped else 'global'} {noun.lower()} "
                     f'"{name}" ({selection.image_size})'
                 ),
                 model=selection.model_id,

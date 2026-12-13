@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MaxLengthEnforcement;
 
 import '../breakpoints.dart';
 import 'image_model_choice.dart';
@@ -25,6 +26,9 @@ class ScopeProject {
 /// left, the hero image in the middle, version history on the right and a
 /// "What do you want to change?" bar with model selection underneath.
 /// Pure presentation — the host page owns state and persistence.
+/// Max characters of character/location info the backend accepts.
+const int kAssetInfoMaxLength = 2000;
+
 class AssetEditorView extends StatelessWidget {
   const AssetEditorView({
     super.key,
@@ -40,6 +44,9 @@ class AssetEditorView extends StatelessWidget {
     required this.onModelChanged,
     required this.onGenerate,
     required this.onUpload,
+    this.referenceUrls = const [],
+    this.onAddReference,
+    this.onRemoveReference,
     required this.onSelectVersion,
     required this.projectId,
     required this.projects,
@@ -62,6 +69,15 @@ class AssetEditorView extends StatelessWidget {
   final ValueChanged<ImageModelChoice> onModelChanged;
   final VoidCallback onGenerate;
   final VoidCallback onUpload;
+
+  /// Images the AI should resemble when generating (guidance only — not the
+  /// saved image). Null callbacks hide the feature.
+  final List<String> referenceUrls;
+  final VoidCallback? onAddReference;
+  final ValueChanged<String>? onRemoveReference;
+
+  /// Most reference images one generation can use (matches the server).
+  static const int maxReferences = 3;
   final ValueChanged<AssetVersion> onSelectVersion;
 
   /// null => Global; else the id of the project the asset is local to.
@@ -152,6 +168,11 @@ class _InfoPane extends StatelessWidget {
           controller: view.info,
           minLines: 8,
           maxLines: 14,
+          // Mirrors firestore.rules (`styleDna` / `description` <= 2000). Not
+          // enforced on input so pasted text is never silently cut; the counter
+          // turns red and saving shows an explicit error instead.
+          maxLength: kAssetInfoMaxLength,
+          maxLengthEnforcement: MaxLengthEnforcement.none,
           decoration: InputDecoration(
             labelText: '${view.kindLabel} info',
             alignLabelWithHint: true,
@@ -281,16 +302,82 @@ class _HeroPane extends StatelessWidget {
                     border: InputBorder.none,
                   ),
                 ),
+                if (view.onAddReference != null &&
+                    view.referenceUrls.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final r in view.referenceUrls)
+                          Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: Image.network(
+                                  r,
+                                  width: 56,
+                                  height: 56,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => const SizedBox(
+                                    width: 56,
+                                    height: 56,
+                                    child: Icon(Icons.broken_image_outlined),
+                                  ),
+                                ),
+                              ),
+                              Positioned(
+                                top: -8,
+                                right: -8,
+                                child: InkWell(
+                                  key: ValueKey('remove-ref-$r'),
+                                  onTap: view.busy
+                                      ? null
+                                      : () => view.onRemoveReference?.call(r),
+                                  child: const CircleAvatar(
+                                    radius: 10,
+                                    child: Icon(Icons.close, size: 12),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 18),
+                          child: Text(
+                            'Reference — the AI will resemble these',
+                            style: t.textTheme.bodySmall,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     IconButton.outlined(
-                      tooltip: 'Upload an image',
+                      tooltip:
+                          'Upload an image (use it as the ${view.kindLabel.toLowerCase()} image)',
                       onPressed: view.busy ? null : view.onUpload,
                       icon: const Icon(Icons.add_photo_alternate_outlined),
                     ),
+                    if (view.onAddReference != null)
+                      OutlinedButton.icon(
+                        onPressed:
+                            view.busy ||
+                                view.referenceUrls.length >=
+                                    AssetEditorView.maxReferences
+                            ? null
+                            : view.onAddReference,
+                        icon: const Icon(Icons.image_search_outlined),
+                        label: Text(
+                          'Add reference image (${view.referenceUrls.length}/${AssetEditorView.maxReferences})',
+                        ),
+                      ),
                     DropdownButton<ImageModelChoice>(
                       value: view.model,
                       underline: const SizedBox.shrink(),

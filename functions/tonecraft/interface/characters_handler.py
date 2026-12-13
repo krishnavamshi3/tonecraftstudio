@@ -29,9 +29,10 @@ def handle_characters_generate(
         quality=_opt_str(body.get("quality")),
         project_id=_opt_str(body.get("projectId")),
         project_title=_opt_str(body.get("projectTitle")),
-        kind="location" if body.get("kind") == "location" else "character",
+        kind=_kind(body.get("kind")),
         base_image_url=_opt_str(body.get("baseImageUrl")),
         edit_instruction=_opt_str(body.get("editInstruction")),
+        reference_image_urls=_urls(body.get("referenceImageUrls")),
     )
 
     result = container.generate_character_use_case().execute(request, user)
@@ -39,6 +40,16 @@ def handle_characters_generate(
         return error_response(result.failure)
     payload: dict[str, object] = dict(result.value.to_contract())
     return 201, payload
+
+
+def _urls(value: Any) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(str(v).strip() for v in value if isinstance(v, str) and v.strip())
+
+
+def _kind(value: Any) -> str:
+    return value if value in ("location", "prop") else "character"
 
 
 def _opt_str(value: Any) -> str | None:

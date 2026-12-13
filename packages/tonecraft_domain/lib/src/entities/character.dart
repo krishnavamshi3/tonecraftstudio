@@ -71,12 +71,17 @@ class Character extends Equatable {
     required this.createdAt,
     required this.updatedAt,
     this.projectId,
+    this.parentCharacterId,
     this.tag = '',
   });
 
   final String id;
   final String ownerId;
   final String? projectId; // null => Global Vault
+
+  /// Set when this character was developed from another one (same character,
+  /// different outfit/look). Fixed at creation; the parent may be deleted later.
+  final String? parentCharacterId;
   final String name;
 
   /// Stored '@Tag' (empty on legacy docs; see [handle]).
@@ -96,6 +101,9 @@ class Character extends Equatable {
   static const maxImages = 5;
 
   bool get isGlobal => projectId == null;
+
+  /// A look (outfit, age…) of another character rather than a standalone one.
+  bool get isVariant => parentCharacterId != null;
 
   /// The '@Tag' used in scripts: stored tag, else derived from the name.
   String get handle => tag.isNotEmpty ? tag : Tag.make(name);
@@ -127,6 +135,7 @@ class Character extends Equatable {
       id: id,
       ownerId: ownerId,
       projectId: makeGlobal ? null : (projectId ?? this.projectId),
+      parentCharacterId: parentCharacterId,
       name: name ?? this.name,
       tag: tag ?? this.tag,
       source: source,
@@ -145,6 +154,7 @@ class Character extends Equatable {
     id,
     ownerId,
     projectId,
+    parentCharacterId,
     name,
     tag,
     source,

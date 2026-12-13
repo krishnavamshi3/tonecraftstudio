@@ -22,6 +22,7 @@ class ApiCharacterGenerationRepository
     String kind = 'character',
     String? baseImageUrl,
     String? editInstruction,
+    List<String> referenceImageUrls = const [],
   }) async {
     final res = await _api.postJson(
       'characters_generate',
@@ -34,6 +35,8 @@ class ApiCharacterGenerationRepository
         if (kind != 'character') 'kind': kind,
         if (baseImageUrl != null) 'baseImageUrl': baseImageUrl,
         if (editInstruction != null) 'editInstruction': editInstruction,
+        if (referenceImageUrls.isNotEmpty)
+          'referenceImageUrls': referenceImageUrls,
       },
     );
 

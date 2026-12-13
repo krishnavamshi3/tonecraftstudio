@@ -14,6 +14,7 @@ from .application.audio.generate_voiceover_use_case import (
 )
 from .application.audio.probe_audio_use_case import ProbeAudioUseCase
 from .application.auth.authorize_request_use_case import AuthorizeRequestUseCase
+from .application.cast.suggest_cast_use_case import SuggestCastUseCase
 from .application.characters.generate_character_image_use_case import (
     GenerateCharacterImageUseCase,
 )
@@ -244,6 +245,10 @@ class Container:
     def generate_script_use_case(self) -> GenerateScriptUseCase:
         text_gen: TextGenerationPort = self._registry.resolve("text", "gemini")
         return GenerateScriptUseCase(text_gen, self._ledger, self._budget, self._rate_limiter)
+
+    def suggest_cast_use_case(self) -> SuggestCastUseCase:
+        text_gen: TextGenerationPort = self._registry.resolve("text", "gemini")
+        return SuggestCastUseCase(text_gen, self._ledger, self._budget, self._rate_limiter)
 
     def probe_audio_use_case(self) -> ProbeAudioUseCase:
         return ProbeAudioUseCase(self._media_fetch, self._audio_probe)

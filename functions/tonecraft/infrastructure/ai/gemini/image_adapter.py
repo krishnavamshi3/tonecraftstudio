@@ -7,7 +7,7 @@ from __future__ import annotations
 import base64
 
 from ....domain.entities.media import GeneratedImage
-from ....domain.ports import ImageGenerationPort, ImageGenerationRequest
+from ....domain.ports import ImageGenerationError, ImageGenerationPort, ImageGenerationRequest
 from .client import GeminiClient
 
 
@@ -48,9 +48,7 @@ class GeminiImageAdapter(ImageGenerationPort):
             for part in parts:
                 if getattr(part, "thought", False):
                     continue
-                inline = getattr(part, "inline_data", None) or getattr(
-                    part, "inlineData", None
-                )
+                inline = getattr(part, "inline_data", None) or getattr(part, "inlineData", None)
                 if inline and getattr(inline, "data", None):
                     data = inline.data
                     if isinstance(data, str):
@@ -63,4 +61,24 @@ class GeminiImageAdapter(ImageGenerationPort):
                         model=request.model,
                     )
 
-        raise RuntimeError("Image model did not return an image asset.")
+        raise ImageGenerationError(_no_image_reason(response))
+
+
+def _no_image_reason(response: object) -> str:
+    """Why the model returned no image, phrased for the end user."""
+    feedback = getattr(response, "prompt_feedback", None)
+    block = str(getattr(feedback, "block_reason", "") or "")
+    finish = ""
+    said = ""
+    for candidate in getattr(response, "candidates", None) or []:
+        finish = str(getattr(candidate, "finish_reason", "") or finish)
+        for part in getattr(getattr(candidate, "content", None), "parts", None) or []:
+            text = getattr(part, "text", None)
+            if text and not getattr(part, "thought", False):
+                said = str(text).strip()
+    marker = f"{block} {finish}".upper()
+    if any(k in marker for k in ("SAFETY", "BLOCK", "PROHIBITED", "IMAGE_OTHER", "RECITATION")):
+        return "The image model declined this request (safety filter). Try rewording it."
+    if said:
+        return "The image model replied with text instead of an image: " + said[:160]
+    return "The image model did not return an image."

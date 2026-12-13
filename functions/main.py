@@ -26,6 +26,7 @@ from tonecraft.interface.audio_handler import (
     handle_generate_voiceover,
 )
 from tonecraft.interface.auth import bearer_token
+from tonecraft.interface.cast_handler import handle_suggest_cast
 from tonecraft.interface.characters_handler import handle_characters_generate
 from tonecraft.interface.direct_scenes_handler import handle_direct_scenes
 from tonecraft.interface.formats_handler import handle_validate_format
@@ -158,6 +159,20 @@ def generate_script(req: https_fn.Request) -> https_fn.Response:
         "generate_script",
         req,
         lambda body: handle_generate_script(build_container(), bearer_token(req.headers), body),
+    )
+
+
+@https_fn.on_request()
+def suggest_cast(req: https_fn.Request) -> https_fn.Response:
+    """POST suggest_cast — match a concept to Global Characters + propose new ones.
+
+    Body: { agentModel?, projectId?, project: {title, concept, targetAge, visualStyle},
+    candidates: [{id, name, tag?, styleDna?}] }. Nothing is saved (docs/API_CONTRACT.md).
+    """
+    return _run(
+        "suggest_cast",
+        req,
+        lambda body: handle_suggest_cast(build_container(), bearer_token(req.headers), body),
     )
 
 

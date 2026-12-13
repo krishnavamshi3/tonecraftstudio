@@ -100,6 +100,27 @@ def test_story_prompt_revision_mode_includes_current_script_and_changes():
     assert "A brave owl" in revised  # so does the concept
 
 
+def test_lyric_prompt_revision_mode_includes_current_lyrics_and_changes():
+    base = dict(
+        doc_type=ScriptDocType.lyric,
+        title="T",
+        concept="stars",
+        visual_style="v",
+        target_age="a",
+    )
+    assert "REVISION MODE" not in build_script_prompt(GenerateScriptRequest(**base))
+    revised = build_script_prompt(
+        GenerateScriptRequest(
+            **base,
+            user_notes="shorter chorus",
+            current_script="Type: lyric\nTitle: Old",
+        )
+    )
+    assert "REVISION MODE" in revised
+    assert "Title: Old" in revised
+    assert "shorter chorus" in revised
+
+
 # --- use case -----------------------------------------------------------------
 def _build(*, text="Type: lyric\nTitle: T\n[Hook]\nla la", fail=False):
     gen = FakeTextGeneration(text=text, fail=fail)

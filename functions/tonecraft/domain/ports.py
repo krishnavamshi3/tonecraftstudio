@@ -128,9 +128,7 @@ class JobStorePort(ABC):
     def create(self, job: Job) -> None: ...
 
     @abstractmethod
-    def mark_ready(
-        self, job_id: str, owner_id: str, result: dict[str, object]
-    ) -> None: ...
+    def mark_ready(self, job_id: str, owner_id: str, result: dict[str, object]) -> None: ...
 
     @abstractmethod
     def mark_error(self, job_id: str, owner_id: str, message: str) -> None: ...
@@ -146,6 +144,15 @@ class ImageGenerationRequest:
     # Optional multimodal reference images (base frame, character sheets, prior
     # keyframe) attached before the text prompt — used by frame generation.
     reference_images: tuple[FetchedMedia, ...] = ()
+
+
+class ImageGenerationError(RuntimeError):
+    """The image model answered but produced no image. `reason` is a short,
+    user-safe explanation (safety block, text-only reply, ...)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 class ImageGenerationPort(ABC):
