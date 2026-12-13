@@ -30,6 +30,7 @@ import {
   deleteDoc,
   deleteField,
   serverTimestamp,
+  writeBatch,
 } from 'firebase/firestore';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -650,6 +651,7 @@ test('scene update with every optional field present stays within the rules budg
   const full = {
     ...validScene('creatorUid', 'proj_max', 'scene_1', 'action_response'),
     ideationNotes: 'n',
+    animationPrompt: '0–8s: Mimi waves.',
     locationTag: '@LivingRoom',
     extendPreviousScene: false,
     draftFrameUrl: 'https://x/y.png',
@@ -676,4 +678,84 @@ test('scene update with every optional field present stays within the rules budg
   await assertFails(updateDoc(ref, { ownerId: 'someoneElse', updatedAt: serverTimestamp() }));
   await assertFails(updateDoc(ref, { projectId: 'other', updatedAt: serverTimestamp() }));
   await assertFails(updateDoc(ref, { bogusField: 1, updatedAt: serverTimestamp() }));
+});
+
+// Direct / Rebuild replace the WHOLE timeline in one atomic batch. A write over an
+// existing scene id is judged as an UPDATE (even after a delete in the same
+// batch) and may not change `createdAt`, so the client updates scenes that
+// exist, creates new ones and deletes leftovers — this must stay allowed.
+test('replacing a full scene timeline in one batch: update in place + create + delete', async () => {
+  const N = 8;
+  const full = (id, i) => ({
+    ...validScene('creatorUid', 'proj_rep', id, 'speaking'),
+    index: i + 1,
+    ideationNotes: 'Audio: soft. Mood: playful',
+    locationTag: '@LivingRoom',
+    characterIds: ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'],
+    draftFrameUrl: 'https://x/y.png',
+    draftFrameStatus: 'ready',
+    finalFrameUrl: 'https://x/z.png',
+    finalFrameStatus: 'ready',
+    clip16x9Url: 'https://x/c.mp4',
+    status16x9: 'ready',
+    sceneApproved: true,
+  });
+  await seed(async (db) => {
+    await setDoc(doc(db, 'projects', 'proj_rep'), {
+      ...validProject('creatorUid', 'proj_rep'),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    for (let i = 0; i < N; i++) {
+      await setDoc(doc(db, 'projects', 'proj_rep', 'scenes', `scene_${i + 1}`), {
+        ...full(`scene_${i + 1}`, i),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+    }
+  });
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  const col = collection(db, 'projects', 'proj_rep', 'scenes');
+
+  // Same ids, delete + re-create: denied (this is the bug the client avoids).
+  const bad = writeBatch(db);
+  bad.delete(doc(col, 'scene_1'));
+  bad.set(doc(col, 'scene_1'), full('scene_1', 0));
+  await assertFails(bad.commit());
+
+  // Update existing in place, create a new one, delete the one that is gone.
+  const batch = writeBatch(db);
+  for (let i = 0; i < N - 1; i++) {
+    const { createdAt, id, ownerId, projectId, ...rest } = full(`scene_${i + 1}`, i);
+    batch.update(doc(col, `scene_${i + 1}`), { ...rest, title: 'Directed', updatedAt: serverTimestamp() });
+  }
+  batch.set(doc(col, 'scene_new'), full('scene_new', N));
+  batch.delete(doc(col, `scene_${N}`));
+  await assertSucceeds(batch.commit());
+});
+
+// Required scene keys stay required (enforced by direct field access + hasAll).
+test('a scene missing any required field is denied', async () => {
+  await seed((db) =>
+    setDoc(doc(db, 'projects', 'proj_req'), {
+      ...validProject('creatorUid', 'proj_req'),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }),
+  );
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  const base = validScene('creatorUid', 'proj_req', 'scene_1', 'speaking');
+  await assertSucceeds(setDoc(doc(db, 'projects', 'proj_req', 'scenes', 'scene_1'), base));
+  const required = [
+    'id', 'projectId', 'ownerId', 'index', 'title', 'startSec', 'endSec', 'durationSec',
+    'lyrics', 'sectionType', 'characterIds', 'singingCharacterId', 'lipSyncIntensity',
+    'visualPrompt', 'cameraMotion', 'isRecommendedShort', 'shortReason', 'includeInShort',
+    'reuseSourceSceneId', 'clip16x9Url', 'clip9x16Url', 'status16x9', 'status9x16',
+    'createdAt', 'updatedAt',
+  ];
+  for (const key of required) {
+    const { [key]: _omitted, ...rest } = { ...base, id: `scene_no_${key}` };
+    const data = key === 'id' ? rest : { ...rest, id: `scene_no_${key}` };
+    await assertFails(setDoc(doc(db, 'projects', 'proj_req', 'scenes', `scene_no_${key}`), data));
+  }
 });

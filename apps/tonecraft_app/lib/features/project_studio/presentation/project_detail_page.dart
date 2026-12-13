@@ -624,6 +624,64 @@ class _ScenesSection extends ConsumerWidget {
     );
   }
 
+  Future<void> _fixScenes(
+    BuildContext context,
+    WidgetRef ref,
+    List<Scene> scenes,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final chars = ref.read(charactersStreamProvider).valueOrNull ?? const [];
+    final plan = planSceneFixes(scenes, project, chars);
+    if (plan.isEmpty) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Every scene already uses the right characters.'),
+        ),
+      );
+      return;
+    }
+    final groups = plan.newGroups;
+    final ok = await confirmAction(
+      context,
+      title: 'Fix ${plan.fixes.length} scene(s)?',
+      message:
+          'Makes each scene use exactly the characters its prompt names, and '
+          'folds any scene with more than $kOmniMaxCharacterRefs characters '
+          'into a group character so they all stay consistent. Blank camera '
+          'moves and animation prompts are written for you.\n\n'
+          '${groups == 0 ? 'No new images needed.' : '$groups new group image(s) will be drawn — about 5 credits each.'}\n\n'
+          'Then: Draft all frames → Final frames → Direct all.',
+      confirmLabel: 'Fix scenes',
+      destructive: false,
+    );
+    if (!ok || !context.mounted) return;
+    messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 20),
+        content: Text(
+          groups == 0
+              ? 'Fixing scenes…'
+              : 'Fixing scenes — drawing $groups group image(s)…',
+        ),
+      ),
+    );
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .fixScenes(project: project, scenes: scenes);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(switch (res) {
+          Ok<SceneFixOutcome>(:final value) =>
+            'Fixed ${value.scenesChanged} scene(s)'
+                '${value.groupsCreated > 0 ? ', created ${value.groupsCreated} group(s)' : ''}'
+                '. Next: draft the frames.',
+          Err<SceneFixOutcome>(:final failure) => failure.message,
+        }),
+      ),
+    );
+  }
+
   Future<void> _approveAll(
     BuildContext context,
     WidgetRef ref,
@@ -787,6 +845,38 @@ class _ScenesSection extends ConsumerWidget {
               ),
           ],
         ),
+        if (hasScenes)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Tooltip(
+                  message:
+                      'One click: scenes use exactly the characters their '
+                      'prompts name; crowds become group characters',
+                  child: FilledButton.icon(
+                    key: const ValueKey('fix-scenes'),
+                    onPressed: busy
+                        ? null
+                        : () => _fixScenes(
+                            context,
+                            ref,
+                            scenesAsync.valueOrNull ?? const [],
+                          ),
+                    icon: const Icon(Icons.auto_fix_high_outlined),
+                    label: const Text('Fix scenes for me'),
+                  ),
+                ),
+                Text(
+                  'Then draft frames → final frames → Direct all.',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
         if (!story && project.audio == null)
           Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -1072,6 +1162,7 @@ class _SceneTile extends ConsumerWidget {
                 overflow: TextOverflow.ellipsis,
               ),
             ],
+            _MotionLines(scene: scene),
             if (hasFrame) ...[
               const SizedBox(height: 10),
               MediaTile(
@@ -1221,6 +1312,7 @@ class _SceneTile extends ConsumerWidget {
           lyrics: edited.lyrics,
           visualPrompt: edited.visualPrompt,
           cameraMotion: edited.cameraMotion,
+          animationPrompt: edited.animationPrompt,
         );
     messenger.showSnackBar(
       SnackBar(
@@ -1312,6 +1404,78 @@ class _SceneTile extends ConsumerWidget {
 /// Per-scene video rendering: a 16:9 / 9:16 generate control for each enabled
 /// deliverable, plus a status line and a clip-ready preview — a tap-to-play
 /// inline video player (keyframe poster) once the clip has a servable URL.
+/// What the video model will be told to move: the animation beats and the
+/// camera move (a default is shown, marked, when the scene has none).
+class _MotionLines extends StatelessWidget {
+  const _MotionLines({required this.scene});
+
+  final Scene scene;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final hasCamera = scene.cameraMotion.trim().isNotEmpty;
+    final anim = scene.animationPrompt.trim();
+    Widget line(
+      IconData icon,
+      String label,
+      String text, {
+      bool muted = false,
+    }) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, size: 16),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: '$label  ',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    TextSpan(text: text),
+                  ],
+                ),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontStyle: muted ? FontStyle.italic : null,
+                ),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        line(
+          Icons.animation_outlined,
+          'Animation',
+          anim.isEmpty
+              ? 'Not written yet — Edit → auto-write, or “Fix scenes for me”.'
+              : anim.replaceAll('\n', ' · '),
+          muted: anim.isEmpty,
+        ),
+        line(
+          Icons.videocam_outlined,
+          'Camera',
+          hasCamera
+              ? scene.cameraMotion
+              : '$kDefaultCamera (default — none set)',
+          muted: !hasCamera,
+        ),
+      ],
+    );
+  }
+}
+
 class _ClipControls extends StatelessWidget {
   const _ClipControls({
     required this.scene,
@@ -1533,11 +1697,13 @@ class _SceneEdit {
     this.lyrics,
     this.visualPrompt,
     this.cameraMotion,
+    this.animationPrompt,
   );
   final String title;
   final String lyrics;
   final String visualPrompt;
   final String cameraMotion;
+  final String animationPrompt;
 }
 
 /// Edit a generated scene in place. Type `@` in the prompt or the spoken line
@@ -1557,6 +1723,21 @@ class _SceneEditDialogState extends ConsumerState<_SceneEditDialog> {
   late final _lyrics = TextEditingController(text: widget.scene.lyrics);
   late final _prompt = TextEditingController(text: widget.scene.visualPrompt);
   late final _camera = TextEditingController(text: widget.scene.cameraMotion);
+  late final _anim = TextEditingController(
+    text: widget.scene.animationPrompt.isEmpty
+        ? animationPromptForScene(widget.scene)
+        : widget.scene.animationPrompt,
+  );
+
+  /// Rebuild the animation prompt from what is currently typed in the dialog.
+  void _autoWriteAnimation() {
+    final draft = widget.scene.copyWith(
+      lyrics: _lyrics.text,
+      visualPrompt: _prompt.text,
+      cameraMotion: _camera.text,
+    );
+    setState(() => _anim.text = animationPromptForScene(draft));
+  }
 
   @override
   void dispose() {
@@ -1564,6 +1745,7 @@ class _SceneEditDialogState extends ConsumerState<_SceneEditDialog> {
     _lyrics.dispose();
     _prompt.dispose();
     _camera.dispose();
+    _anim.dispose();
     super.dispose();
   }
 
@@ -1599,6 +1781,31 @@ class _SceneEditDialogState extends ConsumerState<_SceneEditDialog> {
               ),
               const SizedBox(height: 12),
               CharacterMention(
+                controller: _anim,
+                projectId: widget.projectId,
+                child: TextField(
+                  key: const ValueKey('scene-animation'),
+                  controller: _anim,
+                  minLines: 3,
+                  maxLines: 8,
+                  maxLength: 1500,
+                  decoration: InputDecoration(
+                    labelText: 'Animation prompt (what moves, beat by beat)',
+                    helperText:
+                        'Sent to the video model with the camera move below',
+                    helperMaxLines: 2,
+                    alignLabelWithHint: true,
+                    suffixIcon: IconButton(
+                      key: const ValueKey('auto-animation'),
+                      tooltip: 'Auto-write from the prompt, lines and camera',
+                      icon: const Icon(Icons.auto_fix_high_outlined),
+                      onPressed: _autoWriteAnimation,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              CharacterMention(
                 controller: _lyrics,
                 projectId: widget.projectId,
                 child: TextField(
@@ -1613,10 +1820,30 @@ class _SceneEditDialogState extends ConsumerState<_SceneEditDialog> {
                 ),
               ),
               const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                key: const ValueKey('camera-preset'),
+                initialValue: null,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Camera move (pick a preset)',
+                ),
+                items: [
+                  for (final m in kCameraMoves)
+                    DropdownMenuItem(value: m.text, child: Text(m.label)),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _camera.text = v);
+                },
+              ),
+              const SizedBox(height: 8),
               TextField(
                 controller: _camera,
                 maxLength: 400,
-                decoration: const InputDecoration(labelText: 'Camera motion'),
+                decoration: const InputDecoration(
+                  labelText: 'Camera motion',
+                  helperText:
+                      'Blank uses a gentle push-in on the main character',
+                ),
               ),
             ],
           ),
@@ -1629,7 +1856,13 @@ class _SceneEditDialogState extends ConsumerState<_SceneEditDialog> {
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(
-            _SceneEdit(_title.text, _lyrics.text, _prompt.text, _camera.text),
+            _SceneEdit(
+              _title.text,
+              _lyrics.text,
+              _prompt.text,
+              _camera.text,
+              _anim.text,
+            ),
           ),
           child: const Text('Save'),
         ),

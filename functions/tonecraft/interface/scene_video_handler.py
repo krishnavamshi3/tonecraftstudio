@@ -55,6 +55,7 @@ def handle_generate_scene(
         visual_prompt=str(scene.get("visualPrompt") or ""),
         lyrics=str(scene.get("lyrics") or ""),
         camera_motion=str(scene.get("cameraMotion") or ""),
+        animation_prompt=str(scene.get("animationPrompt") or ""),
         ideation_notes=str(scene.get("ideationNotes") or ""),
         lip_sync_intensity=str(scene.get("lipSyncIntensity") or "action_response"),
         character_ids=character_ids,

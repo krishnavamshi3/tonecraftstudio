@@ -45,14 +45,23 @@ class FirestoreSceneRepository implements SceneRepository {
       final col = _col(projectId);
       final existing = await col.where('ownerId', isEqualTo: ownerId).get();
       final batch = _db.batch();
+      // Writing a scene over an id that exists is judged by the rules as an
+      // UPDATE (even after a delete in the same batch), and an update may not
+      // change `createdAt` — so a delete + re-create of the same id is denied.
+      // Update the scenes that already exist in place, create the new ones and
+      // delete the leftovers; still one atomic commit.
+      final existingIds = {for (final d in existing.docs) d.id};
+      final keepIds = {for (final s in scenes) s.id};
       for (final doc in existing.docs) {
-        batch.delete(doc.reference);
+        if (!keepIds.contains(doc.id)) batch.delete(doc.reference);
       }
       for (final scene in scenes) {
-        batch.set(
-          col.doc(scene.id),
-          SceneDto.toCreateMap(scene, ownerId, projectId),
-        );
+        final ref = col.doc(scene.id);
+        if (existingIds.contains(scene.id)) {
+          batch.update(ref, SceneDto.toUpdateMap(scene));
+        } else {
+          batch.set(ref, SceneDto.toCreateMap(scene, ownerId, projectId));
+        }
       }
       await batch.commit();
       return const Result.ok(null);

@@ -79,6 +79,7 @@ class ApiVideoGenerationRepository implements VideoGenerationRepository {
     'lyrics': s.lyrics,
     'visualPrompt': s.visualPrompt,
     'cameraMotion': s.cameraMotion,
+    'animationPrompt': s.animationPrompt,
     'ideationNotes': s.ideationNotes,
     'lipSyncIntensity': s.lipSyncIntensity,
     'characterIds': s.characterIds,

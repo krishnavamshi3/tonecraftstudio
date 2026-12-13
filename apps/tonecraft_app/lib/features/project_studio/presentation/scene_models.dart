@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
 import '../../character_vault/presentation/character_providers.dart';
 import '../../location_vault/presentation/location_providers.dart';
+import '../../../design_system/confirm_dialog.dart';
 import 'project_providers.dart';
 import 'scene_references.dart';
 
@@ -141,7 +143,60 @@ class SceneModelPicker extends ConsumerWidget {
               text: w,
               color: theme.colorScheme.error,
             ),
+          if (advice.suggestGroup)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: FilledButton.tonalIcon(
+                key: ValueKey('combine-group-${scene.id}'),
+                onPressed: () => _combine(context, ref, chars),
+                icon: const Icon(Icons.groups_2_outlined, size: 18),
+                label: Text(
+                  'Combine ${sceneCastFor(scene, project, chars).length} '
+                  'characters into a group',
+                ),
+              ),
+            ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _combine(
+    BuildContext context,
+    WidgetRef ref,
+    List<Character> chars,
+  ) async {
+    final members = sceneCastFor(scene, project, chars).take(5).toList();
+    final names = members.map((m) => m.name).join(', ');
+    final ok = await confirmAction(
+      context,
+      title: 'Combine into one group?',
+      message:
+          'Draws $names together as ONE new group character for this project '
+          '(about 5 credits) and uses it in this scene instead of them '
+          'individually, so every one stays consistent.',
+      confirmLabel: 'Combine',
+      destructive: false,
+    );
+    if (!ok || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Creating the group image…')),
+    );
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .combineSceneCharacters(
+          scene: scene,
+          project: project,
+          members: members,
+        );
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(switch (res) {
+          Ok<Scene>() => 'Group created and applied to scene ${scene.index}.',
+          Err<Scene>(:final failure) => failure.message,
+        }),
       ),
     );
   }

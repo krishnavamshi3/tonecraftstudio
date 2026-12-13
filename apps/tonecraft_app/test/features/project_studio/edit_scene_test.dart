@@ -70,6 +70,49 @@ Future<ProviderContainer> _container(
   return c;
 }
 
+Character _basket(String id, String name, {List<String> members = const []}) =>
+    Character(
+      id: id,
+      ownerId: 'uid-1',
+      memberCharacterIds: members,
+      name: name,
+      source: CharacterSource.uploaded,
+      styleDna: '',
+      lipSyncStyle: '',
+      accentColor: '#2563EB',
+      images: const [],
+      usedInProjects: 0,
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
+
+Future<ProviderContainer> _groupContainer(FakeSceneRepository scenes) async {
+  final c = ProviderContainer(
+    overrides: [
+      authStateProvider.overrideWith((ref) => Stream.value(tUser)),
+      sceneRepositoryProvider.overrideWithValue(scenes),
+      charactersStreamProvider.overrideWith(
+        (ref) => Stream.value([
+          _char('char_mimi', 'Mimi'),
+          _basket('c_red', 'Red Basket'),
+          _basket('c_blue', 'Blue Basket'),
+          _basket('c_yellow', 'Yellow Basket'),
+          _basket(
+            'c_group',
+            'ColorBaskets',
+            members: const ['c_red', 'c_blue', 'c_yellow'],
+          ),
+        ]),
+      ),
+      locationsStreamProvider.overrideWith((ref) => Stream.value(const [])),
+    ],
+  );
+  await c.read(authStateProvider.future);
+  await c.read(charactersStreamProvider.future);
+  await c.read(locationsStreamProvider.future);
+  return c;
+}
+
 void main() {
   sceneCastTests();
   tagValidationTests();
@@ -98,6 +141,186 @@ void main() {
       expect(scenes.updated, hasLength(1));
     },
   );
+
+  test(
+    'editing to @tag a group drops its members and unmentioned characters',
+    () async {
+      final scenes = FakeSceneRepository();
+      final c = await _groupContainer(scenes);
+      addTearDown(c.dispose);
+
+      final r = await c
+          .read(projectStudioControllerProvider.notifier)
+          .editScene(
+            _scene().copyWith(
+              characterIds: const [
+                'char_mimi',
+                'c_red',
+                'c_blue',
+                'c_yellow',
+                'c_group',
+              ],
+            ),
+            title: 't',
+            lyrics: '',
+            visualPrompt: '@Mimi looks puzzled at @ColorBaskets.',
+            cameraMotion: '',
+          );
+
+      expect((r as Ok<Scene>).value.characterIds, ['char_mimi', 'c_group']);
+    },
+  );
+
+  test(
+    'combineSceneCharacters makes a group and swaps it into the scene',
+    () async {
+      final scenes = FakeSceneRepository();
+      final chars = FakeCharacterRepository();
+      final gen = FakeCharacterGenerationRepository();
+      final c = ProviderContainer(
+        overrides: [
+          authStateProvider.overrideWith((ref) => Stream.value(tUser)),
+          sceneRepositoryProvider.overrideWithValue(scenes),
+          characterRepositoryProvider.overrideWithValue(chars),
+          characterGenerationRepositoryProvider.overrideWithValue(gen),
+          charactersStreamProvider.overrideWith(
+            (ref) => Stream.value(const []),
+          ),
+          locationsStreamProvider.overrideWith((ref) => Stream.value(const [])),
+        ],
+      );
+      addTearDown(c.dispose);
+      await c.read(authStateProvider.future);
+      await c.read(charactersStreamProvider.future);
+      await c.read(locationsStreamProvider.future);
+
+      Character withImage(String id, String name) => _char(id, name).copyWith(
+        images: [
+          CharacterImage(
+            url: 'https://firebasestorage.googleapis.com/$id',
+            view: CharacterImageView.main,
+          ),
+        ],
+      );
+      final members = [
+        withImage('a', 'Mimi'),
+        withImage('b', 'Teddy'),
+        withImage('c', 'Baskets'),
+      ];
+      final r = await c
+          .read(projectStudioControllerProvider.notifier)
+          .combineSceneCharacters(
+            scene: _scene().copyWith(characterIds: const ['a', 'b', 'c', 'x']),
+            project: _project(),
+            members: members,
+          );
+
+      expect(gen.calls.single.kind, 'group');
+      expect(gen.lastReferences, hasLength(3));
+      final group = chars.created.single;
+      expect(group.memberCharacterIds, ['a', 'b', 'c']);
+      expect(group.projectId, 'proj_abc123');
+      expect(group.tag, startsWith('@'));
+      // The group replaces its members; an unrelated character is kept.
+      expect((r as Ok<Scene>).value.characterIds, [group.id, 'x']);
+    },
+  );
+
+  test(
+    'combineSceneCharacters needs images and at least two characters',
+    () async {
+      final c = await _container(FakeSceneRepository());
+      addTearDown(c.dispose);
+      final ctl = c.read(projectStudioControllerProvider.notifier);
+      final one = await ctl.combineSceneCharacters(
+        scene: _scene(),
+        project: _project(),
+        members: [_char('a', 'Mimi')],
+      );
+      expect(one, isA<Err<Scene>>());
+      final noImg = await ctl.combineSceneCharacters(
+        scene: _scene(),
+        project: _project(),
+        members: [_char('a', 'Mimi'), _char('b', 'Teddy')],
+      );
+      expect((noImg as Err<Scene>).failure.message, contains('Add an image'));
+    },
+  );
+
+  group('fix scenes', () {
+    Character img(String id, String name) => _char(id, name).copyWith(
+      images: [
+        CharacterImage(
+          url: 'https://firebasestorage.googleapis.com/$id',
+          view: CharacterImageView.main,
+        ),
+      ],
+    );
+    final all = [img('a', 'Mimi'), img('b', 'Teddy'), img('c', 'Baskets')];
+    Scene crowd(String id) =>
+        _scene().copyWith(characterIds: const ['a', 'b', 'c']).copyWithId(id);
+
+    test(
+      'plan: crowds need one shared group; 1–2 characters are left alone',
+      () {
+        final scenes = [
+          crowd('s1'),
+          crowd('s2'),
+          _scene()
+              .copyWithId('s3')
+              .copyWith(animationPrompt: 'a'), // in sync, motion set
+        ];
+        final plan = planSceneFixes(scenes, _project(), all);
+        expect(plan.fixes.map((f) => f.scene.id), ['s1', 's2']);
+        expect(plan.newGroups, 1); // identical casts share one group
+      },
+    );
+
+    test('plan reuses an existing group with exactly those members', () {
+      final group = _basket('g', 'All', members: const ['a', 'b', 'c']);
+      final plan = planSceneFixes([crowd('s1')], _project(), [...all, group]);
+      expect(plan.fixes.single.reuseGroup?.id, 'g');
+      expect(plan.newGroups, 0);
+    });
+
+    test(
+      'fixScenes draws one group, applies it to every crowd scene',
+      () async {
+        final scenes = FakeSceneRepository();
+        final chars = FakeCharacterRepository();
+        final gen = FakeCharacterGenerationRepository();
+        final c = ProviderContainer(
+          overrides: [
+            authStateProvider.overrideWith((ref) => Stream.value(tUser)),
+            sceneRepositoryProvider.overrideWithValue(scenes),
+            characterRepositoryProvider.overrideWithValue(chars),
+            characterGenerationRepositoryProvider.overrideWithValue(gen),
+            charactersStreamProvider.overrideWith((ref) => Stream.value(all)),
+            locationsStreamProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+          ],
+        );
+        addTearDown(c.dispose);
+        await c.read(authStateProvider.future);
+        await c.read(charactersStreamProvider.future);
+        await c.read(locationsStreamProvider.future);
+
+        final r = await c
+            .read(projectStudioControllerProvider.notifier)
+            .fixScenes(project: _project(), scenes: [crowd('s1'), crowd('s2')]);
+
+        final out = (r as Ok<SceneFixOutcome>).value;
+        expect((out.scenesChanged, out.groupsCreated), (2, 1));
+        expect(gen.calls, hasLength(1)); // one image for both scenes
+        final group = chars.created.single;
+        expect(scenes.updated.map((s) => s.characterIds), [
+          [group.id],
+          [group.id],
+        ]);
+      },
+    );
+  });
 
   test('an unknown @tag is rejected and nothing is saved', () async {
     final scenes = FakeSceneRepository();
@@ -205,6 +428,23 @@ void sceneCastTests() {
     expect(cast.map((c) => c.id), containsAll(['char_mimi', 'char_mum']));
   });
 
+  test('sceneCastFor shows a group instead of its members', () {
+    final all = [
+      _char('char_mimi', 'Mimi'),
+      _basket('c_red', 'Red Basket'),
+      _basket('c_blue', 'Blue Basket'),
+      _basket('c_group', 'ColorBaskets', members: const ['c_red', 'c_blue']),
+    ];
+    final scene = _scene().copyWith(
+      characterIds: const ['char_mimi', 'c_red', 'c_blue', 'c_group'],
+    );
+    final project = _project();
+    expect(sceneCastFor(scene, project, all).map((c) => c.id), [
+      'char_mimi',
+      'c_group',
+    ]);
+  });
+
   test('sceneCastFor resolves a shared @handle to the cast/project one', () {
     final global = _char('char_global', 'Mimi'); // projectId null
     final other = _char('char_other', 'Mimi', projectId: 'someone_else');
@@ -251,4 +491,26 @@ void sceneCastTests() {
     expect(cleared.draftFrameStatus, 'idle');
     expect(cleared.status16x9, 'pending');
   });
+}
+
+extension _Ids on Scene {
+  Scene copyWithId(String newId) => Scene(
+    id: newId,
+    projectId: projectId,
+    ownerId: ownerId,
+    index: index,
+    title: title,
+    startSec: startSec,
+    endSec: endSec,
+    durationSec: durationSec,
+    lyrics: lyrics,
+    sectionType: sectionType,
+    characterIds: characterIds,
+    lipSyncIntensity: lipSyncIntensity,
+    visualPrompt: visualPrompt,
+    cameraMotion: cameraMotion,
+    isRecommendedShort: isRecommendedShort,
+    shortReason: shortReason,
+    includeInShort: includeInShort,
+  );
 }

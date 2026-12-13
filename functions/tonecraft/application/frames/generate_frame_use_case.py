@@ -22,6 +22,7 @@ from ...domain.ports import (
     LedgerPort,
     MediaFetchPort,
 )
+from ...domain.prominence import FRAME_PROMINENCE
 from ...domain.result import Err, Ok, Result
 from ...domain.tags import extract_tags, make_tag, normalize_tag
 from ...infrastructure.ai.models import (
@@ -179,6 +180,7 @@ def build_frame_prompt(
             f"{loc.description[:300]} Keep the same architecture, layout, palette and "
             "props as the location reference image when one is provided."
         )
+    lines.append(FRAME_PROMINENCE)
     lines.append(
         f'Scene {request.scene_index}: "{request.scene_title}" ({request.section_type}).'
     )

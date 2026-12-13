@@ -280,19 +280,18 @@ service cloud.firestore {
     }
 
     function isValidScene(data, projectId, sceneId) {
+      // Required keys: only those no check below reads directly. Every other
+      // required field (id … updatedAt) is accessed as `data.<key>` further down,
+      // and a missing field makes the rule error, i.e. deny — so listing them in
+      // hasAll too is redundant and eats the 1000-expression budget.
       return data.keys().hasAll([
-          'id', 'projectId', 'ownerId', 'index', 'title',
-          'startSec', 'endSec', 'durationSec', 'lyrics', 'sectionType',
-          'characterIds', 'singingCharacterId', 'lipSyncIntensity',
-          'visualPrompt', 'cameraMotion', 'isRecommendedShort', 'shortReason',
-          'includeInShort', 'reuseSourceSceneId', 'clip16x9Url', 'clip9x16Url',
-          'status16x9', 'status9x16', 'createdAt', 'updatedAt'
+          'singingCharacterId', 'reuseSourceSceneId', 'clip16x9Url', 'clip9x16Url'
         ])
         && data.keys().hasOnly([
           'id', 'projectId', 'ownerId', 'index', 'title',
           'startSec', 'endSec', 'durationSec', 'lyrics', 'ideationNotes', 'sectionType',
           'characterIds', 'singingCharacterId', 'locationTag', 'lipSyncIntensity',
-          'visualPrompt', 'cameraMotion', 'extendPreviousScene',
+          'visualPrompt', 'cameraMotion', 'animationPrompt', 'extendPreviousScene',
           'draftFrameUrl', 'draftFrameStatus', 'draftFrameModel',
           'finalFrameUrl', 'finalFrameStatus', 'finalFrameModel', 'finalFrameSize',
           'repromptHistoryCount', 'videoInteractionId16x9', 'videoInteractionId9x16',
@@ -318,6 +317,7 @@ service cloud.firestore {
         && data.lipSyncIntensity in ['action_response', 'full_singing', 'gentle_hum', 'reaction_only', 'speaking']
         && data.visualPrompt is string && data.visualPrompt.size() <= 2000
         && data.cameraMotion is string && data.cameraMotion.size() <= 400
+        && isOptionalString(data, 'animationPrompt', 1500)
         && isOptionalBool(data, 'extendPreviousScene')
         && isOptionalString(data, 'draftFrameUrl', 500)
         && (!('draftFrameStatus' in data) || data.draftFrameStatus in ['idle', 'generating', 'ready', 'error'])

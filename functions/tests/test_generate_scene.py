@@ -69,6 +69,8 @@ def test_fresh_shot_defaults_720p_and_bills_per_sec():
     assert result.value.credits_used == 32  # 8s * 4
     assert result.value.extended_from_previous is False
     assert len(storage.saved) == 1
+    assert video.last_request is not None
+    assert "CHARACTER PROMINENCE" in video.last_request.prompt
     # Fresh shot locks the approved starting keyframe as the first reference.
     assert video.last_request is not None
     assert len(video.last_request.reference_media) == 2  # keyframe + 1 char
@@ -175,3 +177,21 @@ def test_performance_reaction_only_is_instrumental():
     req = _request(lip_sync_intensity="reaction_only")
     perf = performance_instruction(req, None, 8)
     assert "Instrumental musical segment" in perf
+
+
+def test_clip_prompt_carries_animation_beats_and_a_camera_default():
+    use_case, video, _, _ = _build()
+    result = use_case.execute(
+        _request(duration_sec=8, animation_prompt="0–4s: Mimi waves.", camera_motion=""), USER
+    )
+    assert isinstance(result, Ok)
+    prompt = video.last_request.prompt
+    assert "Animation (what moves, beat by beat)" in prompt
+    assert "0–4s: Mimi waves." in prompt
+    assert "slow gentle push-in" in prompt  # default camera when none is given
+
+
+def test_scene_camera_direction_wins_over_the_default():
+    use_case, video, _, _ = _build()
+    use_case.execute(_request(duration_sec=8, camera_motion="orbit left."), USER)
+    assert "Camera Direction: orbit left." in video.last_request.prompt

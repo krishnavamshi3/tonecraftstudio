@@ -13,7 +13,11 @@ import '../../../core/di/core_providers.dart';
 import '../../auth/presentation/auth_providers.dart';
 import 'project_steps.dart' show isStoryFlow;
 import '../../character_vault/presentation/character_providers.dart'
-    show charactersStreamProvider;
+    show
+        characterGenerationRepositoryProvider,
+        characterRepositoryProvider,
+        charactersStreamProvider,
+        newCharacterId;
 import '../../location_vault/presentation/location_providers.dart';
 import '../data/api_assembly_repository.dart';
 import '../data/api_audio_generation_repository.dart';
@@ -865,8 +869,21 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         return Result.err(failure);
       }
       final direction = (directed as Ok<SceneDirection>).value;
+      // The director refines the plan but does not write animation beats: keep
+      // what each scene already had, and fill any blank camera/animation.
+      final before = {for (final s in scenes) s.id: s};
       final patched = direction.scenes
-          .map((s) => s.copyWith(ownerId: uid, projectId: project.id))
+          .map(
+            (s) => s
+                .copyWith(
+                  ownerId: uid,
+                  projectId: project.id,
+                  animationPrompt: s.animationPrompt.isEmpty
+                      ? before[s.id]?.animationPrompt
+                      : null,
+                )
+                .withMotionDefaults(),
+          )
           .toList(growable: false);
 
       final saved = await _scenes.replaceScenes(project.id, uid, patched);
@@ -1282,24 +1299,43 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     required String lyrics,
     required String visualPrompt,
     required String cameraMotion,
+    String? animationPrompt,
   }) {
     return _withState(() async {
       final bad = _unknownTags([
         visualPrompt,
         lyrics,
         cameraMotion,
+        animationPrompt ?? '',
       ], projectId: scene.projectId);
       if (bad != null) return Result.err(bad);
-      final cast = ref.read(charactersStreamProvider).valueOrNull ?? const [];
-      final mentioned = {
-        for (final t in [...Tag.extract(visualPrompt), ...Tag.extract(lyrics)])
-          Tag.key(t),
-      };
-      final ids = [...scene.characterIds];
-      for (final c in cast) {
-        if (mentioned.contains(Tag.key(c.handle)) && !ids.contains(c.id)) {
-          ids.add(c.id);
-        }
+      // The text is the source of truth for who is in the scene. '@tagged'
+      // characters are in; an existing cast member stays only while the text
+      // still names them (by name or tag); a text with no tags leaves the cast
+      // as it was. A group replaces its members.
+      final all = ref.read(charactersStreamProvider).valueOrNull ?? const [];
+      final usable = usableCharacters(scene.projectId, all);
+      final text = '$visualPrompt\n$lyrics'.toLowerCase();
+      final tagged = taggedCharacters(
+        [...Tag.extract(visualPrompt), ...Tag.extract(lyrics)],
+        usable,
+        projectId: scene.projectId,
+        preferIds: scene.characterIds.toSet(),
+      );
+      List<String> ids = scene.characterIds;
+      if (tagged.isNotEmpty) {
+        final kept = [
+          for (final id in scene.characterIds)
+            for (final c in usable)
+              if (c.id == id &&
+                  !tagged.any((t) => t.id == c.id) &&
+                  (text.contains(c.name.trim().toLowerCase()) ||
+                      text.contains(c.handle.toLowerCase())))
+                c,
+        ];
+        ids = [
+          for (final c in absorbGroupMembers([...kept, ...tagged])) c.id,
+        ];
       }
       return _scenes.updateScene(
         scene.copyWith(
@@ -1307,8 +1343,188 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
           lyrics: lyrics.trim(),
           visualPrompt: visualPrompt.trim(),
           cameraMotion: cameraMotion.trim(),
+          animationPrompt: animationPrompt?.trim(),
           characterIds: ids,
         ),
+      );
+    });
+  }
+
+  /// Fold [members] (the scene's characters) into ONE new group character: the
+  /// server draws them together from their main images, the group is saved to
+  /// this project, and the scene swaps the members for it. Costs one image.
+  Future<Result<Scene>> combineSceneCharacters({
+    required Scene scene,
+    required Project project,
+    required List<Character> members,
+  }) {
+    return _withState(() async {
+      final group = await _createGroup(project, members);
+      if (group case Err<Character>(:final failure)) {
+        return Result.err(failure);
+      }
+      return _scenes.updateScene(
+        _withGroup(scene, (group as Ok<Character>).value, members),
+      );
+    });
+  }
+
+  Scene _withGroup(Scene scene, Character group, List<Character> members) {
+    final gone = {for (final c in members.take(5)) c.id};
+    return scene.copyWith(
+      characterIds: [
+        group.id,
+        for (final id in scene.characterIds)
+          if (!gone.contains(id)) id,
+      ],
+    );
+  }
+
+  /// Draw [members] together (server, one image) and save the result as a new
+  /// group character in [project].
+  Future<Result<Character>> _createGroup(
+    Project project,
+    List<Character> members,
+  ) async {
+    final uid = ref.read(authStateProvider).valueOrNull?.uid;
+    if (uid == null) {
+      return const Result.err(AuthFailure('You must be signed in.'));
+    }
+    final picked = members.take(5).toList(); // the server's reference cap
+    if (picked.length < 2) {
+      return const Result.err(
+        ValidationFailure('Pick at least two characters to combine.'),
+      );
+    }
+    final imageless = [
+      for (final c in picked)
+        if (c.mainImage == null) c.name,
+    ];
+    if (imageless.isNotEmpty) {
+      return Result.err(
+        ValidationFailure(
+          'Add an image for ${imageless.join(', ')} first — the group is '
+          'drawn from their images.',
+        ),
+      );
+    }
+    // A unique '@Tag' (tags are unique across characters and locations).
+    final all = ref.read(charactersStreamProvider).valueOrNull ?? const [];
+    final places = ref.read(locationsStreamProvider).valueOrNull ?? const [];
+    var name = picked.map((c) => c.name).join(' & ');
+    if (name.length > 100) name = '${name.substring(0, 99)}…';
+    var tag = Tag.make(name);
+    for (
+      var n = 2;
+      tag.isEmpty ||
+          tagConflict(tag: tag, characters: all, locations: places) != null;
+      n++
+    ) {
+      tag = Tag.make('${name}Group$n');
+      if (n > 20) {
+        return const Result.err(
+          ValidationFailure('Could not find a free @tag for the group.'),
+        );
+      }
+    }
+    String brief(String s) {
+      final t = s.trim().replaceAll(RegExp(r'\s+'), ' ');
+      return t.length > 160 ? '${t.substring(0, 160)}…' : t;
+    }
+
+    final info =
+        'A group of ${picked.length} characters together: '
+        '${[for (final c in picked) '${c.handle} (${brief(c.styleDna)})'].join('; ')}.';
+    final gen = await ref
+        .read(characterGenerationRepositoryProvider)
+        .generate(
+          name: name,
+          prompt: info.length > 2000 ? info.substring(0, 2000) : info,
+          imageModel: 'gemini-3-pro-image',
+          projectId: project.id,
+          kind: 'group',
+          referenceImageUrls: [for (final c in picked) c.mainImage!.url],
+        );
+    if (gen case Err<GeneratedCharacter>(:final failure)) {
+      return Result.err(failure);
+    }
+    final draft = (gen as Ok<GeneratedCharacter>).value;
+    final now = DateTime.now();
+    final created = await ref
+        .read(characterRepositoryProvider)
+        .createCharacter(
+          Character(
+            id: newCharacterId(),
+            ownerId: uid,
+            projectId: project.id,
+            memberCharacterIds: [for (final c in picked) c.id],
+            name: name,
+            tag: tag,
+            source: CharacterSource.aiGenerated,
+            styleDna: info.length > 2000 ? info.substring(0, 2000) : info,
+            lipSyncStyle:
+                'Expressive actions, playful gestures, and clear reactions responding to the rhyme.',
+            accentColor: '#2563EB',
+            images: [
+              CharacterImage(
+                url: draft.referenceImageUrl,
+                view: CharacterImageView.main,
+              ),
+            ],
+            usedInProjects: 0,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+    if (created case Err<Character>(:final failure)) {
+      return Result.err(failure);
+    }
+    return Result.ok((created as Ok<Character>).value);
+  }
+
+  /// One click for the whole timeline: sync every scene's characters to what
+  /// its prompt names, fill any blank camera move / animation prompt, and fold any scene with more characters than the video
+  /// model can hold individually into a group character. Identical casts share
+  /// one group (and an existing matching group is reused), so each distinct
+  /// crowd costs one image at most.
+  Future<Result<SceneFixOutcome>> fixScenes({
+    required Project project,
+    required List<Scene> scenes,
+  }) {
+    return _withState(() async {
+      final all = ref.read(charactersStreamProvider).valueOrNull ?? const [];
+      final plan = planSceneFixes(scenes, project, all);
+      final made = <String, Character>{};
+      var changed = 0;
+      for (final fix in plan.fixes) {
+        var ids = fix.characterIds;
+        if (fix.groupKey != null) {
+          var group = fix.reuseGroup ?? made[fix.groupKey];
+          if (group == null) {
+            final created = await _createGroup(project, fix.members);
+            if (created case Err<Character>(:final failure)) {
+              return Result.err(
+                failure is ValidationFailure || changed == 0
+                    ? failure
+                    : ServerFailure(
+                        'Fixed $changed scene(s), then stopped: '
+                        '${failure.message}',
+                      ),
+              );
+            }
+            group = (created as Ok<Character>).value;
+            made[fix.groupKey!] = group;
+          }
+          ids = [group.id, ...fix.keepIds];
+        }
+        final res = await _scenes.updateScene(
+          fix.scene.withMotionDefaults().copyWith(characterIds: ids),
+        );
+        if (res case Err<Scene>(:final failure)) return Result.err(failure);
+        changed++;
+      }
+      return Result.ok(
+        SceneFixOutcome(scenesChanged: changed, groupsCreated: made.length),
       );
     });
   }
@@ -1427,40 +1643,175 @@ List<Character> sceneCastFor(
   Project project,
   List<Character> all,
 ) {
-  // Only characters this project may use: Global ones and its own.
-  final usable = [
-    for (final c in all)
-      if (c.isGlobal || c.projectId == project.id) c,
-  ];
+  final usable = usableCharacters(project.id, all);
   final cast = project.castCharacterIds.toSet();
   final byId = {for (final c in usable) c.id: c};
   final out = <Character>[];
-  void add(Character? c) {
-    if (c != null && !out.any((o) => o.id == c.id)) out.add(c);
-  }
-
   // The scene's own cast first (by id — unambiguous).
   for (final id in scene.characterIds) {
-    add(byId[id]);
+    final c = byId[id];
+    if (c != null && !out.any((o) => o.id == c.id)) out.add(c);
   }
-  // Then anyone '@tagged' in its prompt. Several characters can share a handle
-  // (a Global one and a project copy, or a look of the same name), so pick the
-  // one already in the scene/cast, then the project's own, then the first —
-  // never "whichever the stream listed first".
-  for (final t in Tag.extract(scene.visualPrompt)) {
+  out.addAll(
+    taggedCharacters(
+      Tag.extract(scene.visualPrompt),
+      usable,
+      projectId: project.id,
+      preferIds: {...out.map((c) => c.id), ...cast},
+      already: out,
+    ),
+  );
+  if (out.isNotEmpty) return absorbGroupMembers(out);
+  return absorbGroupMembers(usable.where((c) => cast.contains(c.id)).toList());
+}
+
+/// One scene's planned correction (see [planSceneFixes]).
+class SceneFix {
+  const SceneFix({
+    required this.scene,
+    required this.characterIds,
+    this.members = const [],
+    this.keepIds = const [],
+    this.groupKey,
+    this.reuseGroup,
+  });
+
+  final Scene scene;
+
+  /// The cast ids to save when no group is involved.
+  final List<String> characterIds;
+
+  /// When [groupKey] is set: the characters to fold into a group (max 5), the
+  /// extra ids kept alongside it, and an existing group to reuse if one
+  /// already has exactly these members.
+  final List<Character> members;
+  final List<String> keepIds;
+  final String? groupKey;
+  final Character? reuseGroup;
+}
+
+class SceneFixPlan {
+  const SceneFixPlan(this.fixes);
+
+  final List<SceneFix> fixes;
+
+  /// Distinct groups that must be drawn (each costs one image).
+  int get newGroups => {
+    for (final f in fixes)
+      if (f.groupKey != null && f.reuseGroup == null) f.groupKey,
+  }.length;
+
+  bool get isEmpty => fixes.isEmpty;
+}
+
+class SceneFixOutcome {
+  const SceneFixOutcome({
+    required this.scenesChanged,
+    required this.groupsCreated,
+  });
+
+  final int scenesChanged;
+  final int groupsCreated;
+}
+
+/// What "fix my scenes" would change, without touching anything: scenes whose
+/// saved cast differs from what generation will actually use, and scenes with
+/// more characters than the video model holds individually
+/// ([kOmniMaxCharacterRefs]) that need a group.
+SceneFixPlan planSceneFixes(
+  List<Scene> scenes,
+  Project project,
+  List<Character> all,
+) {
+  final usable = usableCharacters(project.id, all);
+  final fixes = <SceneFix>[];
+  for (final scene in scenes) {
+    final cast = sceneCastFor(scene, project, all);
+    if (cast.length > kOmniMaxCharacterRefs) {
+      final members = cast.take(5).toList();
+      final ids = members.map((c) => c.id).toSet();
+      final key = (ids.toList()..sort()).join('|');
+      final reuse = usable
+          .where(
+            (g) =>
+                g.isGroup &&
+                g.memberCharacterIds.length == ids.length &&
+                g.memberCharacterIds.toSet().containsAll(ids),
+          )
+          .firstOrNull;
+      fixes.add(
+        SceneFix(
+          scene: scene,
+          characterIds: [for (final c in cast) c.id],
+          members: members,
+          keepIds: [for (final c in cast.skip(5)) c.id],
+          groupKey: key,
+          reuseGroup: reuse,
+        ),
+      );
+    } else {
+      final ids = cast.isEmpty
+          ? scene.characterIds
+          : [for (final c in cast) c.id];
+      final castChanged =
+          cast.isNotEmpty && !_sameList(ids, scene.characterIds);
+      if (castChanged || scene.withMotionDefaults() != scene) {
+        fixes.add(SceneFix(scene: scene, characterIds: ids));
+      }
+    }
+  }
+  return SceneFixPlan(fixes);
+}
+
+bool _sameList(List<String> a, List<String> b) =>
+    a.length == b.length &&
+    [for (var i = 0; i < a.length; i++) a[i] == b[i]].every((e) => e);
+
+/// Characters a project may use: Global ones and its own.
+List<Character> usableCharacters(String projectId, List<Character> all) => [
+  for (final c in all)
+    if (c.isGlobal || c.projectId == projectId) c,
+];
+
+/// One character per '@tag' in [tags] (skipping any already in [already]).
+/// Several characters can share a handle (a Global one and a project copy, or a
+/// look of the same name), so prefer one in [preferIds], then the project's
+/// own, then the first — never "whichever the stream listed first".
+List<Character> taggedCharacters(
+  List<String> tags,
+  List<Character> usable, {
+  required String projectId,
+  Set<String> preferIds = const {},
+  List<Character> already = const [],
+}) {
+  final out = <Character>[];
+  for (final t in tags) {
     final key = Tag.key(t);
     final matches = usable.where((c) => Tag.key(c.handle) == key).toList();
-    if (matches.isEmpty || matches.any((m) => out.any((o) => o.id == m.id))) {
+    if (matches.isEmpty) continue;
+    if (matches.any(
+      (m) => already.any((a) => a.id == m.id) || out.any((o) => o.id == m.id),
+    )) {
       continue;
     }
-    add(
-      matches.where((c) => cast.contains(c.id)).firstOrNull ??
-          matches.where((c) => c.projectId == project.id).firstOrNull ??
+    out.add(
+      matches.where((c) => preferIds.contains(c.id)).firstOrNull ??
+          matches.where((c) => c.projectId == projectId).firstOrNull ??
           matches.first,
     );
   }
-  if (out.isNotEmpty) return out;
-  return usable.where((c) => cast.contains(c.id)).toList();
+  return out;
+}
+
+/// A group image already shows its members, so drop any member that is listed
+/// alongside its group — otherwise the model gets the same character twice and
+/// the scene counts more characters than it really has.
+List<Character> absorbGroupMembers(List<Character> cast) {
+  final covered = {for (final c in cast) ...c.memberCharacterIds};
+  return [
+    for (final c in cast)
+      if (!covered.contains(c.id)) c,
+  ];
 }
 
 final projectStudioControllerProvider =

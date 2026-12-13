@@ -62,6 +62,7 @@ def test_draft_uses_lite_model_1k_and_bills_2():
     assert result.value.model_used == "gemini-3.1-flash-lite-image"
     assert result.value.credits_used == 2
     assert result.value.to_contract()["imageSize"] == "640px low-res"
+    assert "CHARACTER PROMINENCE" in image.last_request.prompt
     # Draft never sends an image_size to the model.
     assert image.last_request is not None
     assert image.last_request.image_size is None
@@ -265,3 +266,10 @@ def test_sdk_rate_limit_error_is_reported_plainly_and_not_retried():
     assert "rate-limited" in _api_error_reason(_Quota("RESOURCE_EXHAUSTED"))
     assert "busy" in _api_error_reason(type("E", (Exception,), {"code": 503})("x"))
     assert "ValueError" in _api_error_reason(ValueError("boom"))
+
+
+def test_prompts_ask_for_large_prominent_characters():
+    from tonecraft.domain.prominence import FRAME_PROMINENCE, VIDEO_PROMINENCE
+
+    assert "LARGE" in FRAME_PROMINENCE and "eyes at or near the lens" in FRAME_PROMINENCE
+    assert "close" in VIDEO_PROMINENCE and "never pull away" in VIDEO_PROMINENCE
