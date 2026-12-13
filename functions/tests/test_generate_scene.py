@@ -108,12 +108,22 @@ def test_character_sheets_are_never_sent_to_video():
     assert "Luna (" not in video.last_request.prompt
 
 
-def test_resolution_1080p_bills_7_per_sec():
+def test_resolution_1080p_is_generated_and_billed_at_720p():
+    # 1080p/4k are capped: FFmpeg upscales to 1080p on export for free.
+    for requested in ("1080p", "4k"):
+        use_case, _, _, _ = _build()
+        result = use_case.execute(_request(duration_sec=6, resolution=requested), USER)
+        assert isinstance(result, Ok)
+        assert result.value.resolution_used == "720p"
+        assert result.value.credits_used == 24  # 6s * 4
+
+
+def test_resolution_360p_draft_bills_2_per_sec():
     use_case, _, _, _ = _build()
-    result = use_case.execute(_request(duration_sec=6, resolution="1080p"), USER)
+    result = use_case.execute(_request(duration_sec=6, resolution="360p"), USER)
     assert isinstance(result, Ok)
-    assert result.value.resolution_used == "1080p"
-    assert result.value.credits_used == 42  # 6s * 7
+    assert result.value.resolution_used == "360p"
+    assert result.value.credits_used == 12  # 6s * 2
 
 
 def test_fresh_duration_clamps_to_15():

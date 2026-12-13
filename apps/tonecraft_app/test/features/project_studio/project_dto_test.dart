@@ -90,7 +90,7 @@ void main() {
         expect(d.containsKey(key), isTrue, reason: 'missing $key');
       }
       expect(d['shortsMode'], 'reframe_highlights');
-      expect(d['resolution'], '1080p');
+      expect(d['resolution'], '720p');
     });
   });
 
@@ -155,7 +155,7 @@ void main() {
       expect(decoded.hasAudio, isTrue);
       expect(decoded.audio!.durationSec, 42);
       expect(decoded.deliverables.shortsMode, ShortsMode.reframeHighlights);
-      expect(decoded.deliverables.resolution, VideoResolution.p1080);
+      expect(decoded.deliverables.resolution, VideoResolution.p720);
     });
   });
 

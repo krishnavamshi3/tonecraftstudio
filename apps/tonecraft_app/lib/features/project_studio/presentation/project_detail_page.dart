@@ -2032,7 +2032,9 @@ class _ArtifactsSection extends ConsumerWidget {
     List<Scene> scenes,
   ) async {
     final ratios = directAllRatios(project);
-    final resolution = project.deliverables.resolution.wire;
+    final resolution = ref.read(clipDraftModeProvider)
+        ? VideoResolution.p360.wire
+        : project.deliverables.resolution.wire;
     var count = 0;
     var credits = 0;
     for (final s in scenes) {
@@ -2138,6 +2140,22 @@ class _ArtifactsSection extends ConsumerWidget {
               '$have of ${have + left} clip(s) generated. Each clip is '
               'animated from its scene\'s approved first frame.',
               style: theme.textTheme.bodySmall,
+            ),
+            SwitchListTile(
+              key: const ValueKey('clip-draft-mode'),
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              value: ref.watch(clipDraftModeProvider),
+              onChanged: busy
+                  ? null
+                  : (v) => ref.read(clipDraftModeProvider.notifier).state = v,
+              title: const Text('Draft preview (360p)'),
+              subtitle: const Text(
+                'Cheap test clips at half the credits. Check motion and '
+                'continuity first, then turn this off and Regenerate the '
+                'scenes you approve for the final 720p render (exported as '
+                '1080p).',
+              ),
             ),
             const SizedBox(height: 8),
             Tooltip(
@@ -2300,7 +2318,12 @@ class _ArtifactCard extends ConsumerWidget {
     // replaces the clip and costs credits again.
     final has = aspectRatio == '9:16' ? scene.hasClip9x16 : scene.hasClip16x9;
     if (has) {
-      final credits = clipCredits(scene, project.deliverables.resolution.wire);
+      final credits = clipCredits(
+        scene,
+        ref.read(clipDraftModeProvider)
+            ? VideoResolution.p360.wire
+            : project.deliverables.resolution.wire,
+      );
       final ok = await confirmAction(
         context,
         title: 'Re-render the $aspectRatio clip?',
