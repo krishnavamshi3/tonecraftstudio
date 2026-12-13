@@ -6,16 +6,20 @@ import 'package:share_plus/share_plus.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-/// One downloadable generated clip.
+/// One downloadable generated file: a video clip, a voice-over or the music.
 class ClipFile {
   const ClipFile({
     required this.url,
     required this.filename,
     required this.label,
+    this.mimeType = 'video/mp4',
   });
 
   final String url;
   final String filename;
+
+  /// What the file is, so the share sheet / editor treats it correctly.
+  final String mimeType;
 
   /// Human label, e.g. "Scene 3 · 16:9".
   final String label;
@@ -41,7 +45,7 @@ class ShareClipDownloader implements ClipDownloader {
   Future<Result<void>> save(List<ClipFile> files) async {
     if (files.isEmpty) {
       return const Result.err(
-        ValidationFailure('No generated clips to download yet.'),
+        ValidationFailure('Nothing generated to download yet.'),
       );
     }
     try {
@@ -67,7 +71,7 @@ class ShareClipDownloader implements ClipDownloader {
           XFile.fromData(
             Uint8List.fromList(bytes),
             name: f.filename,
-            mimeType: 'video/mp4',
+            mimeType: f.mimeType,
           ),
         );
       }
@@ -83,7 +87,7 @@ class ShareClipDownloader implements ClipDownloader {
         ServerFailure('Download failed — check your connection and retry.'),
       );
     } catch (_) {
-      return const Result.err(ServerFailure('Could not save the clips.'));
+      return const Result.err(ServerFailure('Could not save the files.'));
     }
   }
 }

@@ -90,6 +90,7 @@ void main() {
         ProjectStep.cast,
         ProjectStep.script,
         ProjectStep.scenes,
+        ProjectStep.artifacts,
         ProjectStep.export,
       ]);
       expect(prog.current, ProjectStep.cast);
@@ -102,7 +103,7 @@ void main() {
       final ok = ProjectProgress(_p(cast: ['c1'], script: _script));
       expect(ok.isDone(ProjectStep.script), isTrue);
       expect(ok.current, ProjectStep.scenes);
-      expect(ok.title(ProjectStep.scenes), 'Scenes & video');
+      expect(ok.title(ProjectStep.scenes), 'Scenes');
     });
 
     test('songs and legacy projects are unaffected', () {

@@ -2,7 +2,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../../../design_system/app_shell.dart';
 import '../../../design_system/confirm_dialog.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
@@ -10,11 +9,11 @@ import 'package:tonecraft_domain/tonecraft_domain.dart';
 import '../../../design_system/media/media_viewer.dart';
 import '../../../design_system/video/inline_video_player.dart';
 import '../../character_vault/presentation/character_providers.dart';
-import '../data/clip_downloader.dart';
 import '../../location_vault/presentation/places_section.dart';
 import '../../location_vault/presentation/location_providers.dart';
 import 'cast_section.dart';
 import 'export_clips.dart';
+import 'export_section.dart';
 import '../../character_vault/presentation/character_mention.dart';
 import 'concept_form.dart';
 import 'project_options.dart';
@@ -160,8 +159,12 @@ class _Body extends ConsumerWidget {
             onTranscribe: () => _transcribe(context, ref),
           ),
         ];
+      case 'artifacts':
+        children = [_ArtifactsSection(project: project, busy: busy)];
+      case 'music':
+        children = [_MusicSection(project: project, busy: busy)];
       case 'export':
-        children = [_ExportSection(project: project, busy: busy)];
+        children = [ExportSection(project: project)];
       case 'credits':
         children = [_CreditsSection(project: project)];
       default:
@@ -631,123 +634,6 @@ Future<String?> _askDirectorInstruction(
 /// Scene timeline: the AI director's plan, surfaced live from Firestore with a
 /// per-scene review gate (approval + frame status build in the next slice).
 class _ScenesSection extends ConsumerWidget {
-  Future<void> _draftAll(
-    BuildContext context,
-    WidgetRef ref,
-    List<Scene> scenes,
-  ) async {
-    final redo = scenes.isNotEmpty && scenes.every((s) => s.hasDraftFrame);
-    final count = redo
-        ? scenes.length
-        : scenes.where((s) => !s.hasDraftFrame).length;
-    if (count == 0) return;
-    final ok = await confirmAction(
-      context,
-      title: redo ? 'Redraft all frames?' : 'Draft $count frame(s)?',
-      message:
-          'This generates $count draft starting frame(s), one after another, '
-          'using each character\'s images for consistency. Each frame uses '
-          'credits.',
-      confirmLabel: 'Generate',
-    );
-    if (!ok || !context.mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    final chars = ref.read(charactersStreamProvider).valueOrNull ?? const [];
-    final res = await ref
-        .read(projectStudioControllerProvider.notifier)
-        .generateDraftFrames(
-          project: project,
-          scenes: scenes,
-          allCharacters: chars,
-          redo: redo,
-        );
-    switch (res) {
-      case Ok<BatchFrameOutcome>(:final value):
-        messenger.showSnackBar(
-          SnackBar(
-            duration: const Duration(seconds: 8),
-            content: Text(
-              [
-                '${value.done} of ${value.total} draft frame(s) ready.',
-                if (value.failed > 0)
-                  '${value.failed} failed — see the scenes.',
-                if (value.stoppedReason != null)
-                  'Stopped: ${value.stoppedReason}',
-              ].join(' '),
-            ),
-          ),
-        );
-      case Err<BatchFrameOutcome>(:final failure):
-        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
-    }
-  }
-
-  Future<void> _directAllVideos(
-    BuildContext context,
-    WidgetRef ref,
-    List<Scene> scenes,
-  ) async {
-    final ratios = directAllRatios(project);
-    final resolution = project.deliverables.resolution.wire;
-    var count = 0;
-    var credits = 0;
-    for (final s in scenes) {
-      for (final r in ratios) {
-        if (r == '9:16' ? s.hasClip9x16 : s.hasClip16x9) continue;
-        count++;
-        credits += clipCredits(s, resolution);
-      }
-    }
-    if (count == 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Every scene already has its clip(s).')),
-      );
-      return;
-    }
-    final ok = await confirmAction(
-      context,
-      title: 'Direct all — generate $count clip(s)?',
-      message:
-          'Creates the video for each scene, one after another, from its '
-          'approved starting frame (plus the previous scene\'s ending frame '
-          'when it extends), the animation prompt and director notes. '
-          'Scenes that already have a clip are skipped.\n\n'
-          'Estimated cost: $credits credits (~\$${usdForCredits(credits).toStringAsFixed(2)}) '
-          'for ${ratios.join(' + ')} at $resolution.',
-      confirmLabel: 'Generate videos',
-      destructive: false,
-    );
-    if (!ok || !context.mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    final chars = ref.read(charactersStreamProvider).valueOrNull ?? const [];
-    final res = await ref
-        .read(projectStudioControllerProvider.notifier)
-        .generateAllClips(
-          project: project,
-          scenes: scenes,
-          allCharacters: chars,
-        );
-    switch (res) {
-      case Ok<BatchFrameOutcome>(:final value):
-        messenger.showSnackBar(
-          SnackBar(
-            duration: const Duration(seconds: 8),
-            content: Text(
-              [
-                '${value.done} of ${value.total} clip(s) ready.',
-                if (value.failed > 0)
-                  '${value.failed} failed — see the scenes.',
-                if (value.stoppedReason != null)
-                  'Stopped: ${value.stoppedReason}',
-              ].join(' '),
-            ),
-          ),
-        );
-      case Err<BatchFrameOutcome>(:final failure):
-        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
-    }
-  }
-
   Future<void> _finalAll(
     BuildContext context,
     WidgetRef ref,
@@ -846,7 +732,7 @@ class _ScenesSection extends ConsumerWidget {
           'into a group character so they all stay consistent. Blank camera '
           'moves and animation prompts are written for you.\n\n'
           '${groups == 0 ? 'No new images needed.' : '$groups new group image(s) will be drawn — about 5 credits each.'}\n\n'
-          'Then: Draft all frames → Final frames → Approve → Direct all.',
+          'Then: Generate first frames → Approve → Artifacts.',
       confirmLabel: 'Fix scenes',
       destructive: false,
     );
@@ -932,7 +818,7 @@ class _ScenesSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Scene timeline', style: theme.textTheme.titleMedium),
+        Text('Scenes', style: theme.textTheme.titleMedium),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
@@ -973,31 +859,8 @@ class _ScenesSection extends ConsumerWidget {
             if (hasScenes)
               Tooltip(
                 message:
-                    'Generate a low-res draft starting frame for every scene '
-                    'that has none, in order',
-                child: FilledButton.tonalIcon(
-                  onPressed: busy
-                      ? null
-                      : () => _draftAll(
-                          context,
-                          ref,
-                          scenesAsync.valueOrNull ?? const [],
-                        ),
-                  icon: const Icon(Icons.image_outlined),
-                  label: Text(
-                    (scenesAsync.valueOrNull ?? const []).every(
-                          (s) => s.hasDraftFrame,
-                        )
-                        ? 'Redraft all frames'
-                        : 'Draft all frames',
-                  ),
-                ),
-              ),
-            if (hasScenes)
-              Tooltip(
-                message:
-                    'Generate the final starting frame for every scene that '
-                    'has none, in order',
+                    'Draw the first frame of every scene that has none, in '
+                    'order — it is what each video is animated from',
                 child: FilledButton.tonalIcon(
                   key: const ValueKey('final-all'),
                   onPressed: busy
@@ -1012,14 +875,14 @@ class _ScenesSection extends ConsumerWidget {
                     (scenesAsync.valueOrNull ?? const []).every(
                           (s) => s.hasFinalFrame,
                         )
-                        ? 'Regenerate all final frames'
-                        : 'Generate all final frames',
+                        ? 'Regenerate all first frames'
+                        : 'Generate all first frames',
                   ),
                 ),
               ),
             if (hasScenes)
               Tooltip(
-                message: 'Approve every scene that has a frame',
+                message: 'Approve every scene whose first frame is ready',
                 child: FilledButton.tonalIcon(
                   onPressed: busy
                       ? null
@@ -1063,55 +926,6 @@ class _ScenesSection extends ConsumerWidget {
                   label: const Text('Refine prompts (AI)'),
                 ),
               ),
-            if (hasScenes)
-              Builder(
-                builder: (context) {
-                  final all = scenesAsync.valueOrNull ?? const <Scene>[];
-                  final ratios = directAllRatios(project);
-                  final notReady = all
-                      .where((s) => !(s.hasFinalFrame && s.sceneApproved))
-                      .length;
-                  var have = 0;
-                  var left = 0;
-                  for (final sc in all) {
-                    for (final r in ratios) {
-                      (r == '9:16' ? sc.hasClip9x16 : sc.hasClip16x9)
-                          ? have++
-                          : left++;
-                    }
-                  }
-                  final allDone = left == 0 && have > 0;
-                  return Tooltip(
-                    message: allDone
-                        ? 'Every scene already has its clip. Use Re-render on a '
-                              'scene to replace one.'
-                        : notReady > 0
-                        ? '$notReady scene(s) still need an approved final '
-                              'starting frame'
-                        : 'Generate the video for every scene that has none yet, '
-                              'in order, from its starting frame + the previous '
-                              'ending frame',
-                    child: FilledButton.icon(
-                      key: const ValueKey('direct-all'),
-                      onPressed: busy || notReady > 0 || allDone
-                          ? null
-                          : () => _directAllVideos(context, ref, all),
-                      icon: Icon(
-                        allDone
-                            ? Icons.check_circle_outline
-                            : Icons.movie_creation_outlined,
-                      ),
-                      label: Text(
-                        allDone
-                            ? 'All clips generated'
-                            : have > 0
-                            ? 'Generate $left remaining clip(s)'
-                            : 'Direct all',
-                      ),
-                    ),
-                  );
-                },
-              ),
           ],
         ),
         const _BatchRunBanner(),
@@ -1141,7 +955,7 @@ class _ScenesSection extends ConsumerWidget {
                   ),
                 ),
                 Text(
-                  'Then draft frames → final frames → approve → Direct all.',
+                  'Then generate first frames → approve → open Artifacts.',
                   style: theme.textTheme.bodySmall,
                 ),
               ],
@@ -1180,14 +994,13 @@ class _ScenesSection extends ConsumerWidget {
                 ref.watch(charactersStreamProvider).valueOrNull ?? const [];
             return Column(
               children: [
-                if (voiceoverEnabled(project)) ...[
-                  MusicCard(project: project, scenes: scenes, busy: busy),
+                if (voiceoverEnabled(project))
                   VoiceoverBatchBar(
                     project: project,
                     scenes: scenes,
                     busy: busy,
+                    promptsOnly: true,
                   ),
-                ],
                 for (var i = 0; i < scenes.length; i++)
                   _SceneTile(
                     scene: scenes[i],
@@ -1433,17 +1246,6 @@ class _SceneTile extends ConsumerWidget {
   final List<Character> allCharacters;
   final bool busy;
 
-  /// Save this scene's generated clip(s) — available as soon as a clip exists.
-  Future<void> _downloadClips(BuildContext context, WidgetRef ref) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final result = await ref
-        .read(clipDownloaderProvider)
-        .save(readyClipFiles([scene], project.title));
-    if (result case Err<void>(:final failure)) {
-      messenger.showSnackBar(SnackBar(content: Text(failure.message)));
-    }
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
@@ -1477,38 +1279,14 @@ class _SceneTile extends ConsumerWidget {
                     style: theme.textTheme.titleSmall,
                   ),
                 ),
-                if (scene.hasClip16x9 || scene.hasClip9x16)
+                if (scene.hasDraftFrame || scene.hasFinalFrame)
                   IconButton(
-                    tooltip: 'Download scene ${scene.index} clip',
+                    tooltip: 'Delete the first frame',
                     visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.download_rounded, size: 20),
-                    onPressed: () => _downloadClips(context, ref),
-                  ),
-                if (scene.hasDraftFrame ||
-                    scene.hasFinalFrame ||
-                    scene.hasClip16x9 ||
-                    scene.hasClip9x16)
-                  PopupMenuButton<String>(
-                    tooltip: 'Delete generated content',
                     icon: const Icon(Icons.delete_outline, size: 20),
-                    enabled: !busy,
-                    onSelected: (v) => _delete(context, ref, v),
-                    itemBuilder: (_) => [
-                      if (scene.hasDraftFrame || scene.hasFinalFrame)
-                        const PopupMenuItem(
-                          value: 'frames',
-                          child: Text('Delete frames'),
-                        ),
-                      if (scene.hasClip16x9 || scene.hasClip9x16)
-                        const PopupMenuItem(
-                          value: 'clips',
-                          child: Text('Delete clips'),
-                        ),
-                      const PopupMenuItem(
-                        value: 'all',
-                        child: Text('Delete frames and clips'),
-                      ),
-                    ],
+                    onPressed: busy
+                        ? null
+                        : () => _delete(context, ref, 'frames'),
                   ),
                 if (scene.sceneApproved)
                   Icon(
@@ -1530,10 +1308,6 @@ class _SceneTile extends ConsumerWidget {
                       ' (${scene.durationSec}s)',
                 ),
                 if (scene.isRecommendedShort) const _Chip(label: 'Short'),
-                if (scene.finalFrameUrl?.isNotEmpty == true)
-                  const _Chip(label: 'Final')
-                else if (scene.draftFrameUrl?.isNotEmpty == true)
-                  const _Chip(label: 'Draft'),
               ],
             ),
             const SizedBox(height: 6),
@@ -1570,9 +1344,7 @@ class _SceneTile extends ConsumerWidget {
               MediaTile(
                 imageUrl: frameUrl,
                 aspectRatio: 16 / 9,
-                label: scene.finalFrameUrl?.isNotEmpty == true
-                    ? 'Final'
-                    : 'Draft',
+                label: 'First frame',
                 onOpen: () => showImageViewer(
                   context,
                   url: frameUrl,
@@ -1587,22 +1359,15 @@ class _SceneTile extends ConsumerWidget {
               runSpacing: 4,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                OutlinedButton.icon(
-                  onPressed: busy ? null : () => _frame(context, ref, 'draft'),
-                  icon: const Icon(Icons.image_outlined, size: 18),
-                  label: Text(scene.hasDraftFrame ? 'Redraft' : 'Draft frame'),
-                ),
                 FilledButton.tonalIcon(
                   onPressed: busy ? null : () => _frame(context, ref, 'final'),
-                  icon: const Icon(Icons.high_quality_outlined, size: 18),
-                  label: const Text('Final frame'),
-                ),
-                if (scene.hasDraftFrame)
-                  TextButton.icon(
-                    onPressed: busy ? null : () => _reprompt(context, ref),
-                    icon: const Icon(Icons.edit_outlined, size: 18),
-                    label: const Text('Reprompt'),
+                  icon: const Icon(Icons.image_outlined, size: 18),
+                  label: Text(
+                    scene.hasFinalFrame
+                        ? 'Regenerate first frame'
+                        : 'First frame',
                   ),
+                ),
                 TextButton.icon(
                   onPressed: busy ? null : () => _editScene(context, ref),
                   icon: const Icon(Icons.tune, size: 18),
@@ -1613,19 +1378,6 @@ class _SceneTile extends ConsumerWidget {
                   icon: const Icon(Icons.edit_note_outlined, size: 18),
                   label: const Text('Refine'),
                 ),
-                Tooltip(
-                  message: scene.hasFinalFrame
-                      ? 'Generate this scene\'s video from its final starting frame'
-                      : 'Generate the final starting frame first',
-                  child: TextButton.icon(
-                    key: ValueKey('direct-scene-${scene.id}'),
-                    onPressed: busy || !scene.hasFinalFrame
-                        ? null
-                        : () => _directSceneVideo(context, ref),
-                    icon: const Icon(Icons.movie_creation_outlined, size: 18),
-                    label: const Text('Direct'),
-                  ),
-                ),
                 _ApproveButton(
                   approved: scene.sceneApproved,
                   enabled: !busy && hasFrame,
@@ -1633,15 +1385,13 @@ class _SceneTile extends ConsumerWidget {
                 ),
               ],
             ),
-            _ClipControls(
-              scene: scene,
-              project: project,
-              busy: busy,
-              hasFrame: hasFrame,
-              onGenerate: (ratio) => _clip(context, ref, ratio),
-            ),
             if (voiceoverEnabled(project))
-              SceneVoiceoverBox(scene: scene, project: project, busy: busy),
+              SceneVoiceoverBox(
+                scene: scene,
+                project: project,
+                busy: busy,
+                promptOnly: true,
+              ),
           ],
         ),
       ),
@@ -1657,9 +1407,9 @@ class _SceneTile extends ConsumerWidget {
       message:
           'Removes scene ${scene.index}\'s '
           '${frames && clips
-              ? 'frames and clips'
+              ? 'first frame and clips'
               : frames
-              ? 'frames'
+              ? 'first frame'
               : 'clips'}'
           '. The scene plan is kept; regenerating uses credits.',
       confirmLabel: 'Delete',
@@ -1741,16 +1491,6 @@ class _SceneTile extends ConsumerWidget {
     );
   }
 
-  Future<void> _reprompt(BuildContext context, WidgetRef ref) async {
-    final instruction = await showDialog<String>(
-      context: context,
-      builder: (_) => const _RepromptDialog(),
-    );
-    if (instruction == null || instruction.trim().isEmpty) return;
-    if (!context.mounted) return;
-    await _frame(context, ref, 'draft', reprompt: instruction.trim());
-  }
-
   Future<void> _directScene(BuildContext context, WidgetRef ref) async {
     final allScenes =
         ref.read(scenesStreamProvider(project.id)).valueOrNull ?? const [];
@@ -1780,15 +1520,6 @@ class _SceneTile extends ConsumerWidget {
     }
   }
 
-  /// Per-scene "Direct": render this scene's clip(s) — the same ratios as
-  /// "Direct all" (16:9; Shorts 9:16) — from its final starting frame.
-  Future<void> _directSceneVideo(BuildContext context, WidgetRef ref) async {
-    for (final r in directAllRatios(project)) {
-      if (!context.mounted) return;
-      await _clip(context, ref, r);
-    }
-  }
-
   Future<void> _approve(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
     final result = await ref
@@ -1797,50 +1528,6 @@ class _SceneTile extends ConsumerWidget {
     if (!context.mounted) return;
     if (result case Err<Scene>(:final failure)) {
       messenger.showSnackBar(SnackBar(content: Text(failure.message)));
-    }
-  }
-
-  Future<void> _clip(
-    BuildContext context,
-    WidgetRef ref,
-    String aspectRatio,
-  ) async {
-    // A scene that already has this clip is only re-rendered on purpose: it
-    // replaces the clip and costs credits again.
-    final has = aspectRatio == '9:16' ? scene.hasClip9x16 : scene.hasClip16x9;
-    if (has) {
-      final credits = clipCredits(scene, project.deliverables.resolution.wire);
-      final ok = await confirmAction(
-        context,
-        title: 'Re-render the $aspectRatio clip?',
-        message:
-            'Replaces scene ${scene.index}\'s current clip with a new one. '
-            'Estimated cost: $credits credits '
-            '(~\$${usdForCredits(credits).toStringAsFixed(2)}).',
-        confirmLabel: 'Re-render',
-        destructive: false,
-      );
-      if (!ok || !context.mounted) return;
-    }
-    final messenger = ScaffoldMessenger.of(context);
-    final result = await ref
-        .read(projectStudioControllerProvider.notifier)
-        .generateScene(
-          scene: scene,
-          project: project,
-          aspectRatio: aspectRatio,
-          previousScene: previousScene,
-          characters: _sceneCharacters(),
-          force: has,
-        );
-    if (!context.mounted) return;
-    switch (result) {
-      case Ok<Scene>():
-        messenger.showSnackBar(
-          SnackBar(content: Text('$aspectRatio clip ready.')),
-        );
-      case Err<Scene>(:final failure):
-        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
     }
   }
 }
@@ -1970,7 +1657,8 @@ class _ClipControls extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(
-              'Generate the final starting frame first — the clip animates from it.',
+              'Draw and approve this scene\'s first frame in Scenes first — the '
+              'clip is animated from it.',
               style: theme.textTheme.bodySmall,
             ),
           ),
@@ -2328,34 +2016,510 @@ class _SceneEditDialogState extends ConsumerState<_SceneEditDialog> {
   }
 }
 
-class _RepromptDialog extends StatefulWidget {
-  const _RepromptDialog();
+/// Artifacts: the generated media of every scene. Video clips (and, for Shorts,
+/// voice-overs) are made one by one or all at once, reviewed here, and — when a
+/// take is not right — the animation and camera prompts are tweaked in a dialog
+/// and the clip regenerated.
+class _ArtifactsSection extends ConsumerWidget {
+  const _ArtifactsSection({required this.project, required this.busy});
+
+  final Project project;
+  final bool busy;
+
+  Future<void> _directAllVideos(
+    BuildContext context,
+    WidgetRef ref,
+    List<Scene> scenes,
+  ) async {
+    final ratios = directAllRatios(project);
+    final resolution = project.deliverables.resolution.wire;
+    var count = 0;
+    var credits = 0;
+    for (final s in scenes) {
+      for (final r in ratios) {
+        if (r == '9:16' ? s.hasClip9x16 : s.hasClip16x9) continue;
+        count++;
+        credits += clipCredits(s, resolution);
+      }
+    }
+    if (count == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Every scene already has its clip(s).')),
+      );
+      return;
+    }
+    final ok = await confirmAction(
+      context,
+      title: 'Direct all — generate $count clip(s)?',
+      message:
+          'Creates the video for each scene, one after another, from its '
+          'approved starting frame (plus the previous scene\'s ending frame '
+          'when it extends), the animation prompt and director notes. '
+          'Scenes that already have a clip are skipped.\n\n'
+          'Estimated cost: $credits credits (~\$${usdForCredits(credits).toStringAsFixed(2)}) '
+          'for ${ratios.join(' + ')} at $resolution.',
+      confirmLabel: 'Generate videos',
+      destructive: false,
+    );
+    if (!ok || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final chars = ref.read(charactersStreamProvider).valueOrNull ?? const [];
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .generateAllClips(
+          project: project,
+          scenes: scenes,
+          allCharacters: chars,
+        );
+    switch (res) {
+      case Ok<BatchFrameOutcome>(:final value):
+        messenger.showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 8),
+            content: Text(
+              [
+                '${value.done} of ${value.total} clip(s) ready.',
+                if (value.failed > 0)
+                  '${value.failed} failed — see the scenes.',
+                if (value.stoppedReason != null)
+                  'Stopped: ${value.stoppedReason}',
+              ].join(' '),
+            ),
+          ),
+        );
+      case Err<BatchFrameOutcome>(:final failure):
+        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
+  }
 
   @override
-  State<_RepromptDialog> createState() => _RepromptDialogState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scenesAsync = ref.watch(scenesStreamProvider(project.id));
+    return scenesAsync.when(
+      loading: () => const Center(
+        child: Padding(
+          padding: EdgeInsets.all(16),
+          child: CircularProgressIndicator(),
+        ),
+      ),
+      error: (e, _) => Text(
+        e is Failure ? e.message : 'Could not load scenes.',
+        style: theme.textTheme.bodySmall,
+      ),
+      data: (all) {
+        if (all.isEmpty) {
+          return Text(
+            'No scenes yet — plan them in the Scenes step first.',
+            style: theme.textTheme.bodyMedium,
+          );
+        }
+        final scenes = [...all]..sort((a, b) => a.index.compareTo(b.index));
+        final characters =
+            ref.watch(charactersStreamProvider).valueOrNull ?? const [];
+        final ratios = directAllRatios(project);
+        final notReady = scenes
+            .where((s) => !(s.hasFinalFrame && s.sceneApproved))
+            .length;
+        var have = 0;
+        var left = 0;
+        for (final sc in scenes) {
+          for (final r in ratios) {
+            (r == '9:16' ? sc.hasClip9x16 : sc.hasClip16x9) ? have++ : left++;
+          }
+        }
+        final allDone = left == 0 && have > 0;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Video clips', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              '$have of ${have + left} clip(s) generated. Each clip is '
+              'animated from its scene\'s approved first frame.',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Tooltip(
+              message: allDone
+                  ? 'Every scene already has its clip. Use Regenerate on a '
+                        'scene to replace one.'
+                  : notReady > 0
+                  ? '$notReady scene(s) still need an approved first frame'
+                  : 'Generate the clip for every scene that has none yet, in '
+                        'order',
+              child: FilledButton.icon(
+                key: const ValueKey('direct-all'),
+                onPressed: busy || notReady > 0 || allDone
+                    ? null
+                    : () => _directAllVideos(context, ref, scenes),
+                icon: Icon(
+                  allDone
+                      ? Icons.check_circle_outline
+                      : Icons.movie_creation_outlined,
+                ),
+                label: Text(
+                  allDone
+                      ? 'All clips generated'
+                      : have > 0
+                      ? 'Generate $left remaining clip(s)'
+                      : 'Generate all clips',
+                ),
+              ),
+            ),
+            if (notReady > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  '$notReady scene(s) need an approved first frame — draw and '
+                  'approve them in Scenes, or generate those scenes one at a '
+                  'time below once their frame exists.',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+            const _BatchRunBanner(),
+            if (voiceoverEnabled(project))
+              VoiceoverBatchBar(project: project, scenes: scenes, busy: busy),
+            const SizedBox(height: 12),
+            for (var i = 0; i < scenes.length; i++)
+              _ArtifactCard(
+                scene: scenes[i],
+                project: project,
+                previousScene: i > 0 ? scenes[i - 1] : null,
+                allCharacters: characters,
+                busy: busy,
+              ),
+          ],
+        );
+      },
+    );
+  }
 }
 
-class _RepromptDialogState extends State<_RepromptDialog> {
-  final _controller = TextEditingController();
+/// One scene's artifacts: its clip(s) and voice-over, with the animation and
+/// camera prompts that drive the clip and a dialog to change them.
+class _ArtifactCard extends ConsumerWidget {
+  const _ArtifactCard({
+    required this.scene,
+    required this.project,
+    required this.previousScene,
+    required this.allCharacters,
+    required this.busy,
+  });
+
+  final Scene scene;
+  final Project project;
+  final Scene? previousScene;
+  final List<Character> allCharacters;
+  final bool busy;
+
+  List<Character> _sceneCharacters() =>
+      sceneCastFor(scene, project, allCharacters);
+
+  Future<void> _downloadClips(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await ref
+        .read(clipDownloaderProvider)
+        .save(readyClipFiles([scene], project.title));
+    if (result case Err<void>(:final failure)) {
+      messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
+  }
+
+  Future<void> _deleteClips(BuildContext context, WidgetRef ref) async {
+    final ok = await confirmAction(
+      context,
+      title: 'Delete this scene\'s clip?',
+      message:
+          'Removes scene ${scene.index}\'s video clip. The scene, its first '
+          'frame and prompts are kept; generating it again uses credits.',
+      confirmLabel: 'Delete',
+    );
+    if (!ok || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .clearSceneContent(scene, clips: true);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(switch (res) {
+          Ok<Scene>() => 'Deleted.',
+          Err<Scene>(:final failure) => failure.message,
+        }),
+      ),
+    );
+  }
+
+  /// Edit the animation + camera prompts in a dialog; optionally regenerate.
+  Future<void> _editPrompts(BuildContext context, WidgetRef ref) async {
+    final edit = await showDialog<_ArtifactPromptEdit>(
+      context: context,
+      builder: (_) => _ArtifactPromptDialog(
+        scene: scene,
+        projectId: project.id,
+        canRegenerate: scene.hasFinalFrame && !busy,
+      ),
+    );
+    if (edit == null || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .editScene(
+          scene,
+          title: scene.title,
+          lyrics: scene.lyrics,
+          visualPrompt: scene.visualPrompt,
+          cameraMotion: edit.camera,
+          animationPrompt: edit.animation,
+        );
+    switch (res) {
+      case Err<Scene>(:final failure):
+        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+      case Ok<Scene>(:final value):
+        if (!edit.regenerate) {
+          messenger.showSnackBar(
+            SnackBar(content: Text('Scene ${scene.index} prompts saved.')),
+          );
+          return;
+        }
+        for (final r in directAllRatios(project)) {
+          if (!context.mounted) return;
+          await _clip(context, ref, r, target: value);
+        }
+    }
+  }
+
+  Future<void> _clip(
+    BuildContext context,
+    WidgetRef ref,
+    String aspectRatio, {
+    Scene? target,
+  }) async {
+    final scene = target ?? this.scene;
+    // A scene that already has this clip is only re-rendered on purpose: it
+    // replaces the clip and costs credits again.
+    final has = aspectRatio == '9:16' ? scene.hasClip9x16 : scene.hasClip16x9;
+    if (has) {
+      final credits = clipCredits(scene, project.deliverables.resolution.wire);
+      final ok = await confirmAction(
+        context,
+        title: 'Re-render the $aspectRatio clip?',
+        message:
+            'Replaces scene ${scene.index}\'s current clip with a new one. '
+            'Estimated cost: $credits credits '
+            '(~\$${usdForCredits(credits).toStringAsFixed(2)}).',
+        confirmLabel: 'Re-render',
+        destructive: false,
+      );
+      if (!ok || !context.mounted) return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .generateScene(
+          scene: scene,
+          project: project,
+          aspectRatio: aspectRatio,
+          previousScene: previousScene,
+          characters: _sceneCharacters(),
+          force: has,
+        );
+    if (!context.mounted) return;
+    switch (result) {
+      case Ok<Scene>():
+        messenger.showSnackBar(
+          SnackBar(content: Text('$aspectRatio clip ready.')),
+        );
+      case Err<Scene>(:final failure):
+        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final hasClip = scene.hasClip16x9 || scene.hasClip9x16;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 14,
+                  child: Text(
+                    '${scene.index}',
+                    style: theme.textTheme.labelMedium,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    scene.title.isEmpty ? 'Untitled scene' : scene.title,
+                    style: theme.textTheme.titleSmall,
+                  ),
+                ),
+                if (hasClip)
+                  IconButton(
+                    key: ValueKey('artifact-download-${scene.id}'),
+                    tooltip: 'Download scene ${scene.index} clip',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.download_rounded, size: 20),
+                    onPressed: () => _downloadClips(context, ref),
+                  ),
+                if (hasClip)
+                  IconButton(
+                    key: ValueKey('artifact-delete-${scene.id}'),
+                    tooltip: 'Delete the clip',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.delete_outline, size: 20),
+                    onPressed: busy ? null : () => _deleteClips(context, ref),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                _Chip(label: '${scene.durationSec}s'),
+                if (scene.sceneApproved) const _Chip(label: 'Frame approved'),
+              ],
+            ),
+            _MotionLines(scene: scene),
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: ValueKey('artifact-edit-${scene.id}'),
+                onPressed: busy ? null : () => _editPrompts(context, ref),
+                icon: const Icon(Icons.tune, size: 18),
+                label: const Text('Edit animation & camera'),
+              ),
+            ),
+            _ClipControls(
+              scene: scene,
+              project: project,
+              busy: busy,
+              hasFrame: scene.hasFinalFrame || scene.hasDraftFrame,
+              onGenerate: (ratio) => _clip(context, ref, ratio),
+            ),
+            if (voiceoverEnabled(project))
+              SceneVoiceoverBox(scene: scene, project: project, busy: busy),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ArtifactPromptEdit {
+  const _ArtifactPromptEdit(this.animation, this.camera, this.regenerate);
+  final String animation;
+  final String camera;
+  final bool regenerate;
+}
+
+/// Change what the video model is told to move (animation) and how the camera
+/// moves, for one scene — then just save, or save and regenerate the clip.
+class _ArtifactPromptDialog extends StatefulWidget {
+  const _ArtifactPromptDialog({
+    required this.scene,
+    required this.projectId,
+    required this.canRegenerate,
+  });
+
+  final Scene scene;
+  final String projectId;
+  final bool canRegenerate;
+
+  @override
+  State<_ArtifactPromptDialog> createState() => _ArtifactPromptDialogState();
+}
+
+class _ArtifactPromptDialogState extends State<_ArtifactPromptDialog> {
+  late final _camera = TextEditingController(text: widget.scene.cameraMotion);
+  late final _anim = TextEditingController(
+    text: widget.scene.animationPrompt.isEmpty
+        ? animationPromptForScene(widget.scene)
+        : widget.scene.animationPrompt,
+  );
+
+  void _autoWrite() {
+    final draft = widget.scene.copyWith(cameraMotion: _camera.text);
+    setState(() => _anim.text = animationPromptForScene(draft));
+  }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _camera.dispose();
+    _anim.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Refine the draft'),
-      content: CharacterMention(
-        controller: _controller,
-        child: TextField(
-          controller: _controller,
-          autofocus: true,
-          maxLines: 3,
-          decoration: const InputDecoration(
-            hintText: 'e.g. warmer light, add a smiling moon',
+      title: Text('Scene ${widget.scene.index} — animation & camera'),
+      content: SizedBox(
+        width: 520,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CharacterMention(
+                controller: _anim,
+                projectId: widget.projectId,
+                child: TextField(
+                  key: const ValueKey('artifact-animation'),
+                  controller: _anim,
+                  minLines: 4,
+                  maxLines: 10,
+                  maxLength: 1500,
+                  decoration: InputDecoration(
+                    labelText: 'Animation prompt (what moves, beat by beat)',
+                    helperText: 'Sent to the video model with the camera move',
+                    alignLabelWithHint: true,
+                    suffixIcon: IconButton(
+                      key: const ValueKey('artifact-auto-animation'),
+                      tooltip: 'Auto-write from the scene and camera',
+                      icon: const Icon(Icons.auto_fix_high_outlined),
+                      onPressed: _autoWrite,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                key: const ValueKey('artifact-camera-preset'),
+                initialValue: null,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Camera move (pick a preset)',
+                ),
+                items: [
+                  for (final m in kCameraMoves)
+                    DropdownMenuItem(value: m.text, child: Text(m.label)),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _camera.text = v);
+                },
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                key: const ValueKey('artifact-camera'),
+                controller: _camera,
+                maxLength: 400,
+                decoration: const InputDecoration(
+                  labelText: 'Camera movement',
+                  helperText:
+                      'Blank uses a gentle push-in on the main character',
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -2364,330 +2528,48 @@ class _RepromptDialogState extends State<_RepromptDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
         ),
+        OutlinedButton(
+          key: const ValueKey('artifact-save'),
+          onPressed: () => Navigator.of(
+            context,
+          ).pop(_ArtifactPromptEdit(_anim.text, _camera.text, false)),
+          child: const Text('Save'),
+        ),
         FilledButton(
-          onPressed: () => Navigator.of(context).pop(_controller.text),
-          child: const Text('Regenerate'),
+          key: const ValueKey('artifact-save-regenerate'),
+          onPressed: widget.canRegenerate
+              ? () => Navigator.of(
+                  context,
+                ).pop(_ArtifactPromptEdit(_anim.text, _camera.text, true))
+              : null,
+          child: const Text('Save & regenerate'),
         ),
       ],
     );
   }
 }
 
-/// Final export: assemble the approved scene clips + master audio into one MP4
-/// per aspect ratio, with an optional 0-credit animatic fallback for scenes that
-/// have no clip yet. Produced files are listed from `project.outputs`.
-/// What the export will mix in: the voice-overs and music that exist right now.
-class _MixNote extends ConsumerWidget {
-  const _MixNote({required this.project});
+/// Background music, on its own step after the artifacts: the music prompt is
+/// written from every scene (and voice-over), so those come first.
+class _MusicSection extends ConsumerWidget {
+  const _MusicSection({required this.project, required this.busy});
 
   final Project project;
+  final bool busy;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scenes =
         ref.watch(scenesStreamProvider(project.id)).valueOrNull ??
         const <Scene>[];
-    final vos =
-        ref.watch(voiceoversStreamProvider(project.id)).valueOrNull ??
-        const <String, SceneVoiceover>{};
-    final music = ref.watch(musicStreamProvider(project.id)).valueOrNull;
-    final n = voiceoverMixInputs(scenes, vos).length;
-    final hasMusic = music?.hasAudio ?? false;
-    final parts = [
-      if (n > 0) '$n voice-over${n == 1 ? '' : 's'}',
-      if (hasMusic) 'the background music',
-    ];
-    return Padding(
-      key: const ValueKey('export-mix-note'),
-      padding: const EdgeInsets.only(top: 6),
-      child: Text(
-        parts.isEmpty
-            ? 'No voice-over or music yet — the export keeps each clip’s own '
-                  'sound.'
-            : 'The export mixes in ${parts.join(' and ')}; the clips’ own '
-                  'sound dips while someone speaks.',
-        style: Theme.of(context).textTheme.bodySmall,
-      ),
-    );
-  }
-}
-
-class _ExportSection extends ConsumerStatefulWidget {
-  const _ExportSection({required this.project, required this.busy});
-
-  final Project project;
-  final bool busy;
-
-  @override
-  ConsumerState<_ExportSection> createState() => _ExportSectionState();
-}
-
-class _ExportSectionState extends ConsumerState<_ExportSection> {
-  bool _allowAnimatic = false;
-  bool _downloading = false;
-  bool _stitchFailed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final project = widget.project;
-    final busy = widget.busy;
-    final scenesAsync = ref.watch(scenesStreamProvider(project.id));
-    final scenes = scenesAsync.valueOrNull ?? const <Scene>[];
-    final deliverables = project.deliverables;
-
-    final hasScenes = scenes.isNotEmpty;
-    // Story clips carry their own generated speech, so no master track is needed.
-    final hasAudio = project.audio != null || isStoryFlow(project);
-    final canExport = !busy && hasScenes && hasAudio;
-    final outputs = project.outputs;
-    final clips = readyClipFiles(scenes, project.title);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Always available: the raw generated clips, independent of the render
-        // server, so work is never stuck behind a failed or unavailable export.
-        Text('Download clips', style: theme.textTheme.titleMedium),
-        const SizedBox(height: 4),
-        Text(
-          clips.isEmpty
-              ? 'No generated clips yet. Generate a scene’s video and it '
-                    'appears here to download.'
-              : 'Take the generated clips into any video editor — each scene '
-                    'is its own file, named in timeline order.',
-          style: theme.textTheme.bodySmall,
-        ),
-        const SizedBox(height: 8),
-        if (clips.isNotEmpty) ...[
-          FilledButton.icon(
-            onPressed: _downloading ? null : () => _download(context, clips),
-            icon: const Icon(Icons.download_rounded, size: 18),
-            label: Text('Download all (${clips.length})'),
-          ),
-          const SizedBox(height: 4),
-          for (final c in clips)
-            ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.movie_outlined),
-              title: Text(c.label),
-              subtitle: Text(c.filename),
-              trailing: IconButton(
-                tooltip: 'Download ${c.label}',
-                icon: const Icon(Icons.download_rounded),
-                onPressed: _downloading ? null : () => _download(context, [c]),
-              ),
-            ),
-        ],
-        const SizedBox(height: 24),
-        Text(
-          'Stitch final video (optional)',
-          style: theme.textTheme.titleMedium,
-        ),
-        const SizedBox(height: 4),
-        if (_stitchFailed)
-          Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.errorContainer,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Text(
-              'The final video could not be stitched. Your clips are safe — '
-              'download them above and finish the edit in your video editor.',
-              style: TextStyle(color: theme.colorScheme.onErrorContainer),
-            ),
-          ),
-        Text(
-          isStoryFlow(project)
-              ? 'Stitch the scene clips — with their generated speech — into '
-                    'a finished video. FFmpeg assembly runs on the render server.'
-              : 'Stitch the scene clips and the song into a finished video. '
-                    'FFmpeg assembly runs on the render server.',
-          style: theme.textTheme.bodySmall,
-        ),
-        if (!hasAudio || !hasScenes)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              !hasAudio
-                  ? 'Add audio before exporting.'
-                  : 'Plan a scene timeline before exporting.',
-              style: theme.textTheme.bodySmall,
-            ),
-          ),
-        if (voiceoverEnabled(project)) _MixNote(project: project),
-        const SizedBox(height: 8),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: _allowAnimatic,
-          onChanged: busy ? null : (v) => setState(() => _allowAnimatic = v),
-          title: const Text('Allow synced animatic preview'),
-          subtitle: const Text(
-            'Scenes without a clip render as a storyboard still (0 credits).',
-          ),
-        ),
-        const SizedBox(height: 4),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          children: [
-            if (deliverables.generate16x9)
-              FilledButton.icon(
-                onPressed: canExport ? () => _assemble(context, '16:9') : null,
-                icon: const Icon(Icons.movie_outlined, size: 18),
-                label: Text(
-                  outputs.long16x9 == null ? 'Export 16:9' : 'Re-export 16:9',
-                ),
-              ),
-            if (deliverables.generate9x16)
-              FilledButton.tonalIcon(
-                onPressed: canExport ? () => _assemble(context, '9:16') : null,
-                icon: const Icon(Icons.smartphone_outlined, size: 18),
-                label: Text(
-                  outputs.short9x16 == null
-                      ? 'Export 9:16 Short'
-                      : 'Re-export 9:16',
-                ),
-              ),
-          ],
-        ),
-        if (!outputs.isEmpty) ...[
-          const SizedBox(height: 12),
-          if (outputs.long16x9 != null)
-            _OutputCard(output: outputs.long16x9!, label: '16:9 YouTube'),
-          if (outputs.short9x16 != null)
-            _OutputCard(output: outputs.short9x16!, label: '9:16 Short'),
-        ],
-      ],
-    );
-  }
-
-  List<Character> _sceneCharacters(List<Scene> scenes) {
-    final all = ref.read(charactersStreamProvider).valueOrNull ?? const [];
-    final ids = {for (final s in scenes) ...s.characterIds};
-    return all.where((c) => ids.contains(c.id)).toList();
-  }
-
-  /// The voice-overs and music bed an export of a Shorts project mixes in. Other
-  /// projects export exactly as before.
-  ({List<AssemblyVoiceover> voiceovers, String musicUrl}) get _mix {
-    if (!voiceoverEnabled(widget.project)) {
-      return (voiceovers: const <AssemblyVoiceover>[], musicUrl: '');
+    if (scenes.isEmpty) {
+      return Text(
+        'No scenes yet — the music is written from them. Plan your scenes '
+        'first.',
+        style: Theme.of(context).textTheme.bodyMedium,
+      );
     }
-    final scenes =
-        ref.read(scenesStreamProvider(widget.project.id)).valueOrNull ??
-        const <Scene>[];
-    final vos =
-        ref.read(voiceoversStreamProvider(widget.project.id)).valueOrNull ??
-        const <String, SceneVoiceover>{};
-    final music = ref.read(musicStreamProvider(widget.project.id)).valueOrNull;
-    return (
-      voiceovers: voiceoverMixInputs(scenes, vos),
-      musicUrl: (music?.hasAudio ?? false) ? music!.url! : '',
-    );
-  }
-
-  Future<void> _assemble(BuildContext context, String aspectRatio) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final scenes =
-        ref.read(scenesStreamProvider(widget.project.id)).valueOrNull ??
-        const <Scene>[];
-    final result = await ref
-        .read(projectStudioControllerProvider.notifier)
-        .assembleVideo(
-          project: widget.project,
-          scenes: scenes,
-          aspectRatio: aspectRatio,
-          characters: _sceneCharacters(scenes),
-          allowAnimaticFallback: _allowAnimatic,
-          voiceovers: _mix.voiceovers,
-          musicUrl: _mix.musicUrl,
-        );
-    if (!context.mounted) return;
-    switch (result) {
-      case Ok<Project>():
-        setState(() => _stitchFailed = false);
-        ref.invalidate(projectProvider(widget.project.id));
-        messenger.showSnackBar(
-          SnackBar(content: Text('$aspectRatio video ready.')),
-        );
-      case Err<Project>(:final failure):
-        setState(() => _stitchFailed = true);
-        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
-    }
-  }
-
-  Future<void> _download(BuildContext context, List<ClipFile> files) async {
-    final messenger = ScaffoldMessenger.of(context);
-    setState(() => _downloading = true);
-    final result = await ref.read(clipDownloaderProvider).save(files);
-    if (!mounted) return;
-    setState(() => _downloading = false);
-    if (result case Err<void>(:final failure)) {
-      messenger.showSnackBar(SnackBar(content: Text(failure.message)));
-    }
-  }
-}
-
-class _OutputCard extends StatelessWidget {
-  const _OutputCard({required this.output, required this.label});
-
-  final ProjectOutput output;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (isPlayableVideoUrl(output.url))
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-              child: InlineVideoPlayer(
-                url: output.url,
-                aspectRatio: label.contains('9:16') ? 9 / 16 : 16 / 9,
-              ),
-            ),
-          ListTile(
-            leading: Icon(
-              output.isAnimaticPreview
-                  ? Icons.auto_stories_outlined
-                  : Icons.ondemand_video_outlined,
-            ),
-            title: Text(label, style: theme.textTheme.titleSmall),
-            subtitle: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(output.mode, style: theme.textTheme.bodySmall),
-                Text(
-                  '${output.durationSec}s · ${output.filename}',
-                  style: theme.textTheme.bodySmall,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-            isThreeLine: true,
-            trailing: IconButton(
-              tooltip: 'Copy link',
-              icon: const Icon(Icons.copy_outlined),
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: output.url));
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Export link copied.')),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
+    return MusicCard(project: project, scenes: scenes, busy: busy);
   }
 }
 

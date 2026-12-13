@@ -23,6 +23,7 @@ from tonecraft.interface.assembly_handler import handle_assemble_video
 from tonecraft.interface.audio_handler import (
     handle_audio_probe,
     handle_draft_music_prompt,
+    handle_draft_youtube_metadata,
     handle_generate_background_music,
     handle_generate_scene_voiceover,
     handle_generate_song,
@@ -261,6 +262,23 @@ def draft_music_prompt(req: https_fn.Request) -> https_fn.Response:
         "draft_music_prompt",
         req,
         lambda body: handle_draft_music_prompt(build_container(), bearer_token(req.headers), body),
+    )
+
+
+@https_fn.on_request(timeout_sec=90)
+def draft_youtube_metadata(req: https_fn.Request) -> https_fn.Response:
+    """POST draft_youtube_metadata — an AI-written YouTube title, description, tags and
+    thumbnail hook from the whole project (docs/API_CONTRACT.md). Nothing is saved.
+
+    Body: { projectId?, agentModel?, project: {title, concept, targetAge, visualStyle,
+    isShort, totalSeconds, characters[]}, scenes: [{index, title?, text?}] }.
+    """
+    return _run(
+        "draft_youtube_metadata",
+        req,
+        lambda body: handle_draft_youtube_metadata(
+            build_container(), bearer_token(req.headers), body
+        ),
     )
 
 

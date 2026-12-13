@@ -1028,3 +1028,45 @@ class FakeMusicPromptWriter implements MusicPromptWriterRepository {
         );
   }
 }
+
+/// In-memory [YoutubeMetadataWriterRepository] recording each request. Set
+/// [result] to simulate a failure.
+class FakeYoutubeMetadataWriter implements YoutubeMetadataWriterRepository {
+  Result<WrittenYoutubeMetadata>? result;
+  final List<Map<String, Object?>> requests = [];
+
+  @override
+  Future<Result<WrittenYoutubeMetadata>> write({
+    required String projectId,
+    required String title,
+    required String concept,
+    required String visualStyle,
+    required String targetAge,
+    required bool isShort,
+    required int totalSeconds,
+    required List<String> characters,
+    required List<YoutubeSceneBrief> scenes,
+  }) async {
+    requests.add({
+      'projectId': projectId,
+      'title': title,
+      'isShort': isShort,
+      'totalSeconds': totalSeconds,
+      'characters': characters,
+      'scenes': scenes,
+    });
+    return result ??
+        const Result.ok(
+          WrittenYoutubeMetadata(
+            metadata: YoutubeMetadata(
+              title: 'Sleepy Moon Lullaby for Toddlers',
+              description: 'A moon that cannot sleep.\nSing along!',
+              tags: ['lullaby', 'sleepy moon'],
+              hashtags: ['#lullaby', '#toddlers'],
+              thumbnailText: 'Moon cannot sleep',
+            ),
+            creditsUsed: 1,
+          ),
+        );
+  }
+}

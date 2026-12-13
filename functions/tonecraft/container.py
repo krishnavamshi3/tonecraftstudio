@@ -29,6 +29,9 @@ from .application.credits.budget_guard import BudgetGuard
 from .application.formats.validate_format_use_case import ValidateFormatUseCase
 from .application.frames.generate_frame_use_case import GenerateFrameUseCase
 from .application.jobs.job_coordinator import JobCoordinator
+from .application.publishing.draft_youtube_metadata_use_case import (
+    DraftYoutubeMetadataUseCase,
+)
 from .application.ratelimit.rate_limit_guard import RateLimitGuard
 from .application.scenes.direct_scenes_use_case import DirectScenesUseCase
 from .application.scenes.generate_scene_use_case import GenerateSceneUseCase
@@ -276,6 +279,10 @@ class Container:
     def draft_music_prompt_use_case(self) -> DraftMusicPromptUseCase:
         text_gen: TextGenerationPort = self._registry.resolve("text", "gemini")
         return DraftMusicPromptUseCase(text_gen, self._ledger, self._budget, self._rate_limiter)
+
+    def draft_youtube_metadata_use_case(self) -> DraftYoutubeMetadataUseCase:
+        text_gen: TextGenerationPort = self._registry.resolve("text", "gemini")
+        return DraftYoutubeMetadataUseCase(text_gen, self._ledger, self._budget, self._rate_limiter)
 
     def generate_background_music_use_case(self) -> GenerateBackgroundMusicUseCase:
         music: MusicGenerationPort = self._registry.resolve("music", "lyria")
