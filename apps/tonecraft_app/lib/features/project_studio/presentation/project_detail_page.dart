@@ -11,6 +11,7 @@ import '../../../design_system/video/inline_video_player.dart';
 import '../../character_vault/presentation/character_providers.dart';
 import '../data/clip_downloader.dart';
 import '../../location_vault/presentation/places_section.dart';
+import '../../location_vault/presentation/location_providers.dart';
 import 'cast_section.dart';
 import 'export_clips.dart';
 import 'project_options.dart';
@@ -866,6 +867,8 @@ class _SceneTile extends ConsumerWidget {
                   const _Chip(label: 'Draft'),
               ],
             ),
+            const SizedBox(height: 6),
+            _SceneLocationPicker(project: project, scene: scene),
             if (scene.visualPrompt.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(
@@ -2034,6 +2037,78 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// "Where is this scene set?" — picks a library location (this project's own
+/// places + Global ones) so frames and clips keep the place consistent. The
+/// choice is stored as the location's `@Tag` on the scene.
+class _SceneLocationPicker extends ConsumerWidget {
+  const _SceneLocationPicker({required this.project, required this.scene});
+
+  final Project project;
+  final Scene scene;
+
+  static const _none = '__none__';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final all = ref.watch(locationsStreamProvider).valueOrNull ?? const [];
+    final options = [
+      for (final l in all)
+        if (l.isGlobal || l.projectId == project.id) l,
+    ];
+    final tag = scene.locationTag;
+    final current = tag == null
+        ? null
+        : options.where((l) => Tag.key(l.tag) == Tag.key(tag)).firstOrNull;
+    // A tag that no longer resolves (location deleted) is flagged, not hidden.
+    final missing = tag != null && current == null && all.isNotEmpty;
+
+    return PopupMenuButton<String>(
+      tooltip: 'Set where scene ${scene.index} takes place',
+      onSelected: (value) async {
+        final messenger = ScaffoldMessenger.of(context);
+        final res = await ref
+            .read(projectStudioControllerProvider.notifier)
+            .setSceneLocation(scene, value == _none ? null : value);
+        if (res case Err<Scene>(:final failure)) {
+          messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+        }
+      },
+      itemBuilder: (_) => [
+        const PopupMenuItem(value: _none, child: Text('No location')),
+        if (options.isEmpty)
+          const PopupMenuItem(
+            enabled: false,
+            child: Text('Add places in Cast → Places'),
+          ),
+        for (final l in options)
+          PopupMenuItem(
+            value: l.tag,
+            child: Text(
+              '${l.name}  ${l.tag}${l.isGlobal ? '' : '  · this project'}',
+            ),
+          ),
+      ],
+      child: Chip(
+        avatar: Icon(
+          missing ? Icons.warning_amber_rounded : Icons.place_outlined,
+          size: 16,
+          color: missing ? theme.colorScheme.error : null,
+        ),
+        label: Text(
+          tag == null
+              ? 'Set location'
+              : missing
+              ? '$tag (missing)'
+              : current?.name ?? tag,
+          style: missing ? TextStyle(color: theme.colorScheme.error) : null,
+        ),
+        visualDensity: VisualDensity.compact,
       ),
     );
   }

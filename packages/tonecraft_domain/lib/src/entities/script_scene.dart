@@ -36,6 +36,7 @@ class ScriptScene {
     required this.characters,
     required this.camera,
     this.setting = '',
+    this.location = '',
     this.audio = '',
     this.dialogue = const [],
     this.actions = const [],
@@ -46,6 +47,9 @@ class ScriptScene {
   final double durationSec;
   final String mood;
   final String setting;
+
+  /// '@LivingRoom' from the script's `Location:` field ('' when absent).
+  final String location;
   final List<String> characters;
   final String camera;
   final String audio;
@@ -124,6 +128,7 @@ List<Scene> scenesFromScript({
             : 'Verse',
         characterIds: ids.take(10).toList(),
         singingCharacterId: speaker,
+        locationTag: s.location.isEmpty ? null : s.location,
         lipSyncIntensity: onCamera.isEmpty ? 'action_response' : 'speaking',
         visualPrompt: _clip(visual.toString().trim(), 2000),
         cameraMotion: _clip(s.camera, 400),

@@ -85,6 +85,7 @@ class ApiFrameGenerationRepository implements FrameGenerationRepository {
     'ideationNotes': s.ideationNotes,
     'characterIds': s.characterIds,
     'singingCharacterId': s.singingCharacterId,
+    if (s.locationTag != null) 'locationTag': s.locationTag,
     'draftFrameUrl': s.draftFrameUrl,
     'finalFrameUrl': s.finalFrameUrl,
   };

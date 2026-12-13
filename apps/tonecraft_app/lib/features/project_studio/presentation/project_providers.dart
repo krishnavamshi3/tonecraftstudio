@@ -1027,6 +1027,18 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     });
   }
 
+  /// Set (or clear, with null) the library location a scene is set in. The tag
+  /// feeds frame + clip generation for location consistency.
+  Future<Result<Scene>> setSceneLocation(Scene scene, String? locationTag) {
+    return _withState(
+      () => _scenes.updateScene(
+        locationTag == null
+            ? scene.copyWith(clearLocation: true)
+            : scene.copyWith(locationTag: locationTag),
+      ),
+    );
+  }
+
   /// Flip a scene's review-gate approval (the timeline is the source of truth).
   Future<Result<Scene>> toggleSceneApproval(Scene scene) {
     return _withState(

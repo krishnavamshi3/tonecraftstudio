@@ -83,6 +83,7 @@ class ApiVideoGenerationRepository implements VideoGenerationRepository {
     'lipSyncIntensity': s.lipSyncIntensity,
     'characterIds': s.characterIds,
     'singingCharacterId': s.singingCharacterId,
+    if (s.locationTag != null) 'locationTag': s.locationTag,
     'extendPreviousScene': s.extendPreviousScene,
     'durationSec': s.durationSec,
     'draftFrameUrl': s.draftFrameUrl,

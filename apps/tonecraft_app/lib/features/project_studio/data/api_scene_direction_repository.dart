@@ -97,6 +97,7 @@ class ApiSceneDirectionRepository implements SceneDirectionRepository {
     'sectionType': s.sectionType,
     'characterIds': s.characterIds,
     'singingCharacterId': s.singingCharacterId,
+    if (s.locationTag != null) 'locationTag': s.locationTag,
     'lipSyncIntensity': s.lipSyncIntensity,
     'visualPrompt': s.visualPrompt,
     'cameraMotion': s.cameraMotion,

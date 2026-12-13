@@ -53,6 +53,7 @@ class ApiFormatValidationRepository implements FormatValidationRepository {
     durationSec: (s['durationSec'] as num?)?.toDouble() ?? 0,
     mood: s['mood'] as String? ?? '',
     setting: s['setting'] as String? ?? '',
+    location: s['location'] as String? ?? '',
     characters: [
       for (final c in (s['characters'] as List? ?? const [])) c.toString(),
     ],

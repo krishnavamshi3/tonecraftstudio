@@ -23,6 +23,7 @@ class Scene extends Equatable {
     required this.includeInShort,
     this.ideationNotes = '',
     this.singingCharacterId,
+    this.locationTag,
     this.extendPreviousScene = false,
     this.draftFrameUrl,
     this.draftFrameStatus = 'idle',
@@ -53,6 +54,9 @@ class Scene extends Equatable {
   final String sectionType;
   final List<String> characterIds;
   final String? singingCharacterId;
+
+  /// '@LivingRoom' — the library location this scene is set in (optional).
+  final String? locationTag;
   final String lipSyncIntensity;
   final String visualPrompt;
   final String cameraMotion;
@@ -82,6 +86,8 @@ class Scene extends Equatable {
 
   Scene copyWith({
     String? ownerId,
+    String? locationTag,
+    bool clearLocation = false,
     String? projectId,
     String? draftFrameUrl,
     String? draftFrameStatus,
@@ -111,6 +117,7 @@ class Scene extends Equatable {
       sectionType: sectionType,
       characterIds: characterIds,
       singingCharacterId: singingCharacterId,
+      locationTag: clearLocation ? null : (locationTag ?? this.locationTag),
       lipSyncIntensity: lipSyncIntensity,
       visualPrompt: visualPrompt,
       cameraMotion: cameraMotion,
@@ -151,6 +158,7 @@ class Scene extends Equatable {
     sectionType,
     characterIds,
     singingCharacterId,
+    locationTag,
     lipSyncIntensity,
     visualPrompt,
     cameraMotion,
