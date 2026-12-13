@@ -1,6 +1,8 @@
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
+import '../../location_vault/data/location_wire.dart';
+
 import '../../../core/network/api_client.dart';
 import 'scene_dto.dart';
 
@@ -8,9 +10,10 @@ import 'scene_dto.dart';
 /// holds the Gemini key). Refines an existing timeline — one scene or all —
 /// returning patched scenes + a version-bumped memory the caller persists.
 class ApiSceneDirectionRepository implements SceneDirectionRepository {
-  ApiSceneDirectionRepository(this._api);
+  ApiSceneDirectionRepository(this._api, [this._locations = noLocations]);
 
   final ApiClient _api;
+  final LocationSupplier _locations;
 
   @override
   Future<Result<SceneDirection>> direct({
@@ -26,6 +29,7 @@ class ApiSceneDirectionRepository implements SceneDirectionRepository {
     final res = await _api.postJson(
       'direct_scenes',
       body: {
+        'locations': locationsToWire(_locations()),
         'projectId': projectId,
         'scope': scope,
         if (targetSceneId != null) 'targetSceneId': targetSceneId,

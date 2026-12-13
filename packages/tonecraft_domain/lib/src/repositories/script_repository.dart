@@ -6,11 +6,15 @@ class ScriptCastMember {
     required this.name,
     required this.role,
     this.styleDna = '',
+    this.tag = '',
   });
 
   final String name;
   final String role;
   final String styleDna;
+
+  /// '@Mimi' handle the script should use for this character.
+  final String tag;
 }
 
 /// A script/lyrics draft returned by the server-side generator.

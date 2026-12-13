@@ -14,6 +14,7 @@ class ApiFormatValidationRepository implements FormatValidationRepository {
     required FormatKind kind,
     required String text,
     List<String>? characters,
+    List<String>? locations,
   }) async {
     final res = await _api.postJson(
       'validate_format',
@@ -21,6 +22,7 @@ class ApiFormatValidationRepository implements FormatValidationRepository {
         'kind': kind.wire,
         'text': text,
         if (characters != null) 'characters': characters,
+        if (locations != null) 'locations': locations,
       },
     );
     return res.map((json) {

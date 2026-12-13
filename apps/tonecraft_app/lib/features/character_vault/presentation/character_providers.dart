@@ -10,6 +10,8 @@ import 'package:tonecraft_domain/tonecraft_domain.dart';
 
 import '../../../core/di/core_providers.dart';
 import '../../auth/presentation/auth_providers.dart';
+import '../../location_vault/presentation/location_providers.dart'
+    show tagConflict, locationsStreamProvider;
 import '../data/api_character_generation_repository.dart';
 import '../data/firebase_character_image_uploader.dart';
 import '../data/firestore_character_repository.dart';
@@ -170,6 +172,83 @@ class CharacterVaultController extends AutoDisposeAsyncNotifier<void> {
           ),
         );
       });
+    });
+  }
+
+  /// Persist the Flow-style editor: create (when [existing] is null) or update.
+  /// [imageUrl] becomes the main image; other gallery views are kept. Tags are
+  /// unique across the owner's characters AND locations.
+  Future<Result<Character>> saveFromEditor({
+    required String id,
+    Character? existing,
+    required String name,
+    required String info,
+    required String? projectId,
+    required String? imageUrl,
+    required bool aiGenerated,
+  }) async {
+    final uid = ref.read(authStateProvider).valueOrNull?.uid;
+    if (uid == null) {
+      return const Result.err(AuthFailure('You must be signed in.'));
+    }
+    final trimmed = name.trim();
+    if (trimmed.isEmpty || info.trim().isEmpty) {
+      return const Result.err(
+        ValidationFailure('Name and character info are required.'),
+      );
+    }
+    final tag = (existing?.tag.isNotEmpty ?? false)
+        ? existing!.tag
+        : Tag.make(trimmed);
+    final conflict = tagConflict(
+      tag: tag,
+      characters: ref.read(charactersStreamProvider).valueOrNull ?? const [],
+      locations: ref.read(locationsStreamProvider).valueOrNull ?? const [],
+      exceptId: id,
+    );
+    if (conflict != null) return Result.err(ValidationFailure(conflict));
+    final others = [
+      for (final i in existing?.images ?? const <CharacterImage>[])
+        if (i.view != CharacterImageView.main) i,
+    ];
+    final images = [
+      if (imageUrl != null)
+        CharacterImage(url: imageUrl, view: CharacterImageView.main),
+      ...others,
+    ];
+    final now = DateTime.now();
+    return _withState(() {
+      if (existing != null) {
+        return _repo.updateCharacter(
+          existing.copyWith(
+            name: trimmed,
+            tag: tag,
+            styleDna: info.trim(),
+            images: images,
+            updatedAt: now,
+          ),
+        );
+      }
+      return _repo.createCharacter(
+        Character(
+          id: id,
+          ownerId: uid,
+          projectId: projectId,
+          name: trimmed,
+          tag: tag,
+          source: aiGenerated
+              ? CharacterSource.aiGenerated
+              : CharacterSource.uploaded,
+          styleDna: info.trim(),
+          lipSyncStyle:
+              'Expressive actions, playful gestures, and clear reactions responding to the rhyme.',
+          accentColor: '#2563EB',
+          images: images,
+          usedInProjects: 0,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
     });
   }
 

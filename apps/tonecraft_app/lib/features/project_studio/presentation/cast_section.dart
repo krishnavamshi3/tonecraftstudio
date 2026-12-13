@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
 import '../../../design_system/confirm_dialog.dart';
 import '../../character_vault/presentation/character_providers.dart';
-import '../../character_vault/presentation/character_vault_page.dart'
-    show CreateCharacterSheet;
+import '../../character_vault/presentation/character_editor_page.dart';
 import 'project_providers.dart';
 
 /// Project cast: pick characters from the vault and give each a role that
@@ -81,7 +81,8 @@ class CastSection extends ConsumerWidget {
           ? '"${c.name}" will be removed from this project\'s cast. '
                 'The character stays in your Global Characters.'
           : '"${c.name}" only exists in this project, so removing it deletes '
-                'it. Use "Save to global" first to keep it for other projects.',
+                'it. To keep it for other projects, cancel and use Global Characters → '
+                'Move from project.',
       confirmLabel: c.isGlobal ? 'Remove' : 'Delete',
     );
     if (!ok || !context.mounted) return;
@@ -99,40 +100,19 @@ class CastSection extends ConsumerWidget {
 
   /// Create a character that belongs to this project only, and cast it.
   Future<void> _create(BuildContext context, WidgetRef ref) async {
-    final created = await showModalBottomSheet<Character>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      constraints: const BoxConstraints(maxWidth: 640),
-      builder: (_) => CreateCharacterSheet(projectId: project.id),
+    // The editor pops with the new character's id once the user taps Done.
+    final createdId = await context.push<String>(
+      CharacterEditorPage.pathFor(
+        CharacterEditorPage.newId,
+        projectId: project.id,
+      ),
     );
-    if (created == null || !context.mounted) return;
+    if (createdId == null || !context.mounted) return;
     await _save(
       context,
       ref,
-      ids: [...project.castCharacterIds, created.id],
+      ids: [...project.castCharacterIds, createdId],
       roles: project.castRoles,
-    );
-  }
-
-  Future<void> _promote(
-    BuildContext context,
-    WidgetRef ref,
-    Character c,
-  ) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final result = await ref
-        .read(characterVaultControllerProvider.notifier)
-        .makeGlobal(c);
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          result.fold(
-            (f) => f.message,
-            (_) => '"${c.name}" is now in your Global Characters.',
-          ),
-        ),
-      ),
     );
   }
 
@@ -151,7 +131,9 @@ class CastSection extends ConsumerWidget {
           ListTile(
             leading: const Icon(Icons.person_add_alt_1_outlined),
             title: const Text('New character for this project'),
-            subtitle: const Text('Only used here — save to global later'),
+            subtitle: const Text(
+              'Only used here — move to global later from Global Characters',
+            ),
             onTap: () => Navigator.of(ctx).pop('new'),
           ),
           ListTile(
@@ -259,12 +241,6 @@ class CastSection extends ConsumerWidget {
                           ),
                       ],
                     ),
-                    if (!c.isGlobal)
-                      IconButton(
-                        tooltip: 'Save to global',
-                        onPressed: () => _promote(context, ref, c),
-                        icon: const Icon(Icons.public_outlined),
-                      ),
                     IconButton(
                       tooltip: c.isGlobal
                           ? 'Remove from cast'

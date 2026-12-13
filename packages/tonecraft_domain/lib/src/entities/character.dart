@@ -1,5 +1,7 @@
 import 'package:equatable/equatable.dart';
 
+import 'tag.dart';
+
 /// Which side/angle of the character an image shows. [main] is the hero image
 /// shown on cards and used first as the identity reference.
 enum CharacterImageView {
@@ -69,12 +71,16 @@ class Character extends Equatable {
     required this.createdAt,
     required this.updatedAt,
     this.projectId,
+    this.tag = '',
   });
 
   final String id;
   final String ownerId;
   final String? projectId; // null => Global Vault
   final String name;
+
+  /// Stored '@Tag' (empty on legacy docs; see [handle]).
+  final String tag;
   final CharacterSource source;
   final String styleDna;
   final String lipSyncStyle;
@@ -91,6 +97,9 @@ class Character extends Equatable {
 
   bool get isGlobal => projectId == null;
 
+  /// The '@Tag' used in scripts: stored tag, else derived from the name.
+  String get handle => tag.isNotEmpty ? tag : Tag.make(name);
+
   /// The hero image (first image tagged main, else the first image), if any.
   CharacterImage? get mainImage {
     for (final i in images) {
@@ -104,6 +113,7 @@ class Character extends Equatable {
 
   Character copyWith({
     String? name,
+    String? tag,
     String? styleDna,
     String? lipSyncStyle,
     String? accentColor,
@@ -118,6 +128,7 @@ class Character extends Equatable {
       ownerId: ownerId,
       projectId: makeGlobal ? null : (projectId ?? this.projectId),
       name: name ?? this.name,
+      tag: tag ?? this.tag,
       source: source,
       styleDna: styleDna ?? this.styleDna,
       lipSyncStyle: lipSyncStyle ?? this.lipSyncStyle,
@@ -135,6 +146,7 @@ class Character extends Equatable {
     ownerId,
     projectId,
     name,
+    tag,
     source,
     styleDna,
     lipSyncStyle,

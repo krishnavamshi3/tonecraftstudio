@@ -45,5 +45,6 @@ abstract interface class FormatValidationRepository {
     required FormatKind kind,
     required String text,
     List<String>? characters,
+    List<String>? locations,
   });
 }

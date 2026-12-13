@@ -7,9 +7,12 @@ import 'package:tonecraft_domain/tonecraft_domain.dart';
 /// Uploads a character gallery image to Firebase Storage under the owner's
 /// namespace (`characters/{uid}/{characterId}/...`; see storage.rules).
 class FirebaseCharacterImageUploader implements CharacterImageUploader {
-  FirebaseCharacterImageUploader(this._storage);
+  FirebaseCharacterImageUploader(this._storage, {this.folder = 'characters'});
 
   final FirebaseStorage _storage;
+
+  /// Storage root: 'characters' (default) or 'locations' (same owner rules).
+  final String folder;
 
   @override
   Future<Result<String>> upload({
@@ -22,9 +25,7 @@ class FirebaseCharacterImageUploader implements CharacterImageUploader {
     try {
       // A timestamp in the name busts CDN/image caches when a view is replaced.
       final name = '${view.wire}_${DateTime.now().millisecondsSinceEpoch}';
-      final ref = _storage.ref().child(
-        'characters/$ownerId/$characterId/$name',
-      );
+      final ref = _storage.ref().child('$folder/$ownerId/$characterId/$name');
       await ref.putData(bytes, SettableMetadata(contentType: contentType));
       return Result.ok(await ref.getDownloadURL());
     } on FirebaseException catch (e) {

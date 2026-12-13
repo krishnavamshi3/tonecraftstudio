@@ -1,14 +1,17 @@
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
+import '../../location_vault/data/location_wire.dart';
+
 import '../../../core/network/api_client.dart';
 
 /// Calls the server-side `generate_frame` Function (holds the Gemini key).
 /// Returns the stored keyframe URL the caller persists onto the scene.
 class ApiFrameGenerationRepository implements FrameGenerationRepository {
-  ApiFrameGenerationRepository(this._api);
+  ApiFrameGenerationRepository(this._api, [this._locations = noLocations]);
 
   final ApiClient _api;
+  final LocationSupplier _locations;
 
   @override
   Future<Result<GeneratedFrame>> generate({
@@ -30,6 +33,7 @@ class ApiFrameGenerationRepository implements FrameGenerationRepository {
     final res = await _api.postJson(
       'generate_frame',
       body: {
+        'locations': locationsToWire(_locations()),
         'tier': tier,
         'scene': _sceneBody(scene),
         if (previousScene != null) 'previousScene': _sceneBody(previousScene),

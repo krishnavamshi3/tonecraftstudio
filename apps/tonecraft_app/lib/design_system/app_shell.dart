@@ -9,6 +9,7 @@ import 'breakpoints.dart';
 /// feature) so the design system has no dependency on feature code.
 const dashboardPath = '/projects';
 const globalCharactersPath = '/vault';
+const globalLocationsPath = '/locations';
 const profilePath = '/profile';
 
 /// Back button for pushed (non-top-level) pages. Pops when there is history,
@@ -119,6 +120,13 @@ class AppDrawer extends ConsumerWidget {
             label: 'Global Characters',
             selected: currentPath == globalCharactersPath,
             onTap: () => go(globalCharactersPath),
+          ),
+          _DrawerItem(
+            icon: Icons.landscape_outlined,
+            selectedIcon: Icons.landscape,
+            label: 'Global Locations',
+            selected: currentPath == globalLocationsPath,
+            onTap: () => go(globalLocationsPath),
           ),
           _DrawerItem(
             icon: Icons.person_outline,

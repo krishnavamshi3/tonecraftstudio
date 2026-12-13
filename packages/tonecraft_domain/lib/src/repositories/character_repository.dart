@@ -42,6 +42,14 @@ abstract interface class CharacterGenerationRepository {
     String? imageModel,
     String? imageSize,
     String? projectId,
+
+    /// 'character' (default) or 'location' — picks the server prompt template.
+    String kind = 'character',
+
+    /// Edit mode (Flow-style "What do you want to change?"): the current image
+    /// and the requested change. [prompt] may then be blank.
+    String? baseImageUrl,
+    String? editInstruction,
   });
 }
 

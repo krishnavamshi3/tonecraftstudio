@@ -1,0 +1,268 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:tonecraft_core/tonecraft_core.dart';
+import 'package:tonecraft_domain/tonecraft_domain.dart';
+
+import '../../../design_system/asset_editor/asset_editor_view.dart';
+import '../../../design_system/asset_editor/image_model_choice.dart';
+import '../../auth/presentation/auth_providers.dart';
+import '../../location_vault/presentation/location_providers.dart';
+import '../../project_studio/presentation/project_providers.dart';
+import 'character_providers.dart';
+import 'character_vault_page.dart' show pickCharacterImage;
+
+/// Flow-style character editor: name + info, hero image, "What do you want to
+/// change?" with model selection, and a version history. `/vault/new` creates;
+/// `/vault/:id` edits. `?project=<id>` pre-scopes a new character to a project.
+class CharacterEditorPage extends ConsumerStatefulWidget {
+  const CharacterEditorPage({
+    super.key,
+    required this.characterId,
+    this.projectId,
+  });
+
+  static const routeBase = '/vault';
+  static const newId = 'new';
+
+  final String characterId; // 'new' or an existing id
+  final String? projectId;
+
+  static String pathFor(String id, {String? projectId}) =>
+      '$routeBase/$id${projectId == null ? '' : '?project=$projectId'}';
+
+  @override
+  ConsumerState<CharacterEditorPage> createState() =>
+      _CharacterEditorPageState();
+}
+
+class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
+  final _name = TextEditingController();
+  final _info = TextEditingController();
+  final _change = TextEditingController();
+  late final String _id = widget.characterId == CharacterEditorPage.newId
+      ? newCharacterId()
+      : widget.characterId;
+  Character? _existing;
+  bool _loaded = false;
+  String? _projectId;
+  String? _imageUrl;
+  final _history = <AssetVersion>[];
+  var _model = ImageModelChoice.flashLite;
+  var _aiGenerated = false;
+  var _busy = false;
+  String? _error;
+
+  bool get _isNew => widget.characterId == CharacterEditorPage.newId;
+
+  @override
+  void initState() {
+    super.initState();
+    _projectId = widget.projectId;
+    _name.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _info.dispose();
+    _change.dispose();
+    super.dispose();
+  }
+
+  void _hydrate(Character c) {
+    _existing = c;
+    _name.text = c.name;
+    _info.text = c.styleDna;
+    _projectId = c.projectId;
+    _imageUrl = c.mainImage?.url;
+    _model = ImageModelChoice.flashLite;
+    _aiGenerated = c.source == CharacterSource.aiGenerated;
+    if (_imageUrl != null) {
+      _history.add(AssetVersion(url: _imageUrl!, note: 'Saved image'));
+    }
+  }
+
+  Future<void> _generate() async {
+    final name = _name.text.trim();
+    final change = _change.text.trim();
+    final editing = _imageUrl != null && change.isNotEmpty;
+    final prompt = _info.text.trim().isNotEmpty ? _info.text.trim() : change;
+    if (name.isEmpty || (!editing && prompt.isEmpty)) {
+      setState(
+        () =>
+            _error = 'Add a name and some character info (or a prompt) first.',
+      );
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final res = await ref
+        .read(characterGenerationRepositoryProvider)
+        .generate(
+          name: name,
+          prompt: editing ? '' : prompt,
+          imageModel: _model.id,
+          projectId: _projectId,
+          baseImageUrl: editing ? _imageUrl : null,
+          editInstruction: editing ? change : null,
+        );
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      res.fold((f) => _error = f.message, (g) {
+        _imageUrl = g.referenceImageUrl;
+        _aiGenerated = true;
+        _history.add(
+          AssetVersion(
+            url: g.referenceImageUrl,
+            note: editing ? change : 'Generated from info',
+          ),
+        );
+        _change.clear();
+      });
+    });
+  }
+
+  Future<void> _upload() async {
+    final uid = ref.read(authStateProvider).valueOrNull?.uid;
+    if (uid == null) return;
+    final picked = await pickCharacterImage(context, CharacterImageView.main);
+    if (picked == null || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final prepared = await ref
+        .read(characterImagePreparerProvider)
+        .prepare(picked.bytes, CharacterImageView.main);
+    final up = switch (prepared) {
+      Ok<PreparedCharacterImage>(:final value) =>
+        await ref
+            .read(characterImageUploaderProvider)
+            .upload(
+              bytes: value.bytes,
+              ownerId: uid,
+              characterId: _id,
+              view: CharacterImageView.main,
+              contentType: value.contentType,
+            ),
+      Err<PreparedCharacterImage>(:final failure) => Result<String>.err(
+        failure,
+      ),
+    };
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      up.fold((f) => _error = f.message, (url) {
+        _imageUrl = url;
+        _history.add(AssetVersion(url: url, note: 'Uploaded'));
+      });
+    });
+  }
+
+  Future<void> _done() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final res = await ref
+        .read(characterVaultControllerProvider.notifier)
+        .saveFromEditor(
+          id: _id,
+          existing: _existing,
+          name: _name.text,
+          info: _info.text,
+          projectId: _projectId,
+          imageUrl: _imageUrl,
+          aiGenerated: _aiGenerated,
+        );
+    if (!mounted) return;
+    setState(() => _busy = false);
+    res.fold((f) => setState(() => _error = f.message), (_) {
+      if (context.canPop()) {
+        context.pop(_id);
+      } else {
+        context.go('/vault');
+      }
+    });
+  }
+
+  String? _tagError() {
+    final tag = (_existing?.tag.isNotEmpty ?? false)
+        ? _existing!.tag
+        : Tag.make(_name.text);
+    if (tag.isEmpty) return null;
+    return tagConflict(
+      tag: tag,
+      characters: ref.watch(charactersStreamProvider).valueOrNull ?? const [],
+      locations: ref.watch(locationsStreamProvider).valueOrNull ?? const [],
+      exceptId: _id,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final characters = ref.watch(charactersStreamProvider);
+    if (!_loaded && !_isNew) {
+      final found = characters.valueOrNull?.where((c) => c.id == _id);
+      if (found != null && found.isNotEmpty) {
+        _hydrate(found.first);
+        _loaded = true;
+      } else if (characters.hasValue) {
+        return const Scaffold(
+          body: Center(child: Text('Character not found.')),
+        );
+      } else {
+        return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      }
+    }
+    final projects = ref.watch(projectsStreamProvider).valueOrNull ?? const [];
+    final tag = (_existing?.tag.isNotEmpty ?? false)
+        ? _existing!.tag
+        : Tag.make(_name.text);
+    return Scaffold(
+      appBar: AppBar(
+        leading: BackButton(
+          onPressed: () =>
+              context.canPop() ? context.pop() : context.go('/vault'),
+        ),
+        title: Text(
+          _name.text.trim().isEmpty ? 'New character' : _name.text.trim(),
+        ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: FilledButton(
+              onPressed: _busy ? null : _done,
+              child: const Text('Done'),
+            ),
+          ),
+        ],
+      ),
+      body: AssetEditorView(
+        kindLabel: 'Character',
+        name: _name,
+        info: _info,
+        changePrompt: _change,
+        tag: tag,
+        tagError: _tagError(),
+        imageUrl: _imageUrl,
+        history: _history,
+        model: _model,
+        onModelChanged: (m) => setState(() => _model = m),
+        onGenerate: _generate,
+        onUpload: _upload,
+        onSelectVersion: (v) => setState(() => _imageUrl = v.url),
+        projectId: _projectId,
+        projects: [for (final p in projects) ScopeProject(p.id, p.title)],
+        onScopeChanged: (v) => setState(() => _projectId = v),
+        scopeLocked: !_isNew,
+        busy: _busy,
+        errorText: _error,
+      ),
+    );
+  }
+}

@@ -19,6 +19,9 @@ class ApiCharacterGenerationRepository
     String? imageModel,
     String? imageSize,
     String? projectId,
+    String kind = 'character',
+    String? baseImageUrl,
+    String? editInstruction,
   }) async {
     final res = await _api.postJson(
       'characters_generate',
@@ -28,6 +31,9 @@ class ApiCharacterGenerationRepository
         if (imageModel != null) 'imageModel': imageModel,
         if (imageSize != null) 'imageSize': imageSize,
         if (projectId != null) 'projectId': projectId,
+        if (kind != 'character') 'kind': kind,
+        if (baseImageUrl != null) 'baseImageUrl': baseImageUrl,
+        if (editInstruction != null) 'editInstruction': editInstruction,
       },
     );
 

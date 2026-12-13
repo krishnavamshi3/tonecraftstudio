@@ -10,6 +10,7 @@ import 'package:tonecraft_domain/tonecraft_domain.dart';
 import '../../../design_system/video/inline_video_player.dart';
 import '../../character_vault/presentation/character_providers.dart';
 import '../data/clip_downloader.dart';
+import '../../location_vault/presentation/places_section.dart';
 import 'cast_section.dart';
 import 'export_clips.dart';
 import 'project_options.dart';
@@ -131,6 +132,7 @@ class _Body extends ConsumerWidget {
             project: project,
             onChanged: () => ref.invalidate(projectProvider(project.id)),
           ),
+          PlacesSection(projectId: project.id),
         ];
       case 'scenes':
         children = [

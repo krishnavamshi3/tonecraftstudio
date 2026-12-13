@@ -1,6 +1,8 @@
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
+import '../../location_vault/data/location_wire.dart';
+
 import '../../../core/network/api_client.dart';
 import 'scene_dto.dart';
 
@@ -8,9 +10,10 @@ import 'scene_dto.dart';
 /// the Gemini key). Returns scene plans + director memory the caller persists.
 class ApiSceneRecommendationRepository
     implements SceneRecommendationRepository {
-  ApiSceneRecommendationRepository(this._api);
+  ApiSceneRecommendationRepository(this._api, [this._locations = noLocations]);
 
   final ApiClient _api;
+  final LocationSupplier _locations;
 
   @override
   Future<Result<SceneRecommendation>> recommend({
@@ -32,6 +35,7 @@ class ApiSceneRecommendationRepository
     final res = await _api.postJson(
       'recommend_scenes',
       body: {
+        'locations': locationsToWire(_locations()),
         'projectId': projectId,
         'productionFlow': productionFlow,
         'audio': {

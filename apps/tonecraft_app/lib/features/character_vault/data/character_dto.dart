@@ -12,6 +12,7 @@ class CharacterDto {
       ownerId: data['ownerId'] as String? ?? '',
       projectId: data['projectId'] as String?,
       name: data['name'] as String? ?? '',
+      tag: data['tag'] as String? ?? '',
       source: CharacterSource.fromWire(data['source'] as String?),
       styleDna: data['styleDna'] as String? ?? '',
       lipSyncStyle: data['lipSyncStyle'] as String? ?? '',
@@ -31,6 +32,7 @@ class CharacterDto {
       'ownerId': ownerUid,
       'projectId': c.projectId,
       'name': c.name,
+      'tag': c.handle,
       'source': c.source.wire,
       'styleDna': c.styleDna,
       'lipSyncStyle': c.lipSyncStyle,
@@ -47,6 +49,7 @@ class CharacterDto {
     return {
       'projectId': c.projectId,
       'name': c.name,
+      'tag': c.handle,
       // Role moved to the project (`castRoles`); drop it from legacy documents.
       'role': FieldValue.delete(),
       'styleDna': c.styleDna,

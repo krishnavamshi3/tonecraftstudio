@@ -1,14 +1,17 @@
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
+import '../../location_vault/data/location_wire.dart';
+
 import '../../../core/network/api_client.dart';
 
 /// Calls the server-side AI script generator (Function `generate_script`, which
 /// holds the Gemini key). Returns a draft the caller persists onto the project.
 class ApiScriptGenerationRepository implements ScriptGenerationRepository {
-  ApiScriptGenerationRepository(this._api);
+  ApiScriptGenerationRepository(this._api, [this._locations = noLocations]);
 
   final ApiClient _api;
+  final LocationSupplier _locations;
 
   @override
   Future<Result<GeneratedScript>> generate({
@@ -27,6 +30,7 @@ class ApiScriptGenerationRepository implements ScriptGenerationRepository {
     final res = await _api.postJson(
       'generate_script',
       body: {
+        'locations': locationsToWire(_locations()),
         'docType': docType,
         'project': {
           'title': title,
@@ -37,7 +41,12 @@ class ApiScriptGenerationRepository implements ScriptGenerationRepository {
         },
         'characters': [
           for (final c in cast)
-            {'name': c.name, 'role': c.role, 'styleDna': c.styleDna},
+            {
+              'name': c.name,
+              'tag': c.tag,
+              'role': c.role,
+              'styleDna': c.styleDna,
+            },
         ],
         if (agentModel != null) 'agentModel': agentModel,
         if (userNotes != null) 'userNotes': userNotes,

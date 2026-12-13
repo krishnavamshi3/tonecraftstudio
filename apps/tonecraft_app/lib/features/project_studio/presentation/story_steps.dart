@@ -124,6 +124,7 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
                 name: c.name,
                 role: widget.project.castRoles[c.id]?.wire ?? 'Character',
                 styleDna: c.styleDna,
+                tag: c.handle,
               ),
           ],
         );

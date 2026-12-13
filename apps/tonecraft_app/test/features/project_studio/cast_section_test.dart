@@ -137,20 +137,17 @@ void main() {
     expect(find.text('Only Here'), findsNothing);
   });
 
-  testWidgets('"Save to global" promotes a project-only character', (
+  testWidgets('project-only characters have no per-project promote action', (
     tester,
   ) async {
-    _chars.updated.clear();
     await _pump(
       tester,
       _project(cast: const ['p']),
       characters: [_char('p', 'Mina', projectId: 'proj_1')],
     );
     expect(find.text('This project only'), findsOneWidget);
-    await tester.tap(find.byTooltip('Save to global'));
-    await tester.pumpAndSettle();
-    expect(_chars.updated.single.id, 'p');
-    expect(_chars.updated.single.projectId, isNull);
+    // Promotion lives on Global Characters → Move from project.
+    expect(find.byTooltip('Save to global'), findsNothing);
   });
 
   testWidgets('removing a project-only character deletes it', (tester) async {

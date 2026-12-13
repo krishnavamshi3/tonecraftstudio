@@ -1,6 +1,8 @@
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
+import '../../location_vault/data/location_wire.dart';
+
 import '../../../core/network/api_client.dart';
 
 /// Calls the server-side `generate_scene` Function (holds the Gemini key).
@@ -8,9 +10,10 @@ import '../../../core/network/api_client.dart';
 /// interaction id when continuing. Returns the stored clip URL + interaction
 /// id the caller persists onto the scene.
 class ApiVideoGenerationRepository implements VideoGenerationRepository {
-  ApiVideoGenerationRepository(this._api);
+  ApiVideoGenerationRepository(this._api, [this._locations = noLocations]);
 
   final ApiClient _api;
+  final LocationSupplier _locations;
 
   @override
   Future<Result<GeneratedSceneVideo>> generate({
@@ -29,6 +32,7 @@ class ApiVideoGenerationRepository implements VideoGenerationRepository {
     final res = await _api.postJson(
       'generate_scene',
       body: {
+        'locations': locationsToWire(_locations()),
         'scene': _sceneBody(scene),
         if (previousScene != null) 'previousScene': _sceneBody(previousScene),
         'aspectRatio': aspectRatio,

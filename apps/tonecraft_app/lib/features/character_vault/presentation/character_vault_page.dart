@@ -2,12 +2,15 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
 import '../../../design_system/app_shell.dart';
 import '../../../design_system/confirm_dialog.dart';
+import 'character_editor_page.dart';
 import 'character_providers.dart';
+import 'move_to_global_page.dart';
 
 /// The Character Vault: reusable cast with consistent style DNA. Phase 1 covers
 /// list / create-from-description / delete; AI generation + editing build on this.
@@ -24,8 +27,17 @@ class CharacterVaultPage extends ConsumerWidget {
     return AppShell(
       title: 'Global Characters',
       currentPath: routePath,
+      actions: [
+        TextButton.icon(
+          onPressed: () => context.push(MoveToGlobalPage.routePath),
+          icon: const Icon(Icons.drive_file_move_outline),
+          label: const Text('Move from project'),
+        ),
+      ],
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openCreateSheet(context, ref),
+        onPressed: () => context.push(
+          CharacterEditorPage.pathFor(CharacterEditorPage.newId),
+        ),
         icon: const Icon(Icons.add),
         label: const Text('New character'),
       ),
@@ -54,17 +66,6 @@ class CharacterVaultPage extends ConsumerWidget {
           );
         },
       ),
-    );
-  }
-
-  Future<void> _openCreateSheet(BuildContext context, WidgetRef ref) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      // Center + cap the sheet on tablet/web instead of a full-width strip.
-      constraints: const BoxConstraints(maxWidth: 640),
-      builder: (_) => const CreateCharacterSheet(),
     );
   }
 }
@@ -119,7 +120,8 @@ class _CharacterCard extends ConsumerWidget {
             ),
             IconButton(
               tooltip: 'Edit',
-              onPressed: () => _openEditSheet(context),
+              onPressed: () =>
+                  context.push(CharacterEditorPage.pathFor(character.id)),
               icon: const Icon(Icons.edit_outlined),
             ),
             IconButton(
@@ -130,16 +132,6 @@ class _CharacterCard extends ConsumerWidget {
           ],
         ),
       ),
-    );
-  }
-
-  Future<void> _openEditSheet(BuildContext context) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      constraints: const BoxConstraints(maxWidth: 640),
-      builder: (_) => _EditCharacterSheet(character: character),
     );
   }
 
@@ -243,7 +235,10 @@ class _CreateCharacterSheetState extends ConsumerState<CreateCharacterSheet> {
           _MainImagePicker(
             bytes: _mainBytes,
             onPick: () async {
-              final p = await _pickImage(context, CharacterImageView.main);
+              final p = await pickCharacterImage(
+                context,
+                CharacterImageView.main,
+              );
               if (p != null) {
                 setState(() {
                   _mainBytes = p.bytes;
@@ -419,8 +414,8 @@ class _EditCharacterSheetState extends ConsumerState<_EditCharacterSheet> {
 }
 
 /// Result of picking an image from disk.
-class _PickedImage {
-  const _PickedImage(this.bytes);
+class PickedImage {
+  const PickedImage(this.bytes);
   final Uint8List bytes;
 }
 
@@ -430,7 +425,7 @@ const _imageRulesHint =
     '${CharacterImagePolicy.minShortSide} px · shrunk to '
     '${CharacterImagePolicy.maxLongSide} px / 5 MB if larger';
 
-Future<_PickedImage?> _pickImage(
+Future<PickedImage?> pickCharacterImage(
   BuildContext context,
   CharacterImageView view,
 ) async {
@@ -498,7 +493,7 @@ Future<_PickedImage?> _pickImage(
     );
     return null;
   }
-  return _PickedImage(bytes);
+  return PickedImage(bytes);
 }
 
 /// Optional main-image chooser used by the create sheet.
@@ -582,7 +577,7 @@ class _ImageGalleryState extends ConsumerState<_ImageGallery> {
   }
 
   Future<void> _upload(Character c, CharacterImageView view) async {
-    final picked = await _pickImage(context, view);
+    final picked = await pickCharacterImage(context, view);
     if (picked == null || !mounted) return;
     setState(() => _busyView = view);
     final result = await ref

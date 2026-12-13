@@ -11,6 +11,9 @@ import 'package:tonecraft_domain/tonecraft_domain.dart';
 import '../../../core/di/core_providers.dart';
 import '../../auth/presentation/auth_providers.dart';
 import 'project_steps.dart' show isStoryFlow;
+import '../../character_vault/presentation/character_providers.dart'
+    show charactersStreamProvider;
+import '../../location_vault/presentation/location_providers.dart';
 import '../data/api_assembly_repository.dart';
 import '../data/api_audio_generation_repository.dart';
 import '../data/api_audio_probe_repository.dart';
@@ -36,7 +39,10 @@ final projectRepositoryProvider = Provider<ProjectRepository>((ref) {
 
 final scriptGenerationRepositoryProvider = Provider<ScriptGenerationRepository>(
   (ref) {
-    return ApiScriptGenerationRepository(ref.watch(apiClientProvider));
+    return ApiScriptGenerationRepository(
+      ref.watch(apiClientProvider),
+      ref.watch(locationSupplierProvider),
+    );
   },
 );
 
@@ -76,25 +82,37 @@ final sceneRepositoryProvider = Provider<SceneRepository>((ref) {
 
 final sceneRecommendationRepositoryProvider =
     Provider<SceneRecommendationRepository>((ref) {
-      return ApiSceneRecommendationRepository(ref.watch(apiClientProvider));
+      return ApiSceneRecommendationRepository(
+        ref.watch(apiClientProvider),
+        ref.watch(locationSupplierProvider),
+      );
     });
 
 final sceneDirectionRepositoryProvider = Provider<SceneDirectionRepository>((
   ref,
 ) {
-  return ApiSceneDirectionRepository(ref.watch(apiClientProvider));
+  return ApiSceneDirectionRepository(
+    ref.watch(apiClientProvider),
+    ref.watch(locationSupplierProvider),
+  );
 });
 
 final frameGenerationRepositoryProvider = Provider<FrameGenerationRepository>((
   ref,
 ) {
-  return ApiFrameGenerationRepository(ref.watch(apiClientProvider));
+  return ApiFrameGenerationRepository(
+    ref.watch(apiClientProvider),
+    ref.watch(locationSupplierProvider),
+  );
 });
 
 final videoGenerationRepositoryProvider = Provider<VideoGenerationRepository>((
   ref,
 ) {
-  return ApiVideoGenerationRepository(ref.watch(apiClientProvider));
+  return ApiVideoGenerationRepository(
+    ref.watch(apiClientProvider),
+    ref.watch(locationSupplierProvider),
+  );
 });
 
 final assemblyRepositoryProvider = Provider<AssemblyRepository>((ref) {
@@ -375,7 +393,13 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         .validate(
           kind: FormatKind.script,
           text: text,
-          characters: [for (final c in cast) c.name],
+          // Names AND '@Tags' both resolve (server normalizes the '@').
+          characters: [
+            for (final c in cast) ...[c.name, c.handle],
+          ],
+          locations: [
+            for (final l in ref.read(locationSupplierProvider)()) l.tag,
+          ],
         );
   }
 
@@ -569,6 +593,14 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     };
   }
 
+  /// Block generation while any '@Tag' in [texts] is not a known character or
+  /// location (see [unresolvedTagFailure]).
+  Failure? _unknownTags(Iterable<String> texts) => unresolvedTagFailure(
+    texts,
+    characters: ref.read(charactersStreamProvider),
+    locations: ref.read(locationsStreamProvider),
+  );
+
   /// Ask the AI director to plan the scene timeline from the project's audio +
   /// script, persist the scenes to the subcollection, and update `sceneCount`.
   /// Director memory persistence (project.agentMemory) is a later refinement.
@@ -583,6 +615,8 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         ValidationFailure('Add audio before recommending scenes.'),
       );
     }
+    final unknown = _unknownTags([project.scriptText ?? '']);
+    if (unknown != null) return Result.err(unknown);
     return _withState(() async {
       final recommended = await _sceneRec.recommend(
         projectId: project.id,
@@ -683,6 +717,12 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         ),
       );
     }
+    final unknown = _unknownTags([
+      project.scriptText ?? '',
+      for (final s in scenes) s.visualPrompt,
+      customInstruction,
+    ]);
+    if (unknown != null) return Result.err(unknown);
     return _withState(() async {
       final directed = await _sceneDirection.direct(
         projectId: project.id,
