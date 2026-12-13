@@ -76,7 +76,7 @@ def test_fresh_shot_defaults_720p_and_bills_per_sec():
     assert result.value.extended_from_previous is False
     assert len(storage.saved) == 1
     assert video.last_request is not None
-    assert "CHARACTER PROMINENCE" in video.last_request.prompt
+    assert "Director Notes" not in video.last_request.prompt  # none given
     # Fresh shot is conditioned on the starting keyframe only — no character sheets.
     assert video.last_request is not None
     assert len(video.last_request.reference_media) == 1

@@ -1,18 +1,20 @@
 """Generate a per-scene video clip (gemini-omni) with lip-sync performance
 direction. Ported from legacy POST /api/projects/:id/generate-scene.
 
-**Hard reference policy (frames only, never character sheets):**
+**Hard reference policy (at most two images + text, never character sheets):**
 * Character sheets are used ONLY to generate the starting frames. They are never
   sent to the video model.
 * A clip requires the scene's approved **final starting frame**. Without it the
   request is refused (``ValidationFailure``) before any budget/rate/billing step —
   the creator must build and approve the frame first.
-* An extending scene (``extend_previous_scene``) is conditioned on the previous
-  clip's **last frame** (extracted with ffmpeg on the Cloud Run render image, via
-  ``VideoFrameExtractorPort``) followed by this scene's starting frame, so it
-  begins exactly where the previous shot ended. If that last frame cannot be
-  obtained the request is refused with "generate the previous scene first".
-  Native ``previous_interaction_id`` chaining is no longer sent.
+* Image 2 (extending scenes): the previous clip's **last frame** (ffmpeg on the
+  Cloud Run render image, via ``VideoFrameExtractorPort``), when obtainable.
+* Native chaining: when the previous shot's ``previous_interaction_id`` is known
+  it is sent too, so the model extends that shot natively. An extending scene
+  needs at least one of the two continuity sources, else it is refused with
+  "generate the previous scene first".
+* Text: animation prompt + director notes (+ camera, performance); the scene
+  action is used when there is no animation prompt.
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from ...domain.entities.authenticated_user import AuthenticatedUser
 from ...domain.entities.ledger import LedgerEntry
 from ...domain.entities.media import FetchedMedia
 from ...domain.failures import ProviderFailure, ValidationFailure
-from ...domain.locations import LocationRef, find_location
+from ...domain.locations import LocationRef
 from ...domain.motion import ANIMATION_RULES, camera_or_default
 from ...domain.ports import (
     LedgerPort,
@@ -33,7 +35,6 @@ from ...domain.ports import (
     VideoGenerationRequest,
     VideoStoragePort,
 )
-from ...domain.prominence import VIDEO_PROMINENCE
 from ...domain.result import Err, Ok, Result
 from ...domain.tags import make_tag
 from ...infrastructure.ai.models import (
@@ -222,12 +223,16 @@ def build_scene_prompt(
     perf: str,
     duration: int,
 ) -> str:
+    """Text for the clip: art style, the reference-image roles, the animation
+    prompt (scene action when there is none), director notes, performance, camera.
+    Deliberately lean — the frames carry the look, so no world bible, location or
+    prominence blocks."""
     style = request.visual_style or _DEFAULT_STYLE
     if mode == "extension":
         head = (
             f"SEAMLESS CONTINUOUS VIDEO EXTENSION ({duration} seconds) continuing "
-            "directly from the exact last frame, lighting, character positions, and "
-            f"momentum of the previous scene without any jump cut. Art Style: {style}."
+            "directly from the previous scene without any jump cut. "
+            f"Art Style: {style}."
         )
     else:
         head = (
@@ -235,27 +240,15 @@ def build_scene_prompt(
             f"Art Style: {style}."
         )
     lines = [head]
-    if request.world_bible:
-        lines.append(f"World Bible Continuity: {request.world_bible[:350]}")
     if ref_notes:
-        lines.append("Strict Visual References:\n" + "\n".join(ref_notes))
-    loc = find_location(request.locations, request.location_tag or "", request.visual_prompt)
-    if loc is not None:
-        lines.append(
-            f"Location ({loc.handle}, {loc.name}): {loc.description[:300]} Keep this "
-            "place's layout, palette and props consistent."
-        )
-    lines.append(VIDEO_PROMINENCE)
-    lines.append(f"Scene Action: {request.visual_prompt}")
+        lines.append("Reference Images:\n" + "\n".join(ref_notes))
+    anim = request.animation_prompt.strip()
+    if anim:
+        lines.append("Animation (what moves, beat by beat):\n" + anim + "\n" + ANIMATION_RULES)
+    else:
+        lines.append(f"Scene Action: {request.visual_prompt}")
     if request.ideation_notes.strip():
-        lines.append(f"Creator Direction Notes: {request.ideation_notes.strip()}")
-    if request.animation_prompt.strip():
-        lines.append(
-            "Animation (what moves, beat by beat):\n"
-            + request.animation_prompt.strip()
-            + "\n"
-            + ANIMATION_RULES
-        )
+        lines.append(f"Director Notes: {request.ideation_notes.strip()}")
     lines.append(f"Character Performance & Vocals: {perf}")
     lines.append(
         f"Camera Direction: {camera_or_default(request.camera_motion)}. "
@@ -314,11 +307,16 @@ class GenerateSceneUseCase:
                 )
             )
 
-        # Extension: continuity comes from the previous clip's last frame.
+        # Extension continuity: native chaining id and/or the previous last frame.
+        prev_id = (
+            request.prev_interaction_id_9x16
+            if request.aspect_ratio == "9:16"
+            else request.prev_interaction_id_16x9
+        )
         continuation_frame: FetchedMedia | None = None
         if is_extension:
             continuation_frame = self._extension_fallback_frame(request)
-            if continuation_frame is None:
+            if continuation_frame is None and not prev_id:
                 return Err(
                     ValidationFailure(
                         f"Scene {request.scene_index} extends the previous scene — "
@@ -380,6 +378,7 @@ class GenerateSceneUseCase:
                     duration_sec=duration,
                     resolution=resolution,
                     reference_media=tuple(refs),
+                    previous_interaction_id=prev_id if is_extension else None,
                 )
             )
         except Exception:  # noqa: BLE001 - map provider error to domain failure
