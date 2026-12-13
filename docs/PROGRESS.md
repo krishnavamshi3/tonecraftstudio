@@ -5,7 +5,7 @@
 > file when it completes work** (check items, update the capability matrix, append to the changelog, bump
 > "Last updated" + "Current focus"). Keep it accurate over pretty.
 
-- **Last updated:** 2026-12-13 (cast suggestion + Ideate/Manual script step)
+- **Last updated:** 2026-12-13 (scene tiles, delete generated content, group characters, per-scene + project model switching)
 - **Branch:** `feat/flutter-clean-architecture-migration`
 - **Current phase:** **Migration COMPLETE** — Phases A–G of the
   [EXECUTION_PLAN](./EXECUTION_PLAN.md) sequence have all landed on `main` (PR #1 migration umbrella,
@@ -258,6 +258,8 @@ Cross‑cutting:
 ---
 
 ## Changelog (newest first)
+
+- 2026-12-13 — Scene references, deletion, groups, models: (1) `sceneCastFor` resolves a shared `@handle` to the cast/project character (was first match) and each scene card shows tiles for every character + location sent to the model. (2) Delete generated frames/clips per scene or all (`Scene.copyWith` clear flags). (3) Group characters: editor picks Global/project members, server `kind:'group'` (≤5 refs), `Character.memberCharacterIds` (rules + test, immutable); `scenesFromScript` swaps members for a group when a scene has >4 characters. (4) Frame errors: Gemini SDK errors mapped to plain reasons (429/5xx/400/auth), rate limits not retried. (5) Models: per-scene image/video pickers (saved in shared_preferences, keyed project+scene) + project-wide defaults in Edit project + `adviseSceneModels` recommender from Gemini limits (Omni: ≤6 refs, ≤2 characters get identity refs; frames ≤4 characters). Video model is **only** `gemini-omni-1.2-flash` (preview id removed; Veo 3.1 is shut down). Open: re-verify 1.2 live (404'd on 2026-12-11).
 - **2026-12-12 (40)** — **Phase G (deferred niceties) DONE — final phase.** Two web-safe slices.
   **(1) In-app video player.** Added `video_player` + `chewie` (`video_player_web` resolved, so it runs on
   web too). New `InlineVideoPlayer` (`apps/tonecraft_app/lib/design_system/video/`) is a lazy tap-to-play

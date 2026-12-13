@@ -254,3 +254,14 @@ def test_every_tagged_location_image_is_sent_not_just_one():
     assert image.last_request is not None
     # No characters here, so the two places are the only references.
     assert len(image.last_request.reference_images) == 2
+
+
+def test_sdk_rate_limit_error_is_reported_plainly_and_not_retried():
+    from tonecraft.infrastructure.ai.gemini.image_adapter import _api_error_reason
+
+    class _Quota(Exception):
+        code = 429
+
+    assert "rate-limited" in _api_error_reason(_Quota("RESOURCE_EXHAUSTED"))
+    assert "busy" in _api_error_reason(type("E", (Exception,), {"code": 503})("x"))
+    assert "ValueError" in _api_error_reason(ValueError("boom"))

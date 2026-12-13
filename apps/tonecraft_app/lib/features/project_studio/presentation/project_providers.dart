@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
@@ -902,6 +903,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     Scene? previousScene,
     List<Character> characters = const [],
     String? repromptInstruction,
+    String? imageModel,
   }) {
     return _withState(
       () => _frameCore(
@@ -911,6 +913,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         previousScene: previousScene,
         characters: characters,
         repromptInstruction: repromptInstruction,
+        imageModel: imageModel,
       ),
     );
   }
@@ -930,6 +933,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     Scene? previousScene,
     List<Character> characters = const [],
     String? repromptInstruction,
+    String? imageModel,
   }) async {
     _setRun(scene.id, FrameRun(FrameRunStatus.running, tier: tier));
     final res = await _frameCoreInner(
@@ -939,6 +943,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       previousScene: previousScene,
       characters: characters,
       repromptInstruction: repromptInstruction,
+      imageModel: imageModel,
     );
     _setRun(scene.id, switch (res) {
       Ok<Scene>() => FrameRun(FrameRunStatus.done, tier: tier),
@@ -958,6 +963,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     Scene? previousScene,
     List<Character> characters = const [],
     String? repromptInstruction,
+    String? imageModel,
   }) async {
     // Refuse before spending credits: a tag that is neither a character nor a
     // place (project or global) would give a wrong image.
@@ -991,6 +997,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         ),
       );
     }
+    await ref.read(sceneImageModelProvider(sceneKey(scene)).notifier).ready;
     final res = await _frameGen.generate(
       tier: tier,
       scene: scene,
@@ -1002,7 +1009,13 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       previousScene: previousScene,
       characters: characters,
       castRoles: project.castRoles,
-      imageModel: project.deliverables.imageModel,
+      imageModel:
+          imageModel ??
+          knownModel(
+            ref.read(sceneImageModelProvider(sceneKey(scene))),
+            kImageModelOptions,
+          ) ??
+          project.deliverables.imageModel,
       imageSize: project.deliverables.imageSize,
       repromptInstruction: repromptInstruction,
       useCurrentFrameAsBase: reprompting,
@@ -1134,6 +1147,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     required String aspectRatio,
     Scene? previousScene,
     List<Character> characters = const [],
+    String? videoModel,
   }) async {
     final tall = aspectRatio == '9:16';
     final unknown = _unknownTags([
@@ -1149,6 +1163,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       );
     }
     return _withState(() async {
+      await ref.read(sceneVideoModelProvider(sceneKey(scene)).notifier).ready;
       final res = await _videoGen.generate(
         scene: scene,
         aspectRatio: aspectRatio,
@@ -1159,7 +1174,13 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         previousScene: previousScene,
         characters: characters,
         castRoles: project.castRoles,
-        videoModel: project.deliverables.videoModel,
+        videoModel:
+            videoModel ??
+            knownModel(
+              ref.read(sceneVideoModelProvider(sceneKey(scene))),
+              kVideoModelOptions,
+            ) ??
+            project.deliverables.videoModel,
         resolution: project.deliverables.resolution.wire,
       );
       if (res case Err<GeneratedSceneVideo>(:final failure)) {
@@ -1446,3 +1467,52 @@ final projectStudioControllerProvider =
     AutoDisposeAsyncNotifierProvider<ProjectStudioController, void>(
       ProjectStudioController.new,
     );
+
+/// Key a scene's saved settings by project + scene (scene ids like `scene_1`
+/// repeat across projects).
+String sceneKey(Scene s) => '${s.projectId}/${s.id}';
+
+/// One scene's chosen model, remembered on this device (shared preferences).
+/// `null` = use the project's default. [ready] completes once the saved value
+/// has been read, so generation never races the load.
+class SceneModelChoice extends StateNotifier<String?> {
+  SceneModelChoice(this._key) : super(null) {
+    ready = _load();
+  }
+
+  final String _key;
+  late final Future<void> ready;
+
+  Future<void> _load() async {
+    try {
+      final saved = (await SharedPreferences.getInstance()).getString(_key);
+      if (mounted && state == null && saved != null) state = saved;
+    } on Object {
+      // Preferences unavailable (e.g. tests) — the choice just isn't restored.
+    }
+  }
+
+  Future<void> choose(String? id) async {
+    state = id;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      id == null ? await prefs.remove(_key) : await prefs.setString(_key, id);
+    } on Object {
+      // Not persisted; still applies for this session.
+    }
+  }
+}
+
+/// The model picked for one scene's frames / clips (key: [sceneKey]).
+final sceneImageModelProvider =
+    StateNotifierProvider.family<SceneModelChoice, String?, String>(
+      (ref, key) => SceneModelChoice('scene_image_model/$key'),
+    );
+final sceneVideoModelProvider =
+    StateNotifierProvider.family<SceneModelChoice, String?, String>(
+      (ref, key) => SceneModelChoice('scene_video_model/$key'),
+    );
+
+/// [id] if it is a model we still offer, else null (a saved id may be stale).
+String? knownModel(String? id, List<ModelOption> options) =>
+    options.any((o) => o.id == id) ? id : null;

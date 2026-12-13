@@ -21,6 +21,7 @@ import 'project_options.dart';
 import 'project_overview.dart';
 import 'project_providers.dart';
 import 'project_steps.dart';
+import 'scene_models.dart';
 import 'scene_references.dart';
 import 'song_steps.dart';
 import 'story_steps.dart';
@@ -1053,6 +1054,11 @@ class _SceneTile extends ConsumerWidget {
             const SizedBox(height: 6),
             _SceneLocationPicker(project: project, scene: scene),
             SceneReferences(scene: scene, project: project),
+            SceneModelPicker(
+              scene: scene,
+              project: project,
+              previousScene: previousScene,
+            ),
             _FrameRunBanner(
               sceneId: scene.id,
               onRetry: busy ? null : (tier) => _frame(context, ref, tier),
@@ -2207,6 +2213,8 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
   late String _targetAge;
   late ProjectType _type;
   late FrameTarget _frames;
+  late String _imageModel;
+  late String _videoModel;
   late final TextEditingController _budget;
   bool _saving = false;
   String? _error;
@@ -2221,6 +2229,8 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
     _targetAge = p.targetAge;
     _type = p.projectType ?? ProjectType.rhyme;
     _frames = FrameTarget.fromDeliverables(p.deliverables);
+    _imageModel = p.deliverables.imageModel;
+    _videoModel = p.deliverables.videoModel;
     _budget = TextEditingController(
       text: p.creditBudget != null && p.creditBudget! > 0
           ? p.creditBudget!.toStringAsFixed(0)
@@ -2262,7 +2272,9 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
       visualStyle: _visualStyle,
       targetAge: _targetAge,
       projectType: _type,
-      deliverables: _frames.applyTo(widget.project.deliverables),
+      deliverables: _frames
+          .applyTo(widget.project.deliverables)
+          .copyWith(imageModel: _imageModel, videoModel: _videoModel),
       creditBudget: budget ?? 0,
       updatedAt: DateTime.now(),
     );
@@ -2280,6 +2292,37 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
           _error = failure.message;
         });
     }
+  }
+
+  Widget _projectModelDropdown({
+    required Key key,
+    required String label,
+    required String value,
+    required List<ModelOption> options,
+    required ValueChanged<String> onChanged,
+  }) {
+    // A stored id we no longer offer is shown as-is, never silently rewritten.
+    final known = options.any((o) => o.id == value);
+    return DropdownButtonFormField<String>(
+      key: key,
+      initialValue: value,
+      isExpanded: true,
+      decoration: InputDecoration(labelText: label),
+      items: [
+        if (!known) DropdownMenuItem(value: value, child: Text(value)),
+        for (final o in options)
+          DropdownMenuItem(
+            value: o.id,
+            child: Text(
+              '${o.label} · ${o.note}',
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ],
+      onChanged: (v) {
+        if (v != null) onChanged(v);
+      },
+    );
   }
 
   @override
@@ -2329,6 +2372,28 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
                 locked: _type.isShort,
                 value: _frames,
                 onChanged: (v) => setState(() => _frames = v),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Models for the whole project — each scene can still override '
+                'them.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              _projectModelDropdown(
+                key: const ValueKey('project-image-model'),
+                label: 'Image model (all scenes)',
+                value: _imageModel,
+                options: kImageModelOptions,
+                onChanged: (v) => setState(() => _imageModel = v),
+              ),
+              const SizedBox(height: 12),
+              _projectModelDropdown(
+                key: const ValueKey('project-video-model'),
+                label: 'Video model (all scenes)',
+                value: _videoModel,
+                options: kVideoModelOptions,
+                onChanged: (v) => setState(() => _videoModel = v),
               ),
               const SizedBox(height: 12),
               TextField(

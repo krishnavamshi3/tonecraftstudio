@@ -19,7 +19,7 @@ DEFAULT_TRANSCRIPTION_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_PLANNER_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_DRAFT_IMAGE_MODEL = "gemini-3.1-flash-lite-image"
 DEFAULT_IMAGE_MODEL = "gemini-3.1-flash-lite-image"
-DEFAULT_VIDEO_MODEL = "gemini-omni-flash-preview"
+DEFAULT_VIDEO_MODEL = "gemini-omni-1.2-flash"
 
 
 def default_models() -> StudioModels:
@@ -189,6 +189,8 @@ def normalize_voice(name: str | None) -> str:
 _VIDEO_CREDITS_PER_SEC = {"360p": 2, "720p": 4, "1080p": 7, "4k": 12}
 _VIDEO_RESOLUTIONS = set(_VIDEO_CREDITS_PER_SEC.keys())
 DEFAULT_VIDEO_RESOLUTION = "720p"
+# The only video model: Gemini Omni 1.2 Flash (stable per the Gemini docs). The
+# preview id is shut down and intentionally not accepted anywhere.
 _VIDEO_MODELS = {DEFAULT_VIDEO_MODEL}
 
 
@@ -240,8 +242,8 @@ def is_valid_video_resolution(resolution: str | None) -> bool:
 # selection math can never drift (a test asserts the equality).
 #
 # ids are the live-verified Phase-C ids (see docs/reference/api-verification.md):
-# the video model is `gemini-omni-flash-preview` (the legacy `gemini-omni-1.2-
-# flash` 404s), image/agent ids are unchanged. Credits mirror the legacy catalog.
+# the video model is `gemini-omni-1.2-flash` (stable per the Gemini docs); image/agent
+# ids are unchanged. Credits mirror the legacy catalog.
 # =============================================================================
 
 

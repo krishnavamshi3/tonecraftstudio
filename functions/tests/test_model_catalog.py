@@ -65,8 +65,7 @@ def test_image_catalog_credits_match_selection_math():
 
 
 def test_video_profiles_use_live_id_and_match_credits():
-    # Phase C: the real omni id is gemini-omni-flash-preview (legacy 1.2-flash 404s).
-    assert DEFAULT_VIDEO_MODEL == "gemini-omni-flash-preview"
+    assert DEFAULT_VIDEO_MODEL == "gemini-omni-1.2-flash"
     for profile in VIDEO_MODEL_PROFILES:
         assert profile.model_id == DEFAULT_VIDEO_MODEL
         assert profile.credits_per_sec == video_credits_per_sec(profile.resolution)
@@ -88,10 +87,12 @@ def test_accessors_resolve_known_ids():
 
 def test_validators():
     assert is_valid_image_model("gemini-3-pro-image")
-    assert not is_valid_image_model("gemini-omni-flash-preview")
+    assert not is_valid_image_model("gemini-omni-1.2-flash")
     assert is_valid_image_resolution("4K") and not is_valid_image_resolution("8K")
     assert is_valid_video_model(DEFAULT_VIDEO_MODEL)
-    assert not is_valid_video_model("gemini-omni-1.2-flash")  # legacy id is gone
+    assert is_valid_video_model("gemini-omni-1.2-flash")
+    assert not is_valid_video_model("gemini-omni-flash-preview")  # shut down
+    assert not is_valid_video_model("gemini-omni-1.0-flash")
     assert is_valid_video_resolution("1080p") and not is_valid_video_resolution("2160p")
 
 
@@ -102,5 +103,5 @@ def test_to_contract_is_camelcase():
     assert image["creditsBySize"] == {"1K": 6, "2K": 9, "4K": 12}
     assert image["supportsTransparentCutouts"] is True
     video = get_video_model_profile("720p").to_contract()
-    assert video["modelId"] == "gemini-omni-flash-preview"
+    assert video["modelId"] == "gemini-omni-1.2-flash"
     assert video["creditsPerSec"] == 4

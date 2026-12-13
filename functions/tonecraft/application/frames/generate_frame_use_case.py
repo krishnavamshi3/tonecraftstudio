@@ -5,6 +5,7 @@ Ported from legacy POST /api/projects/:id/generate-frame."""
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 
 from ...domain.character_images import usable_reference
@@ -203,6 +204,8 @@ def build_frame_prompt(
     )
     return "\n\n".join(lines)
 
+_RETRY_DELAY_SEC = 2.0
+
 
 class GenerateFrameUseCase:
     def __init__(
@@ -227,9 +230,12 @@ class GenerateFrameUseCase:
         try:
             return self._image.generate(req)
         except ImageGenerationError as exc:
-            if "safety filter" in exc.reason:
+            # Final: a safety refusal, or a rate limit/quota (an instant retry
+            # only burns more of it).
+            if "safety filter" in exc.reason or "rate-limited" in exc.reason:
                 raise
             _log.info("retrying frame once: %s", exc.reason)
+            time.sleep(_RETRY_DELAY_SEC)
             return self._image.generate(req)
 
     def execute(
@@ -281,7 +287,9 @@ class GenerateFrameUseCase:
         except Exception:  # noqa: BLE001 - map provider error to domain failure
             _log.exception("frame generation failed")
             return Err(
-                ProviderFailure("Image model did not return a starting frame.")
+                ProviderFailure(
+                    "Frame generation failed unexpectedly (see the function logs)."
+                )
             )
 
         url = self._storage.save_image(
