@@ -22,6 +22,7 @@ class Scene extends Equatable {
     required this.shortReason,
     required this.includeInShort,
     this.ideationNotes = '',
+    this.animationPrompt = '',
     this.singingCharacterId,
     this.locationTag,
     this.extendPreviousScene = false,
@@ -51,6 +52,10 @@ class Scene extends Equatable {
   final int durationSec;
   final String lyrics;
   final String ideationNotes;
+
+  /// What moves in the clip, beat by beat (timed actions, who speaks, camera).
+  /// Sent to the video model; see `buildAnimationPrompt`.
+  final String animationPrompt;
   final String sectionType;
   final List<String> characterIds;
   final String? singingCharacterId;
@@ -89,6 +94,7 @@ class Scene extends Equatable {
     String? lyrics,
     String? visualPrompt,
     String? cameraMotion,
+    String? animationPrompt,
     List<String>? characterIds,
     String? ownerId,
     String? locationTag,
@@ -123,6 +129,7 @@ class Scene extends Equatable {
       durationSec: durationSec,
       lyrics: lyrics ?? this.lyrics,
       ideationNotes: ideationNotes,
+      animationPrompt: animationPrompt ?? this.animationPrompt,
       sectionType: sectionType,
       characterIds: characterIds ?? this.characterIds,
       singingCharacterId: singingCharacterId,
@@ -183,6 +190,7 @@ class Scene extends Equatable {
     lipSyncIntensity,
     visualPrompt,
     cameraMotion,
+    animationPrompt,
     draftFrameUrl,
     draftFrameStatus,
     finalFrameUrl,

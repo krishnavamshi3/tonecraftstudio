@@ -59,6 +59,7 @@ class SceneModelAdvice {
     required this.videoModelId,
     required this.videoReason,
     this.warnings = const [],
+    this.suggestGroup = false,
   });
 
   final String imageModelId;
@@ -68,6 +69,10 @@ class SceneModelAdvice {
 
   /// Things that will degrade the result whichever model is used.
   final List<String> warnings;
+
+  /// True when folding the scene's characters into one group would fix the
+  /// warnings (more characters than the models can hold individually).
+  final bool suggestGroup;
 }
 
 /// Limits from the Gemini API docs, kept here so advice and warnings agree.
@@ -116,8 +121,9 @@ SceneModelAdvice adviseSceneModels(SceneInputs s) {
   if (n > kOmniMaxCharacterRefs) {
     warnings.add(
       'The video model takes identity references for at most '
-      '$kOmniMaxCharacterRefs characters (up to 3 images each, 6 in total). '
-      'Use a group character so all $n stay consistent.',
+      '$kOmniMaxCharacterRefs characters (up to 3 images each, 6 in total); '
+      'this scene has $n. '
+      '${s.groups > 0 ? 'Fold the single characters into a group too, or drop one.' : 'Use a group character so they all stay consistent.'}',
     );
   }
   if (s.extendsPrevious && s.durationSec > kOmniMaxExtensionSec) {
@@ -136,5 +142,6 @@ SceneModelAdvice adviseSceneModels(SceneInputs s) {
     videoModelId: video,
     videoReason: videoWhy,
     warnings: warnings,
+    suggestGroup: n > kOmniMaxCharacterRefs && n >= 2,
   );
 }

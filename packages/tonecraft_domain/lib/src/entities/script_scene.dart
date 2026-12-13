@@ -1,4 +1,5 @@
 import 'scene.dart';
+import 'scene_motion.dart';
 
 /// One spoken line of a ToneCraft script scene (`Name: "text"`).
 class ScriptDialogue {
@@ -188,7 +189,24 @@ List<Scene> scenesFromScript({
         locationTag: s.location.isEmpty ? null : s.location,
         lipSyncIntensity: onCamera.isEmpty ? 'action_response' : 'speaking',
         visualPrompt: _clip(visual.toString().trim(), 2000),
-        cameraMotion: _clip(s.camera, 400),
+        cameraMotion: _clip(cameraOrDefault(s.camera), 400),
+        animationPrompt: _clip(
+          buildAnimationPrompt(
+            durationSec: dur,
+            beats: [
+              for (final a in s.actions)
+                '${a.startSec == null ? '0' : _t(a.startSec!)}–'
+                    '${_t(a.endSec ?? s.durationSec)}s: ${a.character} ${a.action}',
+            ],
+            speech: [
+              for (final d in s.dialogue)
+                (speaker: d.speaker, text: d.text, isNarrator: d.isNarrator),
+            ],
+            mood: s.mood,
+            camera: s.camera,
+          ),
+          1500,
+        ),
         isRecommendedShort: i == 0,
         shortReason: i == 0
             ? 'Opening scene — strong hook for 9:16 Shorts'

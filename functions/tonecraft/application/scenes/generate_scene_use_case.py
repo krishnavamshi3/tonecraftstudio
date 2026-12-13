@@ -27,6 +27,7 @@ from ...domain.entities.ledger import LedgerEntry
 from ...domain.entities.media import FetchedMedia
 from ...domain.failures import ProviderFailure, ValidationFailure
 from ...domain.locations import LocationRef, find_location
+from ...domain.motion import ANIMATION_RULES, camera_or_default
 from ...domain.ports import (
     LedgerPort,
     MediaFetchPort,
@@ -35,6 +36,7 @@ from ...domain.ports import (
     VideoGenerationRequest,
     VideoStoragePort,
 )
+from ...domain.prominence import VIDEO_PROMINENCE
 from ...domain.result import Err, Ok, Result
 from ...domain.tags import make_tag
 from ...infrastructure.ai.models import (
@@ -72,6 +74,7 @@ class GenerateSceneRequest:
     visual_prompt: str
     lyrics: str = ""
     camera_motion: str = ""
+    animation_prompt: str = ""
     ideation_notes: str = ""
     lip_sync_intensity: str = "action_response"
     character_ids: tuple[str, ...] = ()
@@ -245,11 +248,22 @@ def build_scene_prompt(
             f"Location ({loc.handle}, {loc.name}): {loc.description[:300]} Keep this "
             "place's layout, palette and props consistent."
         )
+    lines.append(VIDEO_PROMINENCE)
     lines.append(f"Scene Action: {request.visual_prompt}")
     if request.ideation_notes.strip():
         lines.append(f"Creator Direction Notes: {request.ideation_notes.strip()}")
+    if request.animation_prompt.strip():
+        lines.append(
+            "Animation (what moves, beat by beat):\n"
+            + request.animation_prompt.strip()
+            + "\n"
+            + ANIMATION_RULES
+        )
     lines.append(f"Character Performance & Vocals: {perf}")
-    lines.append(f"Camera Direction: {request.camera_motion}. {_framing(request.aspect_ratio)}")
+    lines.append(
+        f"Camera Direction: {camera_or_default(request.camera_motion)}. "
+        f"{_framing(request.aspect_ratio)}"
+    )
     lines.append(
         "Consistent lighting, smooth 24fps animation, child-friendly joyful "
         "expression, no on-screen text or watermarks."
