@@ -538,3 +538,22 @@ test('location can be promoted to global but ownerId is immutable', async () => 
   await assertSucceeds(updateDoc(doc(db, 'locations', 'loc_p'), { projectId: null, updatedAt: serverTimestamp() }));
   await assertFails(updateDoc(doc(db, 'locations', 'loc_p'), { ownerId: 'other', updatedAt: serverTimestamp() }));
 });
+
+test('scene locationTag: valid @tag and null accepted; malformed denied; settable on update', async () => {
+  await seed((db) =>
+    setDoc(doc(db, 'projects', 'proj_loc1'), {
+      ...validProject('creatorUid', 'proj_loc1'),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }),
+  );
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  const scene = (id, extra) => ({ ...validScene('creatorUid', 'proj_loc1', id, 'speaking'), ...extra });
+  const ref = (id) => doc(db, 'projects', 'proj_loc1', 'scenes', id);
+  await assertSucceeds(setDoc(ref('s_ok'), scene('s_ok', { locationTag: '@LivingRoom' })));
+  await assertSucceeds(setDoc(ref('s_null'), scene('s_null', { locationTag: null })));
+  await assertSucceeds(setDoc(ref('s_none'), scene('s_none', {})));
+  await assertFails(setDoc(ref('s_bad'), scene('s_bad', { locationTag: 'LivingRoom' })));
+  await assertFails(setDoc(ref('s_bad2'), scene('s_bad2', { locationTag: 42 })));
+  await assertSucceeds(updateDoc(ref('s_none'), { locationTag: '@Lawn', updatedAt: serverTimestamp() }));
+});

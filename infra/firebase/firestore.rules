@@ -286,7 +286,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'projectId', 'ownerId', 'index', 'title',
           'startSec', 'endSec', 'durationSec', 'lyrics', 'ideationNotes', 'sectionType',
-          'characterIds', 'singingCharacterId', 'lipSyncIntensity',
+          'characterIds', 'singingCharacterId', 'locationTag', 'lipSyncIntensity',
           'visualPrompt', 'cameraMotion', 'extendPreviousScene',
           'draftFrameUrl', 'draftFrameStatus', 'draftFrameModel',
           'finalFrameUrl', 'finalFrameStatus', 'finalFrameModel', 'finalFrameSize',
@@ -310,6 +310,8 @@ service cloud.firestore {
         && data.sectionType in ['Opening Music', 'Hook', 'Intro', 'Verse', 'Chorus', 'Bridge', 'Outro']
         && isValidStringList(data.characterIds, 10)
         && isOptionalString(data, 'singingCharacterId', 128)
+        && (!('locationTag' in data) || data.locationTag == null
+            || (data.locationTag is string && data.locationTag.matches('^@[A-Za-z][A-Za-z0-9_]{0,39}$')))
         && data.lipSyncIntensity in ['action_response', 'full_singing', 'gentle_hum', 'reaction_only', 'speaking']
         && data.visualPrompt is string && data.visualPrompt.size() <= 2000
         && data.cameraMotion is string && data.cameraMotion.size() <= 400
@@ -521,7 +523,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'index', 'title', 'startSec', 'endSec', 'durationSec',
-            'lyrics', 'ideationNotes', 'sectionType', 'characterIds', 'singingCharacterId',
+            'lyrics', 'ideationNotes', 'sectionType', 'characterIds', 'singingCharacterId', 'locationTag',
             'lipSyncIntensity', 'visualPrompt', 'cameraMotion', 'extendPreviousScene',
             'draftFrameUrl', 'draftFrameStatus', 'draftFrameModel',
             'finalFrameUrl', 'finalFrameStatus', 'finalFrameModel', 'finalFrameSize',
