@@ -660,6 +660,43 @@ class _ScenesSection extends ConsumerWidget {
     }
   }
 
+  Future<void> _finalAll(
+    BuildContext context,
+    WidgetRef ref,
+    List<Scene> scenes,
+  ) async {
+    final redo = scenes.isNotEmpty && scenes.every((s) => s.hasFinalFrame);
+    final count = redo
+        ? scenes.length
+        : scenes.where((s) => !s.hasFinalFrame).length;
+    if (count == 0) return;
+    final d = project.deliverables;
+    final credits = count * imageCredits(d.imageModel, d.imageSize);
+    final ok = await confirmAction(
+      context,
+      title: redo
+          ? 'Regenerate all final frames?'
+          : 'Generate $count final frame(s)?',
+      message:
+          'Creates the final starting frame for $count scene(s), one after '
+          'another, using each character\'s images for consistency. Estimated '
+          'cost: $credits credits (~\$${usdForCredits(credits).toStringAsFixed(2)}). '
+          'Keep the app open until it finishes.',
+      confirmLabel: 'Generate',
+      destructive: redo,
+    );
+    if (!ok || !context.mounted) return;
+    final chars = ref.read(charactersStreamProvider).valueOrNull ?? const [];
+    await ref
+        .read(projectStudioControllerProvider.notifier)
+        .generateFinalFrames(
+          project: project,
+          scenes: scenes,
+          allCharacters: chars,
+          redo: redo,
+        );
+  }
+
   Future<void> _deleteAll(
     BuildContext context,
     WidgetRef ref,
@@ -865,6 +902,30 @@ class _ScenesSection extends ConsumerWidget {
               ),
             if (hasScenes)
               Tooltip(
+                message:
+                    'Generate the final starting frame for every scene that '
+                    'has none, in order',
+                child: FilledButton.tonalIcon(
+                  key: const ValueKey('final-all'),
+                  onPressed: busy
+                      ? null
+                      : () => _finalAll(
+                          context,
+                          ref,
+                          scenesAsync.valueOrNull ?? const [],
+                        ),
+                  icon: const Icon(Icons.high_quality_outlined),
+                  label: Text(
+                    (scenesAsync.valueOrNull ?? const []).every(
+                          (s) => s.hasFinalFrame,
+                        )
+                        ? 'Regenerate all final frames'
+                        : 'Generate all final frames',
+                  ),
+                ),
+              ),
+            if (hasScenes)
+              Tooltip(
                 message: 'Approve every scene that has a frame',
                 child: FilledButton.tonalIcon(
                   onPressed: busy
@@ -935,6 +996,7 @@ class _ScenesSection extends ConsumerWidget {
               ),
           ],
         ),
+        const _BatchRunBanner(),
         if (hasScenes)
           Padding(
             padding: const EdgeInsets.only(top: 10),
@@ -1019,18 +1081,28 @@ class _ScenesSection extends ConsumerWidget {
 
 /// Progress / success / failure of this scene's frame generation.
 class _FrameRunBanner extends ConsumerWidget {
-  const _FrameRunBanner({required this.sceneId, required this.onRetry});
+  const _FrameRunBanner({
+    required this.sceneId,
+    required this.onRetry,
+    this.clips = false,
+  });
 
   final String sceneId;
   final void Function(String tier)? onRetry;
 
+  /// Show the video-clip run (tier = aspect ratio) instead of the frame run.
+  final bool clips;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final run = ref.watch(frameRunsProvider.select((m) => m[sceneId]));
+    final runs = clips ? clipRunsProvider : frameRunsProvider;
+    final run = ref.watch(runs.select((m) => m[sceneId]));
     if (run == null) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final what = run.tier == 'final' ? 'final frame' : 'draft frame';
+    final what = clips
+        ? '${run.tier} clip'
+        : (run.tier == 'final' ? 'final frame' : 'draft frame');
 
     final (IconData? icon, Color color, String text) = switch (run.status) {
       FrameRunStatus.queued => (
@@ -1038,7 +1110,13 @@ class _FrameRunBanner extends ConsumerWidget {
         scheme.onSurfaceVariant,
         'Queued — $what',
       ),
-      FrameRunStatus.running => (null, scheme.primary, 'Generating $what…'),
+      FrameRunStatus.running => (
+        null,
+        scheme.primary,
+        clips
+            ? 'Generating $what… this can take a couple of minutes'
+            : 'Generating $what…',
+      ),
       FrameRunStatus.done => (
         Icons.check_circle,
         Colors.green.shade700,
@@ -1095,9 +1173,8 @@ class _FrameRunBanner extends ConsumerWidget {
                     visualDensity: VisualDensity.compact,
                     icon: const Icon(Icons.close, size: 16),
                     onPressed: () {
-                      final next = {...ref.read(frameRunsProvider)}
-                        ..remove(sceneId);
-                      ref.read(frameRunsProvider.notifier).state = next;
+                      final next = {...ref.read(runs)}..remove(sceneId);
+                      ref.read(runs.notifier).state = next;
                     },
                   ),
               ],
@@ -1105,6 +1182,81 @@ class _FrameRunBanner extends ConsumerWidget {
             if (run.status == FrameRunStatus.running) ...[
               const SizedBox(height: 6),
               const LinearProgressIndicator(minHeight: 3),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Progress of the batch action in flight (draft/final frames, Direct all):
+/// a bar with done / failed counts, and a summary + dismiss once it finishes.
+class _BatchRunBanner extends ConsumerWidget {
+  const _BatchRunBanner();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final run = ref.watch(batchRunProvider);
+    if (run == null) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final failedAny = run.failed > 0 || run.stoppedReason != null;
+    final color = !run.finished
+        ? scheme.primary
+        : (failedAny ? scheme.error : Colors.green.shade700);
+    final processed = run.done + run.failed;
+    final text = run.finished
+        ? '${run.done} of ${run.total} ${run.label} ready'
+              '${run.failed > 0 ? ' · ${run.failed} failed (see the scenes)' : ''}'
+              '${run.stoppedReason != null ? ' · stopped: ${run.stoppedReason}' : ''}'
+        : 'Generating ${run.label}: $processed of ${run.total} done'
+              '${run.failed > 0 ? ' · ${run.failed} failed' : ''}'
+              ' — keep the app open';
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: color.withValues(alpha: 0.4)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  run.finished
+                      ? (failedAny ? Icons.error_outline : Icons.check_circle)
+                      : Icons.autorenew,
+                  size: 18,
+                  color: color,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    text,
+                    style: theme.textTheme.bodySmall?.copyWith(color: color),
+                  ),
+                ),
+                if (run.finished)
+                  IconButton(
+                    tooltip: 'Dismiss',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.close, size: 16),
+                    onPressed: () =>
+                        ref.read(batchRunProvider.notifier).state = null,
+                  ),
+              ],
+            ),
+            if (!run.finished) ...[
+              const SizedBox(height: 6),
+              LinearProgressIndicator(
+                minHeight: 3,
+                value: run.total == 0 ? null : processed / run.total,
+              ),
             ],
           ],
         ),
@@ -1298,8 +1450,21 @@ class _SceneTile extends ConsumerWidget {
                 ),
                 TextButton.icon(
                   onPressed: busy ? null : () => _directScene(context, ref),
-                  icon: const Icon(Icons.movie_filter_outlined, size: 18),
-                  label: const Text('Direct'),
+                  icon: const Icon(Icons.edit_note_outlined, size: 18),
+                  label: const Text('Refine'),
+                ),
+                Tooltip(
+                  message: scene.hasFinalFrame
+                      ? 'Generate this scene\'s video from its final starting frame'
+                      : 'Generate the final starting frame first',
+                  child: TextButton.icon(
+                    key: ValueKey('direct-scene-${scene.id}'),
+                    onPressed: busy || !scene.hasFinalFrame
+                        ? null
+                        : () => _directSceneVideo(context, ref),
+                    icon: const Icon(Icons.movie_creation_outlined, size: 18),
+                    label: const Text('Direct'),
+                  ),
                 ),
                 _ApproveButton(
                   approved: scene.sceneApproved,
@@ -1453,6 +1618,15 @@ class _SceneTile extends ConsumerWidget {
     }
   }
 
+  /// Per-scene "Direct": render this scene's clip(s) — the same ratios as
+  /// "Direct all" (16:9; Shorts 9:16) — from its final starting frame.
+  Future<void> _directSceneVideo(BuildContext context, WidgetRef ref) async {
+    for (final r in directAllRatios(project)) {
+      if (!context.mounted) return;
+      await _clip(context, ref, r);
+    }
+  }
+
   Future<void> _approve(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
     final result = await ref
@@ -1584,6 +1758,7 @@ class _ClipControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final ready = scene.hasFinalFrame; // video animates from the final frame
     final wants16x9 = project.deliverables.generate16x9;
     final wants9x16 = project.deliverables.generate9x16;
     if (!wants16x9 && !wants9x16) return const SizedBox.shrink();
@@ -1611,14 +1786,19 @@ class _ClipControls extends StatelessWidget {
             Text('Video clips', style: theme.textTheme.labelLarge),
           ],
         ),
-        if (!hasFrame)
+        if (!ready)
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(
-              'Generate a starting frame first — the clip animates from it.',
+              'Generate the final starting frame first — the clip animates from it.',
               style: theme.textTheme.bodySmall,
             ),
           ),
+        _FrameRunBanner(
+          sceneId: scene.id,
+          clips: true,
+          onRetry: busy ? null : onGenerate,
+        ),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
@@ -1630,7 +1810,7 @@ class _ClipControls extends StatelessWidget {
                 icon: Icons.crop_16_9_outlined,
                 status: scene.status16x9,
                 hasClip: scene.hasClip16x9,
-                enabled: !busy && hasFrame,
+                enabled: !busy && ready,
                 onPressed: () => onGenerate('16:9'),
               ),
             if (wants9x16)
@@ -1639,7 +1819,7 @@ class _ClipControls extends StatelessWidget {
                 icon: Icons.crop_portrait_outlined,
                 status: scene.status9x16,
                 hasClip: scene.hasClip9x16,
-                enabled: !busy && hasFrame,
+                enabled: !busy && ready,
                 onPressed: () => onGenerate('9:16'),
               ),
           ],

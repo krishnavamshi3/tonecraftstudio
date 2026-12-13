@@ -137,6 +137,13 @@ void main() {
       expect(outcome.total, 2);
       expect(outcome.done, 2);
       expect(videos.aspectRatios, ['16:9', '16:9']);
+      final batch = container.read(batchRunProvider)!;
+      expect((batch.label, batch.done, batch.total), ('video clips', 2, 2));
+      expect(batch.finished, isTrue);
+      expect(
+        container.read(clipRunsProvider)['scene_1']?.status,
+        FrameRunStatus.done,
+      );
       expect(scenes.updated.map((s) => s.id), ['scene_1', 'scene_3']);
       // Each scene is handed the scene before it (scene 2 was skipped, so it
       // has no clip and an extension from it falls to the server's guard).

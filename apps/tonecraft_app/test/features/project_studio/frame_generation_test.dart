@@ -287,6 +287,38 @@ void batchTests() {
       },
     );
 
+    test('final all generates only the missing final frames and reports the '
+        'batch', () async {
+      final scenes = FakeSceneRepository();
+      final frames = FakeFrameGenerationRepository();
+      final c = _container(scenes: scenes, frames: frames);
+      addTearDown(c.dispose);
+      await c.read(authStateProvider.future);
+
+      final r = await c
+          .read(projectStudioControllerProvider.notifier)
+          .generateFinalFrames(
+            project: _project(),
+            scenes: [
+              _scene(id: 'scene_1', index: 1, draftFrameUrl: 'https://x/d.png'),
+              _scene(
+                id: 'scene_2',
+                index: 2,
+              ).copyWith(finalFrameUrl: 'https://x/f.png'),
+              _scene(id: 'scene_3', index: 3),
+            ],
+            allCharacters: [_luna()],
+          );
+
+      final out = (r as Ok<BatchFrameOutcome>).value;
+      expect((out.total, out.done), (2, 2));
+      expect(frames.tiers, ['final', 'final']);
+      expect(scenes.updated.map((s) => s.id), ['scene_1', 'scene_3']);
+      final batch = c.read(batchRunProvider)!;
+      expect(batch.label, 'final frames');
+      expect((batch.done, batch.total, batch.finished), (2, 2, true));
+    });
+
     test('draft all stops on a budget failure and reports progress', () async {
       final scenes = FakeSceneRepository();
       final frames = FakeFrameGenerationRepository(

@@ -46,6 +46,7 @@ class ApiVideoGenerationRepository implements VideoGenerationRepository {
         if (videoModel != null) 'videoModel': videoModel,
         if (resolution != null) 'resolution': resolution,
       },
+      receiveTimeout: const Duration(minutes: 9),
     );
 
     return res.flatMap((json) {
