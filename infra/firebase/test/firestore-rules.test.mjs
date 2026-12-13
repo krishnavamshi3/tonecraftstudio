@@ -501,3 +501,40 @@ test('scenes list requires an ownerId-constrained query; others are denied', asy
   await assertFails(getDocs(query(scenes(other), where('ownerId', '==', 'intruderUid'))));
   await assertFails(getDocs(query(scenes(other), where('ownerId', '==', 'creatorUid'))));
 });
+
+// --- Tags + locations -------------------------------------------------------
+const validLocation = (uid, id) => ({
+  id,
+  ownerId: uid,
+  name: 'Living Room',
+  tag: '@LivingRoom',
+  description: 'cozy, sunlit',
+  referenceImages: [],
+  createdAt: serverTimestamp(),
+  updatedAt: serverTimestamp(),
+});
+
+test('character tag must look like @Name; legacy docs without a tag still work', async () => {
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  await assertSucceeds(setDoc(doc(db, 'characters', 'char_t1'), { ...validCharacter('creatorUid', 'char_t1'), tag: '@Mimi' }));
+  await assertFails(setDoc(doc(db, 'characters', 'char_t2'), { ...validCharacter('creatorUid', 'char_t2'), tag: 'Mimi' }));
+  await assertFails(setDoc(doc(db, 'characters', 'char_t3'), { ...validCharacter('creatorUid', 'char_t3'), tag: '@bad tag' }));
+  await assertSucceeds(setDoc(doc(db, 'characters', 'char_t4'), validCharacter('creatorUid', 'char_t4')));
+});
+
+test('owner can create a global + project location; others cannot read or write it', async () => {
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  await assertSucceeds(setDoc(doc(db, 'locations', 'loc_1'), validLocation('creatorUid', 'loc_1')));
+  await assertSucceeds(setDoc(doc(db, 'locations', 'loc_2'), { ...validLocation('creatorUid', 'loc_2'), projectId: 'proj_1', tag: '@Lawn' }));
+  await assertFails(setDoc(doc(db, 'locations', 'loc_3'), { ...validLocation('creatorUid', 'loc_3'), tag: 'Lawn' }));
+  await assertFails(setDoc(doc(db, 'locations', 'loc_4'), validLocation('someoneElse', 'loc_4')));
+  await seed((sdb) => setDoc(doc(sdb, 'locations', 'loc_seed'), validLocation('someoneElse', 'loc_seed')));
+  await assertFails(getDoc(doc(db, 'locations', 'loc_seed')));
+});
+
+test('location can be promoted to global but ownerId is immutable', async () => {
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  await assertSucceeds(setDoc(doc(db, 'locations', 'loc_p'), { ...validLocation('creatorUid', 'loc_p'), projectId: 'proj_1' }));
+  await assertSucceeds(updateDoc(doc(db, 'locations', 'loc_p'), { projectId: null, updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(db, 'locations', 'loc_p'), { ownerId: 'other', updatedAt: serverTimestamp() }));
+});

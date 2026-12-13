@@ -48,6 +48,13 @@ service firebase.storage {
       allow delete: if isOwner(ownerId);
     }
 
+    // Location reference images: locations/{uid}/{locationId}/{file}.
+    match /locations/{ownerId}/{allPaths=**} {
+      allow read: if isOwner(ownerId);
+      allow create, update: if isOwner(ownerId) && isImageUpload();
+      allow delete: if isOwner(ownerId);
+    }
+
     // Default-deny every other path for client access. Cloud Functions use the
     // Admin SDK and are unaffected.
     match /{allPaths=**} {
