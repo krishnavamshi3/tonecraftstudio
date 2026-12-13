@@ -358,7 +358,7 @@ class _Body extends ConsumerWidget {
     if (scenes.isEmpty) return;
     final instruction = await _askDirectorInstruction(
       context,
-      title: 'Direct all ${scenes.length} scenes',
+      title: 'Refine prompts for ${scenes.length} scenes',
     );
     if (instruction == null || !context.mounted) return; // cancelled
     final characters =
@@ -594,6 +594,72 @@ class _ScenesSection extends ConsumerWidget {
     }
   }
 
+  Future<void> _directAllVideos(
+    BuildContext context,
+    WidgetRef ref,
+    List<Scene> scenes,
+  ) async {
+    final ratios = directAllRatios(project);
+    final resolution = project.deliverables.resolution.wire;
+    var count = 0;
+    var credits = 0;
+    for (final s in scenes) {
+      for (final r in ratios) {
+        if (r == '9:16' ? s.hasClip9x16 : s.hasClip16x9) continue;
+        count++;
+        credits += clipCredits(s, resolution);
+      }
+    }
+    if (count == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Every scene already has its clip(s).')),
+      );
+      return;
+    }
+    final ok = await confirmAction(
+      context,
+      title: 'Direct all — generate $count clip(s)?',
+      message:
+          'Creates the video for each scene, one after another, from its '
+          'approved starting frame (plus the previous scene\'s ending frame '
+          'when it extends), the animation prompt and director notes. '
+          'Scenes that already have a clip are skipped.\n\n'
+          'Estimated cost: $credits credits (~\$${usdForCredits(credits).toStringAsFixed(2)}) '
+          'for ${ratios.join(' + ')} at $resolution.',
+      confirmLabel: 'Generate videos',
+      destructive: false,
+    );
+    if (!ok || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final chars = ref.read(charactersStreamProvider).valueOrNull ?? const [];
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .generateAllClips(
+          project: project,
+          scenes: scenes,
+          allCharacters: chars,
+        );
+    switch (res) {
+      case Ok<BatchFrameOutcome>(:final value):
+        messenger.showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 8),
+            content: Text(
+              [
+                '${value.done} of ${value.total} clip(s) ready.',
+                if (value.failed > 0)
+                  '${value.failed} failed — see the scenes.',
+                if (value.stoppedReason != null)
+                  'Stopped: ${value.stoppedReason}',
+              ].join(' '),
+            ),
+          ),
+        );
+      case Err<BatchFrameOutcome>(:final failure):
+        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
+  }
+
   Future<void> _deleteAll(
     BuildContext context,
     WidgetRef ref,
@@ -650,7 +716,7 @@ class _ScenesSection extends ConsumerWidget {
           'into a group character so they all stay consistent. Blank camera '
           'moves and animation prompts are written for you.\n\n'
           '${groups == 0 ? 'No new images needed.' : '$groups new group image(s) will be drawn — about 5 credits each.'}\n\n'
-          'Then: Draft all frames → Final frames → Direct all.',
+          'Then: Draft all frames → Final frames → Approve → Direct all.',
       confirmLabel: 'Fix scenes',
       destructive: false,
     );
@@ -837,11 +903,35 @@ class _ScenesSection extends ConsumerWidget {
             if (hasScenes)
               Tooltip(
                 message: 'Director Agent refines every scene + project memory',
-                child: FilledButton.tonalIcon(
+                child: OutlinedButton.icon(
                   onPressed: busy ? null : onDirect,
-                  icon: const Icon(Icons.movie_filter_outlined),
-                  label: const Text('Direct all (AI)'),
+                  icon: const Icon(Icons.edit_note_outlined),
+                  label: const Text('Refine prompts (AI)'),
                 ),
+              ),
+            if (hasScenes)
+              Builder(
+                builder: (context) {
+                  final all = scenesAsync.valueOrNull ?? const <Scene>[];
+                  final notReady = all
+                      .where((s) => !(s.hasFinalFrame && s.sceneApproved))
+                      .length;
+                  return Tooltip(
+                    message: notReady > 0
+                        ? '$notReady scene(s) still need an approved final '
+                              'starting frame'
+                        : 'Generate the video for every scene, in order, from '
+                              'its starting frame + the previous ending frame',
+                    child: FilledButton.icon(
+                      key: const ValueKey('direct-all'),
+                      onPressed: busy || notReady > 0
+                          ? null
+                          : () => _directAllVideos(context, ref, all),
+                      icon: const Icon(Icons.movie_creation_outlined),
+                      label: const Text('Direct all'),
+                    ),
+                  );
+                },
               ),
           ],
         ),
@@ -871,7 +961,7 @@ class _ScenesSection extends ConsumerWidget {
                   ),
                 ),
                 Text(
-                  'Then draft frames → final frames → Direct all.',
+                  'Then draft frames → final frames → approve → Direct all.',
                   style: theme.textTheme.bodySmall,
                 ),
               ],

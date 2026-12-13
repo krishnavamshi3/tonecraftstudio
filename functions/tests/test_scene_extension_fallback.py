@@ -77,7 +77,7 @@ def _ext_request(**kw) -> GenerateSceneRequest:
     return GenerateSceneRequest(**base)
 
 
-def test_fallback_extracts_last_frame_when_no_interaction_id():
+def test_extension_extracts_last_frame_of_previous_clip():
     extractor = FakeVideoFrameExtractor()
     use_case, video, storage, ledger = _build(extractor=extractor)
 
@@ -94,6 +94,9 @@ def test_fallback_extracts_last_frame_when_no_interaction_id():
     assert video.last_request is not None
     assert video.last_request.reference_media[0].data == b"\x89PNG\r\n\x1a\n-fake-last-frame"
     assert video.last_request.previous_interaction_id is None
+    # Previous last frame + this scene's starting keyframe, no character sheets.
+    assert len(video.last_request.reference_media) == 2
+    assert "STARTING FRAME" in video.last_request.prompt
     assert len(storage.saved) == 1
     assert ledger.entries[0].credits == result.value.credits_used
 
@@ -113,12 +116,12 @@ def test_fallback_uses_aspect_specific_clip_url():
     )
 
     assert isinstance(result, Ok)
-    # The vertical clip is fetched first (before character refs) for extraction.
-    assert media.urls[0] == "https://store/scene1_9x16.mp4"
+    # The vertical clip (not the wide one) is fetched for extraction.
+    assert "https://store/scene1_9x16.mp4" in media.urls
     assert "https://store/scene1_16x9.mp4" not in media.urls
 
 
-def test_native_chaining_preferred_over_fallback():
+def test_native_chaining_and_last_frame_are_both_sent():
     extractor = FakeVideoFrameExtractor()
     use_case, video, _, _ = _build(extractor=extractor)
 
@@ -131,10 +134,36 @@ def test_native_chaining_preferred_over_fallback():
     )
 
     assert isinstance(result, Ok)
-    # Native id present -> extractor never touched; the id chains forward.
-    assert extractor.last_video is None
     assert video.last_request is not None
     assert video.last_request.previous_interaction_id == "int_prev"
+    assert len(video.last_request.reference_media) == 2  # last frame + start frame
+
+
+def test_native_chaining_alone_is_enough_without_an_extractor():
+    use_case, video, _, _ = _build(extractor=None)
+    result = use_case.execute(_ext_request(prev_interaction_id_16x9="int_prev"), USER)
+    assert isinstance(result, Ok)
+    assert video.last_request is not None
+    assert video.last_request.previous_interaction_id == "int_prev"
+    assert len(video.last_request.reference_media) == 1  # start frame only
+
+
+def test_prompt_uses_animation_prompt_and_director_notes():
+    use_case, video, _, _ = _build()
+    from tonecraft.application.scenes.generate_scene_use_case import GenerateSceneRequest
+    result = use_case.execute(
+        GenerateSceneRequest(
+            scene_id="s", scene_index=1, visual_prompt="VISUAL-ONLY",
+            animation_prompt="Luna hops twice", ideation_notes="keep it gentle",
+            final_frame_url="https://store/f.png",
+        ),
+        USER,
+    )
+    assert isinstance(result, Ok)
+    assert video.last_request is not None
+    p = video.last_request.prompt
+    assert "Luna hops twice" in p and "Director Notes: keep it gentle" in p
+    assert "VISUAL-ONLY" not in p  # animation prompt wins over the scene action
 
 
 def test_no_extractor_configured_keeps_the_guard():

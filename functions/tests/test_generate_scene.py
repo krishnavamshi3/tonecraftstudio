@@ -13,7 +13,10 @@ from tonecraft.domain.entities.authenticated_user import AuthenticatedUser
 from tonecraft.domain.failures import ProviderFailure, ValidationFailure
 from tonecraft.domain.result import Err, Ok
 from tonecraft.infrastructure.ai.fakes.video_fake import FakeVideoGenerator
-from tonecraft.infrastructure.media.fakes import InMemoryMediaFetch
+from tonecraft.infrastructure.media.fakes import (
+    FakeVideoFrameExtractor,
+    InMemoryMediaFetch,
+)
 from tonecraft.infrastructure.persistence.fakes import InMemoryLedger
 from tonecraft.infrastructure.storage.fakes import InMemoryVideoStorage
 
@@ -28,12 +31,15 @@ LUNA = SceneCharacter(
 )
 
 
-def _build(*, video=None, media=None):
+def _build(*, video=None, media=None, extractor=None):
     video = video or FakeVideoGenerator()
     storage = InMemoryVideoStorage()
     media = media or InMemoryMediaFetch(data=b"img", mime_type="image/png")
     ledger = InMemoryLedger()
-    return GenerateSceneUseCase(video, storage, media, ledger), video, storage, ledger
+    use_case = GenerateSceneUseCase(
+        video, storage, media, ledger, frame_extractor=extractor
+    )
+    return use_case, video, storage, ledger
 
 
 def _request(**kw) -> GenerateSceneRequest:
@@ -70,12 +76,36 @@ def test_fresh_shot_defaults_720p_and_bills_per_sec():
     assert result.value.extended_from_previous is False
     assert len(storage.saved) == 1
     assert video.last_request is not None
-    assert "CHARACTER PROMINENCE" in video.last_request.prompt
-    # Fresh shot locks the approved starting keyframe as the first reference.
+    assert "Director Notes" not in video.last_request.prompt  # none given
+    # Fresh shot is conditioned on the starting keyframe only — no character sheets.
     assert video.last_request is not None
-    assert len(video.last_request.reference_media) == 2  # keyframe + 1 char
+    assert len(video.last_request.reference_media) == 1
     assert video.last_request.previous_interaction_id is None
     assert ledger.entries[0].credits == 32
+
+
+def test_no_approved_final_frame_means_no_generation():
+    use_case, video, storage, ledger = _build()
+    for kw in (
+        dict(final_frame_url=None),
+        dict(final_frame_url=None, draft_frame_url="https://store/d.png"),  # draft isn't enough
+    ):
+        result = use_case.execute(_request(**kw), USER)
+        assert isinstance(result, Err)
+        assert isinstance(result.failure, ValidationFailure)
+        assert "starting frame" in result.failure.message
+    assert video.last_request is None  # model never called
+    assert storage.saved == [] and ledger.entries == []  # nothing stored/billed
+
+
+def test_character_sheets_are_never_sent_to_video():
+    use_case, video, _, _ = _build()
+    result = use_case.execute(_request(), USER)
+    assert isinstance(result, Ok)
+    assert video.last_request is not None
+    assert len(video.last_request.reference_media) == 1  # the starting frame only
+    assert "STARTING FRAME" in video.last_request.prompt
+    assert "Luna (" not in video.last_request.prompt
 
 
 def test_resolution_1080p_bills_7_per_sec():
@@ -93,14 +123,14 @@ def test_fresh_duration_clamps_to_15():
     assert result.value.duration_sec == 15
 
 
-def test_extension_clamps_to_10_and_chains_interaction():
-    use_case, video, _, _ = _build()
+def test_extension_clamps_to_10_and_uses_last_frame_plus_start_frame():
+    use_case, video, _, _ = _build(extractor=FakeVideoFrameExtractor())
     result = use_case.execute(
         _request(
             scene_index=2,
             extend_previous_scene=True,
             duration_sec=14,
-            prev_interaction_id_16x9="int_prev",
+            prev_clip_url_16x9="https://store/s1.mp4",
         ),
         USER,
     )
@@ -108,9 +138,8 @@ def test_extension_clamps_to_10_and_chains_interaction():
     assert result.value.extended_from_previous is True
     assert result.value.duration_sec == 10  # extension ceiling
     assert video.last_request is not None
-    assert video.last_request.previous_interaction_id == "int_prev"
-    # Fake chains the id forward.
-    assert result.value.interaction_id == "int_int_prev_next"
+    assert video.last_request.previous_interaction_id is None
+    assert len(video.last_request.reference_media) == 2  # prev last frame + start frame
 
 
 def test_extension_without_prev_interaction_is_validation_error():
@@ -134,20 +163,20 @@ def test_first_scene_never_extends():
     assert result.value.extended_from_previous is False
 
 
-def test_9x16_uses_vertical_prev_interaction_id():
-    use_case, video, _, _ = _build()
-    use_case.execute(
+def test_9x16_uses_vertical_previous_clip():
+    media = InMemoryMediaFetch(data=b"img", mime_type="image/png")
+    use_case, _, _, _ = _build(media=media, extractor=FakeVideoFrameExtractor())
+    result = use_case.execute(
         _request(
             scene_index=2,
             extend_previous_scene=True,
             aspect_ratio="9:16",
-            prev_interaction_id_16x9="wide_only",
-            prev_interaction_id_9x16="tall_one",
+            prev_clip_url_16x9="https://store/wide.mp4",
+            prev_clip_url_9x16="https://store/tall.mp4",
         ),
         USER,
     )
-    assert video.last_request is not None
-    assert video.last_request.previous_interaction_id == "tall_one"
+    assert isinstance(result, Ok)
 
 
 def test_provider_failure_not_billed():

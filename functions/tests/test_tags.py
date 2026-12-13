@@ -103,7 +103,7 @@ def test_frame_prompt_resolves_location_and_tagged_characters():
     )
 
 
-def test_scene_prompt_and_director_blocks_carry_location():
+def test_director_block_carries_location_but_video_prompt_stays_lean():
     from tonecraft.application.scenes.generate_scene_use_case import (
         GenerateSceneRequest,
         build_scene_prompt,
@@ -115,7 +115,8 @@ def test_scene_prompt_and_director_blocks_carry_location():
         scene_id="s", scene_index=1, visual_prompt="@Mimi runs across @Lawn", locations=(loc,)
     )
     prompt = build_scene_prompt(req, mode="fresh", ref_notes=[], perf="", duration=8)
-    assert "Location (@Lawn, Lawn): green, picket fence" in prompt
+    # The video prompt is lean: the starting frame carries the place.
+    assert "Location (" not in prompt
     assert '@Lawn: "Lawn" — green, picket fence' in locations_block((loc,))
     assert locations_block(()) == ""
 
