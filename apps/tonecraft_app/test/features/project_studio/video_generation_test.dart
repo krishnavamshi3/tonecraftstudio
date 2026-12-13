@@ -63,6 +63,63 @@ ProviderContainer _container({
 }
 
 void main() {
+  test('generateScene refuses a scene with no final starting frame', () async {
+    final scenes = FakeSceneRepository();
+    final videos = FakeVideoGenerationRepository();
+    final container = _container(scenes: scenes, videos: videos);
+    addTearDown(container.dispose);
+    await container.read(authStateProvider.future);
+
+    final result = await container
+        .read(projectStudioControllerProvider.notifier)
+        .generateScene(
+          scene: _scene(finalFrameUrl: null),
+          project: _project(),
+          aspectRatio: '16:9',
+        );
+
+    expect(result.isOk, isFalse);
+    expect(videos.aspectRatios, isEmpty); // never reached the server
+    expect(scenes.updated, isEmpty);
+  });
+
+  test(
+    'generateAllClips renders scenes in order, chaining each from the last',
+    () async {
+      final scenes = FakeSceneRepository();
+      final videos = FakeVideoGenerationRepository();
+      final container = _container(scenes: scenes, videos: videos);
+      addTearDown(container.dispose);
+      await container.read(authStateProvider.future);
+
+      final out = await container
+          .read(projectStudioControllerProvider.notifier)
+          .generateAllClips(
+            project: _project(
+              deliverables: const Deliverables(
+                generate16x9: true,
+                generate9x16: false,
+              ),
+            ),
+            scenes: [
+              _scene(id: 'scene_1', index: 0),
+              _scene(id: 'scene_2', index: 1, finalFrameUrl: null), // skipped
+              _scene(id: 'scene_3', index: 2),
+            ],
+            allCharacters: const [],
+          );
+
+      final outcome = (out as Ok<BatchFrameOutcome>).value;
+      expect(outcome.total, 2);
+      expect(outcome.done, 2);
+      expect(videos.aspectRatios, ['16:9', '16:9']);
+      expect(scenes.updated.map((s) => s.id), ['scene_1', 'scene_3']);
+      // Each scene is handed the scene before it (scene 2 was skipped, so it
+      // has no clip and an extension from it falls to the server's guard).
+      expect(videos.lastPreviousScene?.id, 'scene_2');
+    },
+  );
+
   test(
     'generateScene (16:9) persists clip url + interaction id + status',
     () async {
