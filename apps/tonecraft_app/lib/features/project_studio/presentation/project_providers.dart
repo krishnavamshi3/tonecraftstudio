@@ -21,6 +21,7 @@ import '../../character_vault/presentation/character_providers.dart'
 import '../../location_vault/presentation/location_providers.dart';
 import '../data/api_assembly_repository.dart';
 import '../data/api_background_music_repository.dart';
+import '../data/api_music_prompt_repository.dart';
 import '../data/firestore_music_repository.dart';
 import '../data/api_audio_generation_repository.dart';
 import '../data/api_audio_probe_repository.dart';
@@ -165,6 +166,11 @@ final backgroundMusicGenerationRepositoryProvider =
       return ApiBackgroundMusicRepository(ref.watch(apiClientProvider));
     });
 
+final musicPromptWriterRepositoryProvider =
+    Provider<MusicPromptWriterRepository>((ref) {
+      return ApiMusicPromptRepository(ref.watch(apiClientProvider));
+    });
+
 /// Live background-music doc for a project (null until one is started).
 final musicStreamProvider = StreamProvider.autoDispose
     .family<ProjectMusic?, String>((ref, projectId) {
@@ -283,6 +289,8 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
   AssemblyRepository get _assembly => ref.read(assemblyRepositoryProvider);
   VoiceoverRepository get _voiceovers => ref.read(voiceoverRepositoryProvider);
   MusicRepository get _music => ref.read(musicRepositoryProvider);
+  MusicPromptWriterRepository get _musicWriter =>
+      ref.read(musicPromptWriterRepositoryProvider);
   BackgroundMusicGenerationRepository get _musicGen =>
       ref.read(backgroundMusicGenerationRepositoryProvider);
   SceneVoiceoverGenerationRepository get _voiceGen =>
@@ -1916,6 +1924,42 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     return _music.savePrompt(project.id, uid, prompt);
   }
 
+  /// Have the AI write the music prompt from every scene and the voice-overs. Text
+  /// only: nothing is generated or saved (the caller shows it for the creator to
+  /// edit). Costs ~1 credit, only when it succeeds.
+  Future<Result<WrittenMusicPrompt>> writeMusicPrompt({
+    required Project project,
+    required List<Scene> scenes,
+    Map<String, SceneVoiceover> voiceovers = const {},
+  }) async {
+    if (scenes.isEmpty &&
+        project.concept.trim().isEmpty &&
+        project.title.trim().isEmpty) {
+      return const Result.err(
+        ValidationFailure('Add a concept or some scenes first.'),
+      );
+    }
+    _setMusicDrafting(project.id, true);
+    try {
+      return await _musicWriter.write(
+        projectId: project.id,
+        title: project.title,
+        concept: project.concept,
+        visualStyle: project.visualStyle,
+        targetAge: project.targetAge,
+        scenes: musicSceneBriefs(scenes, voiceovers),
+      );
+    } finally {
+      _setMusicDrafting(project.id, false);
+    }
+  }
+
+  void _setMusicDrafting(String projectId, bool on) {
+    final next = {...ref.read(musicDraftingProvider)};
+    on ? next.add(projectId) : next.remove(projectId);
+    ref.read(musicDraftingProvider.notifier).state = next;
+  }
+
   /// Delete the project's music (prompt + audio) — a deliberate user action.
   Future<Result<void>> deleteMusic(Project project) =>
       _music.deleteMusic(project.id);
@@ -2215,6 +2259,9 @@ final voiceoverRunsProvider = StateProvider<Map<String, FrameRun>>(
   (ref) => const {},
 );
 
+/// Projects whose music prompt the AI is writing right now.
+final musicDraftingProvider = StateProvider<Set<String>>((ref) => const {});
+
 /// Background-music generation progress per project id (tier = 'music').
 final musicRunsProvider = StateProvider<Map<String, FrameRun>>(
   (ref) => const {},
@@ -2297,11 +2344,7 @@ List<Scene> remainingVoiceoverScenes({
 int voiceoverCredits(int speakers) => speakers >= 2 ? 4 : 2;
 
 /// The scene's mood ("Mood: joyful, celebratory."), used as the default delivery.
-String? sceneMood(Scene scene) {
-  final m = RegExp(r'Mood:\s*([^.\n]+)').firstMatch(scene.visualPrompt);
-  final v = m?.group(1)?.trim();
-  return (v == null || v.isEmpty) ? null : v;
-}
+String? sceneMood(Scene scene) => moodOfScene(scene);
 
 /// Progress of the batch action in flight (or just finished): frames or clips.
 class BatchRun {

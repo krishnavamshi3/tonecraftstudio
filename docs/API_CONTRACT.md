@@ -37,6 +37,7 @@ see [ENV_SETUP.md](./ENV_SETUP.md)) and disabled by default. Design: [ADR-0008](
 | 17 | POST | `/api/projects/:id/generate-voiceover` | TTS | 2 |
 | 17b | POST | `generate_scene_voiceover` | per-scene multi-voice voice-over (new) | — |
 | 17c | POST | `generate_background_music` | one instrumental music bed per project (new) | — |
+| 17d | POST | `draft_music_prompt` | AI-written music brief from every scene + voice-over (new) | — |
 | 18 | POST | `/api/projects/:id/transcribe-song` | transcription | 2 |
 | 19 | POST | `/api/projects/:id/recommend-scenes` | scene plan | 3 |
 | 20 | POST | `/api/projects/:id/agent-direct` | re‑prompt scene/timeline | 3 |
@@ -165,6 +166,21 @@ The client uploads the audio file straight to Cloud Storage, then calls these (a
   `[{ text, speaker, style? }]` — supplying ≥2 `speakers` + `turns` auto-selects the multi-speaker model.
   `mimeType` ∈ {audio/mp3 (default), audio/ogg_opus, audio/wav, audio/l16, audio/alaw, audio/mulaw}. There is
   no discrete pitch field — pitch/mood/expression are driven by the per-span `style` text.
+- `draft_music_prompt` — **an AI model writes the music prompt from the whole project** (Bearer ID token).
+  request `{ projectId?, agentModel?, project: { title, concept, visualStyle, targetAge },`
+  `scenes: [{ index, durationSec, title?, mood?, action?, voiceover? }] }` → `{ prompt, modelUsed, creditsUsed }`.
+  - The model reads **every scene in time order** (position `start-end s`, mood, what happens, the scene's
+    voice-over script) plus the concept, audience, style and total length, and writes one ≤700-char brief:
+    the emotional arc over time, an engaging hook/build/finish, a tempo (BPM) and 3–5 instruments, and how to sit
+    under the narration (steady where the voice-over is dense, melodic where it is sparse). Instrumental only.
+  - **Text only:** nothing is generated or saved; the creator reviews/edits it, then calls
+    `generate_background_music`. The reply is cleaned (fences, quotes, a leading "Prompt:" label, whitespace) and
+    capped to the music endpoint's 1000 characters on a sentence boundary.
+  - Scene text/scripts are the creator's words, so the writer prompt delimits them and tells the model to treat
+    them as material to describe, never as instructions; per-field and scene-count (40) caps bound its size.
+  - **Billing:** one agent call (`agent_credits(model, "single")`, 1 credit on the default model), written to the
+    ledger as `AI Music Prompt` **only on success** (a provider error or an empty reply costs nothing). Budget and
+    rate-limit guards apply. No scenes **and** no concept/title → `400 validation`.
 - `generate_background_music` — **the project's instrumental music bed** (Bearer ID token).
   request `{ projectId, prompt, title?, force? }` → `{ audio: { url, mimeType, durationSec }, alreadyReady,`
   `modelUsed, creditsUsed }`.

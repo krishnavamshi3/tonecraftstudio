@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -46,7 +48,9 @@ Scene _scene(int index, {String title = ''}) => Scene(
 
 class _H {
   final music = FakeMusicRepository();
+  final voiceovers = FakeVoiceoverRepository();
   final gen = FakeBackgroundMusicGeneration();
+  final writer = FakeMusicPromptWriter();
   final projects = FakeProjectRepository();
   final assembly = FakeAssemblyRepository();
 
@@ -55,7 +59,9 @@ class _H {
       overrides: [
         authStateProvider.overrideWith((ref) => Stream.value(tUser)),
         musicRepositoryProvider.overrideWithValue(music),
+        voiceoverRepositoryProvider.overrideWithValue(voiceovers),
         backgroundMusicGenerationRepositoryProvider.overrideWithValue(gen),
+        musicPromptWriterRepositoryProvider.overrideWithValue(writer),
         projectRepositoryProvider.overrideWithValue(projects),
         assemblyRepositoryProvider.overrideWithValue(assembly),
       ],
@@ -171,6 +177,73 @@ void main() {
     });
   });
 
+  group('AI prompt writer (controller)', () {
+    test('nothing to go on is refused before the AI is called', () async {
+      final h = _H();
+      final c = await h.container();
+      final res = await c
+          .read(projectStudioControllerProvider.notifier)
+          .writeMusicPrompt(
+            project: _project().copyWith(title: '', concept: ''),
+            scenes: const [],
+          );
+      expect(res, isA<Err<WrittenMusicPrompt>>());
+      expect(h.writer.requests, isEmpty);
+    });
+
+    test(
+      'sends every scene with its mood, action and voice-over; flags drafting',
+      () async {
+        final h = _H();
+        final c = await h.container();
+        h.writer.gate = Completer<void>();
+        final future = c
+            .read(projectStudioControllerProvider.notifier)
+            .writeMusicPrompt(
+              project: _project(),
+              scenes: [
+                _scene(1, title: 'One'),
+                _scene(2, title: 'Two'),
+              ],
+              voiceovers: const {
+                'scene_2': SceneVoiceover(
+                  sceneId: 'scene_2',
+                  script: 'Narrator: Hi',
+                ),
+              },
+            );
+        await Future<void>.delayed(Duration.zero);
+        expect(c.read(musicDraftingProvider), {'proj_abc123'});
+        h.writer.gate!.complete();
+        final res = await future;
+        expect(res, isA<Ok<WrittenMusicPrompt>>());
+        expect(c.read(musicDraftingProvider), isEmpty); // cleared
+        final sent =
+            h.writer.requests.single['scenes']! as List<MusicSceneBrief>;
+        expect(sent.map((s) => s.voiceover), ['', 'Narrator: Hi']);
+        expect(sent.map((s) => s.title), ['One', 'Two']);
+      },
+    );
+
+    test(
+      'drafting is cleared and the failure returned when the AI fails',
+      () async {
+        final h = _H()
+          ..writer.result = const Result.err(ServerFailure('Model down.'));
+        final c = await h.container();
+        final res = await c
+            .read(projectStudioControllerProvider.notifier)
+            .writeMusicPrompt(project: _project(), scenes: [_scene(1)]);
+        expect((res as Err<WrittenMusicPrompt>).failure.message, 'Model down.');
+        expect(c.read(musicDraftingProvider), isEmpty);
+        expect(
+          h.music.music,
+          isNull,
+        ); // nothing saved by the controller call itself
+      },
+    );
+  });
+
   group('export mix', () {
     test(
       'voiceoverMixInputs lists only scenes that have audio, in timeline order',
@@ -237,8 +310,12 @@ void main() {
       WidgetTester tester, {
       ProjectMusic? music,
       List<Scene> scenes = const [],
+      Map<String, String> voiceoverScripts = const {},
+      void Function(_H h)? arrange,
     }) async {
       final h = _H()..music.music = music;
+      h.voiceovers.scripts.addAll(voiceoverScripts);
+      arrange?.call(h);
       final c = await h.container();
       await tester.pumpWidget(
         UncontrolledProviderScope(
@@ -270,26 +347,230 @@ void main() {
         tester.widget<ButtonStyleButton>(find.byKey(ValueKey(key))).onPressed !=
         null;
 
+    const aiBrief = 'AI brief: playful ukulele, 110 BPM, bright hook.';
+
     testWidgets(
-      'generate stays disabled until there is a prompt; draft fills it',
+      'with no scenes nothing is drafted on open; the AI button writes from the concept',
       (tester) async {
-        await pump(
+        final h = await pump(tester);
+        expect(h.writer.requests, isEmpty); // not billed for an empty timeline
+        expect(field(tester), isEmpty);
+        expect(enabled(tester, 'music-generate'), isFalse);
+        expect(find.byKey(const ValueKey('music-basis')), findsNothing);
+        expect(
+          find.textContaining('Write with AI · ≈1 credit'),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const ValueKey('music-draft')));
+        await tester.pump();
+        await tester.pump();
+        expect(
+          h.writer.requests.single['concept'],
+          contains('Mimi sorts toys'),
+        );
+        expect(field(tester), aiBrief);
+        expect(enabled(tester, 'music-generate'), isTrue);
+        expect(find.text('≈ $kMusicCredits credits'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'opens with the AI having read every scene and voice-over, and saves its draft',
+      (tester) async {
+        final scenes = [
+          for (var i = 1; i <= 3; i++) _scene(i, title: 'Beat $i'),
+        ];
+        final h = await pump(
+          tester,
+          scenes: scenes,
+          voiceoverScripts: {
+            'scene_1': 'Narrator: Hello there',
+            'scene_2': 'Narrator: Wait for it',
+          },
+        );
+        await tester.pump();
+        await tester.pump();
+
+        // The writer got ALL the scenes in order, with each voice-over.
+        final sent =
+            h.writer.requests.single['scenes']! as List<MusicSceneBrief>;
+        expect(sent.map((s) => s.index), [1, 2, 3]);
+        expect(sent.map((s) => s.title), ['Beat 1', 'Beat 2', 'Beat 3']);
+        expect(sent.map((s) => s.voiceover), [
+          'Narrator: Hello there',
+          'Narrator: Wait for it',
+          '',
+        ]);
+        expect(sent.map((s) => s.durationSec), [8, 8, 8]);
+
+        // Its text is what the creator sees, already saved (so a reopen won't
+        // draft and bill again); nothing was generated.
+        expect(field(tester), aiBrief);
+        expect(h.music.music?.prompt, aiBrief);
+        expect(h.gen.requests, isEmpty);
+        expect(
+          tester.widget<Text>(find.byKey(const ValueKey('music-basis'))).data,
+          'Drafted from your 3 scenes and 2 voice-overs (24s) — edit it freely.',
+        );
+        expect(enabled(tester, 'music-generate'), isTrue);
+        expect(
+          find.byKey(const ValueKey('music-save')),
+          findsNothing,
+        ); // synced
+      },
+    );
+
+    testWidgets('shows progress while the AI writes and locks the field', (
+      tester,
+    ) async {
+      final h = await pump(
+        tester,
+        scenes: [_scene(1)],
+        arrange: (h) => h.writer.gate = Completer<void>(),
+      );
+      await tester.pump();
+      expect(
+        find.text('Writing the music prompt from your scenes and voice-overs…'),
+        findsOneWidget,
+      );
+      expect(enabled(tester, 'music-generate'), isFalse);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('music-prompt')))
+            .enabled,
+        isFalse,
+      );
+      h.writer.gate!.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('Writing the music prompt'), findsNothing);
+      expect(field(tester), aiBrief);
+    });
+
+    testWidgets('anything typed while the AI is writing is never replaced', (
+      tester,
+    ) async {
+      // The field locks during the call, but a draft that lands after the creator
+      // has text (e.g. restored from the stream) must still not overwrite it.
+      final h = await pump(
+        tester,
+        scenes: [_scene(1)],
+        arrange: (h) => h.writer.gate = Completer<void>(),
+      );
+      await tester.pump();
+      (tester
+                  .widget<TextField>(find.byKey(const ValueKey('music-prompt')))
+                  .controller!)
+              .text =
+          'My own words';
+      h.writer.gate!.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(field(tester), 'My own words');
+    });
+
+    testWidgets(
+      'if the AI is unavailable, a basic free draft is used and the reason shown',
+      (tester) async {
+        final h = await pump(
           tester,
           scenes: [
             _scene(1, title: 'Puzzled'),
             _scene(2, title: 'Mischief'),
           ],
+          arrange: (h) => h.writer.result = const Result.err(
+            ServerFailure('Not enough credits.'),
+          ),
         );
-        expect(enabled(tester, 'music-generate'), isFalse);
-        await tester.tap(find.byKey(const ValueKey('music-draft')));
+        await tester.pump();
+        await tester.pump();
+        expect(field(tester), contains('puzzled → mischief'));
+        expect(field(tester), contains('about 16 seconds'));
+        expect(
+          find.textContaining(
+            'The AI draft was unavailable (Not enough credits.)',
+          ),
+          findsOneWidget,
+        );
+        expect(h.music.music, isNull); // the basic draft is not saved
+        expect(enabled(tester, 'music-generate'), isTrue); // still usable
+      },
+    );
+
+    testWidgets(
+      'a stored prompt is never overwritten and the AI is not called',
+      (tester) async {
+        final h = await pump(
+          tester,
+          scenes: [_scene(1), _scene(2)],
+          music: const ProjectMusic(prompt: 'My own prompt'),
+        );
+        await tester.pump();
+        expect(field(tester), 'My own prompt');
+        expect(h.writer.requests, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'rewriting asks first; cancel keeps the text and costs nothing',
+      (tester) async {
+        final h = await pump(
+          tester,
+          scenes: [_scene(1)],
+          music: const ProjectMusic(prompt: 'My own prompt'),
+        );
         await tester.pump();
         expect(
-          field(tester),
-          contains('Mimi sorts toys into baskets by colour'),
+          find.textContaining('Rewrite with AI · ≈1 credit'),
+          findsOneWidget,
         );
-        expect(field(tester), contains('Puzzled → Mischief'));
-        expect(enabled(tester, 'music-generate'), isTrue);
-        expect(find.text('≈ $kMusicCredits credits'), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('music-draft')));
+        await tester.pumpAndSettle();
+        expect(find.text('Rewrite the prompt with AI?'), findsOneWidget);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(h.writer.requests, isEmpty);
+        expect(field(tester), 'My own prompt');
+
+        await tester.tap(find.byKey(const ValueKey('music-draft')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.widgetWithText(FilledButton, 'Rewrite'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(h.writer.requests.length, 1);
+        expect(field(tester), aiBrief);
+        expect(h.music.music?.prompt, aiBrief);
+      },
+    );
+
+    testWidgets(
+      'a failed explicit rewrite leaves the text alone and says why',
+      (tester) async {
+        await pump(
+          tester,
+          scenes: [_scene(1)],
+          music: const ProjectMusic(prompt: 'My own prompt'),
+          arrange: (h) =>
+              h.writer.result = const Result.err(ServerFailure('Model down.')),
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('music-draft')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.widgetWithText(FilledButton, 'Rewrite'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(field(tester), 'My own prompt');
+        expect(find.text('Model down.'), findsOneWidget); // toast
       },
     );
 

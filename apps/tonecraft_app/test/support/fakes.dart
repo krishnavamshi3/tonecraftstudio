@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:tonecraft_app/features/project_studio/data/text_file_saver.dart';
@@ -990,6 +991,39 @@ class FakeBackgroundMusicGeneration
             url: 'https://store/music.mp3',
             durationSec: 30,
             creditsUsed: kMusicCredits,
+          ),
+        );
+  }
+}
+
+/// In-memory [MusicPromptWriterRepository] recording each request. Set [gate] to
+/// hold the reply until the test completes it.
+class FakeMusicPromptWriter implements MusicPromptWriterRepository {
+  Result<WrittenMusicPrompt>? result;
+  Completer<void>? gate;
+  final List<Map<String, Object?>> requests = [];
+
+  @override
+  Future<Result<WrittenMusicPrompt>> write({
+    required String projectId,
+    required String title,
+    required String concept,
+    required String visualStyle,
+    required String targetAge,
+    required List<MusicSceneBrief> scenes,
+  }) async {
+    requests.add({
+      'projectId': projectId,
+      'title': title,
+      'concept': concept,
+      'scenes': scenes,
+    });
+    await gate?.future;
+    return result ??
+        const Result.ok(
+          WrittenMusicPrompt(
+            prompt: 'AI brief: playful ukulele, 110 BPM, bright hook.',
+            creditsUsed: kMusicDraftCredits,
           ),
         );
   }
