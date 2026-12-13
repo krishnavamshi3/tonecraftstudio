@@ -22,12 +22,14 @@ import '../data/clip_downloader.dart';
 import '../data/api_frame_generation_repository.dart';
 import '../data/api_scene_direction_repository.dart';
 import '../data/api_scene_recommendation_repository.dart';
+import '../data/api_cast_suggestion_repository.dart';
 import '../data/api_script_generation_repository.dart';
 import '../data/api_transcription_repository.dart';
 import '../data/api_video_generation_repository.dart';
 import '../data/firebase_audio_uploader.dart';
 import '../data/firestore_ledger_repository.dart';
 import '../data/firestore_project_repository.dart';
+import '../data/text_file_saver.dart';
 import '../data/firestore_scene_repository.dart';
 
 const _kDefaultVisualStyle = '3D Stop-Motion Felt Storybook';
@@ -45,6 +47,12 @@ final scriptGenerationRepositoryProvider = Provider<ScriptGenerationRepository>(
     );
   },
 );
+
+final castSuggestionRepositoryProvider = Provider<CastSuggestionRepository>((
+  ref,
+) {
+  return ApiCastSuggestionRepository(ref.watch(apiClientProvider));
+});
 
 final audioUploaderProvider = Provider<AudioUploader>((ref) {
   return FirebaseAudioUploader(FirebaseStorage.instance);
@@ -69,6 +77,10 @@ final formatValidationRepositoryProvider = Provider<FormatValidationRepository>(
 final clipDownloaderProvider = Provider<ClipDownloader>((ref) {
   return ShareClipDownloader();
 });
+
+final textFileSaverProvider = Provider<TextFileSaver>(
+  (ref) => const ShareTextFileSaver(),
+);
 
 final audioGenerationRepositoryProvider = Provider<AudioGenerationRepository>((
   ref,
@@ -195,6 +207,8 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
   ProjectRepository get _repo => ref.read(projectRepositoryProvider);
   ScriptGenerationRepository get _scriptGen =>
       ref.read(scriptGenerationRepositoryProvider);
+  CastSuggestionRepository get _castSuggestion =>
+      ref.read(castSuggestionRepositoryProvider);
   AudioUploader get _audioUploader => ref.read(audioUploaderProvider);
   AudioProbeRepository get _audioProbe =>
       ref.read(audioProbeRepositoryProvider);
@@ -225,6 +239,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     ProjectType? projectType,
     Deliverables deliverables = const Deliverables(),
     double? creditBudget,
+    List<String> castCharacterIds = const [],
   }) async {
     final uid = ref.read(authStateProvider).valueOrNull?.uid;
     if (uid == null) {
@@ -242,7 +257,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       productionFlow: productionFlow ?? projectType?.flow,
       projectType: projectType,
       creditBudget: creditBudget,
-      castCharacterIds: const [],
+      castCharacterIds: castCharacterIds,
       deliverables: deliverables,
       approvedForGeneration: false,
       sceneCount: 0,
@@ -388,6 +403,40 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     );
   }
 
+  /// Ask the AI which characters the project's concept needs and which of the
+  /// creator's [candidates] (global characters not yet in the cast) fit. Nothing
+  /// is saved — the creator reviews the proposal and then edits the cast freely.
+  Future<Result<CastSuggestion>> suggestCast({
+    required Project project,
+    required List<Character> candidates,
+  }) {
+    if (project.concept.trim().isEmpty) {
+      return Future.value(
+        const Result.err(
+          ValidationFailure('Add a concept to the project first.'),
+        ),
+      );
+    }
+    return _withState(
+      () => _castSuggestion.suggest(
+        title: project.title,
+        concept: project.concept,
+        visualStyle: project.visualStyle,
+        targetAge: project.targetAge,
+        projectId: project.id,
+        candidates: [
+          for (final c in candidates)
+            CastCandidate(
+              id: c.id,
+              name: c.name,
+              tag: c.handle,
+              styleDna: c.styleDna,
+            ),
+        ],
+      ),
+    );
+  }
+
   /// Check a story script against the ToneCraft Script Format and the project's
   /// cast (free, no model call). Nothing is saved.
   Future<Result<FormatReport>> checkScript(
@@ -442,17 +491,46 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     required List<ScriptCastMember> cast,
     String? userNotes,
     String? currentScript,
+  }) => _ideate(
+    docType: 'storyscript',
+    project: project,
+    cast: cast,
+    userNotes: userNotes,
+    current: currentScript,
+  );
+
+  /// Ask the AI to ideate song/rhyme lyrics from the project's concept. Not
+  /// saved: the creator reviews/edits them, then saves with [saveLyrics].
+  Future<Result<GeneratedScript>> ideateLyrics({
+    required Project project,
+    List<ScriptCastMember> cast = const [],
+    String? userNotes,
+    String? currentLyrics,
+  }) => _ideate(
+    docType: 'lyric',
+    project: project,
+    cast: cast,
+    userNotes: userNotes,
+    current: currentLyrics,
+  );
+
+  Future<Result<GeneratedScript>> _ideate({
+    required String docType,
+    required Project project,
+    required List<ScriptCastMember> cast,
+    String? userNotes,
+    String? current,
   }) {
     return _withState(
       () => _scriptGen.generate(
-        docType: 'storyscript',
+        docType: docType,
         title: project.title,
         concept: project.concept,
         visualStyle: project.visualStyle,
         targetAge: project.targetAge,
         vocalMode: project.vocalMode?.wire ?? 'mixed',
         userNotes: userNotes,
-        currentScript: currentScript,
+        currentScript: current,
         projectId: project.id,
         cast: cast,
       ),

@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:tonecraft_app/features/project_studio/data/text_file_saver.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
@@ -150,6 +151,46 @@ class FakeScriptGenerationRepository implements ScriptGenerationRepository {
             creditsUsed: 1,
           ),
         );
+  }
+}
+
+/// In-memory [CastSuggestionRepository] for tests.
+class FakeCastSuggestionRepository implements CastSuggestionRepository {
+  FakeCastSuggestionRepository({this.result});
+
+  Result<CastSuggestion>? result;
+  List<CastCandidate> lastCandidates = const [];
+  String? lastConcept;
+  int calls = 0;
+
+  @override
+  Future<Result<CastSuggestion>> suggest({
+    required String title,
+    required String concept,
+    required String visualStyle,
+    required String targetAge,
+    required List<CastCandidate> candidates,
+    String? projectId,
+  }) async {
+    calls++;
+    lastCandidates = candidates;
+    lastConcept = concept;
+    return result ??
+        const Result.ok(CastSuggestion(matches: [], newCharacters: []));
+  }
+}
+
+/// Records saved text files instead of opening a share sheet.
+class FakeTextFileSaver implements TextFileSaver {
+  final saved = <String, String>{};
+
+  @override
+  Future<Result<void>> save({
+    required String filename,
+    required String text,
+  }) async {
+    saved[filename] = text;
+    return const Result.ok(null);
   }
 }
 

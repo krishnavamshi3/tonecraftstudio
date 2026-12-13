@@ -15,11 +15,15 @@ import 'character_vault_page.dart' show pickCharacterImage;
 /// Flow-style character editor: name + info, hero image, "What do you want to
 /// change?" with model selection, and a version history. `/vault/new` creates;
 /// `/vault/:id` edits. `?project=<id>` pre-scopes a new character to a project.
+/// `?from=<characterId>` on a new character develops a **variant** of that
+/// character (e.g. Mimi in her kitchen outfit): it starts from the parent's
+/// look and the "What do you want to change?" bar applies the new outfit.
 class CharacterEditorPage extends ConsumerStatefulWidget {
   const CharacterEditorPage({
     super.key,
     required this.characterId,
     this.projectId,
+    this.fromCharacterId,
   });
 
   static const routeBase = '/vault';
@@ -28,8 +32,16 @@ class CharacterEditorPage extends ConsumerStatefulWidget {
   final String characterId; // 'new' or an existing id
   final String? projectId;
 
-  static String pathFor(String id, {String? projectId}) =>
-      '$routeBase/$id${projectId == null ? '' : '?project=$projectId'}';
+  /// New character only: the character to develop a variant from.
+  final String? fromCharacterId;
+
+  static String pathFor(String id, {String? projectId, String? fromId}) {
+    final query = [
+      if (projectId != null) 'project=$projectId',
+      if (fromId != null) 'from=$fromId',
+    ];
+    return '$routeBase/$id${query.isEmpty ? '' : '?${query.join('&')}'}';
+  }
 
   @override
   ConsumerState<CharacterEditorPage> createState() =>
@@ -44,6 +56,9 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
       ? newCharacterId()
       : widget.characterId;
   Character? _existing;
+
+  /// The character a new variant extends (null for a plain character).
+  Character? _parent;
   bool _loaded = false;
   String? _projectId;
   String? _imageUrl;
@@ -54,6 +69,23 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
   String? _error;
 
   bool get _isNew => widget.characterId == CharacterEditorPage.newId;
+
+  bool get _isVariant => _isNew && widget.fromCharacterId != null;
+
+  /// Start a variant from [parent]: its look is the base image, the name is a
+  /// prefix the creator completes ("Mimi – Kitchen"), and the info carries over.
+  void _hydrateVariant(Character parent) {
+    _parent = parent;
+    _name.text = '${parent.name} – ';
+    _info.text = parent.styleDna;
+    _imageUrl = parent.mainImage?.url;
+    _aiGenerated = true;
+    if (_imageUrl != null) {
+      _history.add(
+        AssetVersion(url: _imageUrl!, note: 'Original · ${parent.name}'),
+      );
+    }
+  }
 
   @override
   void initState() {
@@ -115,6 +147,11 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
       res.fold((f) => _error = f.message, (g) {
         _imageUrl = g.referenceImageUrl;
         _aiGenerated = true;
+        // A variant's info must describe the new look, since scenes are
+        // prompted from it.
+        if (_isVariant && editing) {
+          _info.text = '${_info.text.trim()}\nOutfit/look: $change';
+        }
         _history.add(
           AssetVersion(
             url: g.referenceImageUrl,
@@ -164,6 +201,14 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
   }
 
   Future<void> _done() async {
+    if (_isVariant && _imageUrl == _parent?.mainImage?.url) {
+      setState(
+        () => _error =
+            'Describe the new outfit/look under "What do you want to change?" '
+            'and generate it — or upload an image — before saving.',
+      );
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -178,6 +223,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
           projectId: _projectId,
           imageUrl: _imageUrl,
           aiGenerated: _aiGenerated,
+          parentCharacterId: _parent?.id,
         );
     if (!mounted) return;
     setState(() => _busy = false);
@@ -206,6 +252,21 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
   @override
   Widget build(BuildContext context) {
     final characters = ref.watch(charactersStreamProvider);
+    if (!_loaded && _isVariant) {
+      final found = characters.valueOrNull?.where(
+        (c) => c.id == widget.fromCharacterId,
+      );
+      if (found != null && found.isNotEmpty) {
+        _hydrateVariant(found.first);
+        _loaded = true;
+      } else if (characters.hasValue) {
+        return const Scaffold(
+          body: Center(child: Text('Original character not found.')),
+        );
+      } else {
+        return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      }
+    }
     if (!_loaded && !_isNew) {
       final found = characters.valueOrNull?.where((c) => c.id == _id);
       if (found != null && found.isNotEmpty) {
@@ -230,7 +291,11 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
               context.canPop() ? context.pop() : context.go('/vault'),
         ),
         title: Text(
-          _name.text.trim().isEmpty ? 'New character' : _name.text.trim(),
+          _name.text.trim().isEmpty
+              ? 'New character'
+              : _isVariant
+              ? 'New version of ${_parent?.name ?? 'character'}'
+              : _name.text.trim(),
         ),
         actions: [
           Padding(

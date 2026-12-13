@@ -166,12 +166,52 @@ void main() {
       ),
     );
 
-    testWidgets('lyrics step gates audio generation on saved lyrics', (
+    testWidgets(
+      'lyrics: Ideate is default; Done saves; audio needs saved lyrics',
+      (tester) async {
+        final c = ProviderContainer(
+          overrides: [
+            projectRepositoryProvider.overrideWithValue(
+              FakeProjectRepository(),
+            ),
+          ],
+        );
+        addTearDown(c.dispose);
+        await tester.pumpWidget(
+          host(
+            SongLyricsAudioStep(
+              project: _p(),
+              busy: false,
+              onUploadAudio: () {},
+              onGenerateSong: () {},
+            ),
+            c,
+          ),
+        );
+        OutlinedButton gen() => tester.widget(
+          find.widgetWithText(OutlinedButton, 'Generate audio from lyrics'),
+        );
+        expect(
+          tester
+              .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Ideate'))
+              .selected,
+          isTrue,
+        );
+        expect(find.text('Generate lyrics'), findsOneWidget);
+        expect(find.text('Done'), findsNothing); // no draft yet
+        expect(gen().onPressed, isNull);
+        expect(find.text('Upload lyrics file'), findsNothing); // Manual only
+      },
+    );
+
+    testWidgets('lyrics: Generate sends notes, shows the draft; Done is gated', (
       tester,
     ) async {
+      final gen = FakeScriptGenerationRepository();
       final c = ProviderContainer(
         overrides: [
           projectRepositoryProvider.overrideWithValue(FakeProjectRepository()),
+          scriptGenerationRepositoryProvider.overrideWithValue(gen),
         ],
       );
       addTearDown(c.dispose);
@@ -181,25 +221,84 @@ void main() {
             project: _p(),
             busy: false,
             onUploadAudio: () {},
-            onGenerateLyrics: () {},
             onGenerateSong: () {},
           ),
           c,
         ),
       );
-      FilledButton save() =>
-          tester.widget(find.widgetWithText(FilledButton, 'Save lyrics'));
-      OutlinedButton gen() => tester.widget(
-        find.widgetWithText(OutlinedButton, 'Generate audio from lyrics'),
+      await tester.enterText(
+        find.widgetWithText(
+          TextField,
+          'Your thoughts on the lyrics (optional)',
+        ),
+        'gentle lullaby',
       );
-      expect(save().onPressed, isNull);
-      expect(gen().onPressed, isNull);
+      await tester.tap(find.text('Generate lyrics'));
+      await tester.pumpAndSettle();
+      expect(gen.docTypes, ['lyric']);
+      expect(gen.lastUserNotes, 'gentle lullaby');
+      expect(gen.lastCurrentScript, isNull);
+      expect(find.text('Review & edit the lyrics'), findsOneWidget);
+      // The draft differs from what is saved, so Done is enabled; audio is not.
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Done'))
+            .onPressed,
+        isNotNull,
+      );
+      expect(
+        tester
+            .widget<OutlinedButton>(
+              find.widgetWithText(OutlinedButton, 'Generate audio from lyrics'),
+            )
+            .onPressed,
+        isNull,
+      );
 
-      await tester.enterText(find.byType(TextField), 'Twinkle twinkle');
+      // Revising sends the current draft + the requested changes.
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Ask AI to change the lyrics'),
+        'shorter chorus',
+      );
       await tester.pump();
-      expect(save().onPressed, isNotNull);
-      expect(gen().onPressed, isNull); // unsaved edits
-      expect(find.text('Ideate with AI'), findsOneWidget);
+      await tester.ensureVisible(find.text('Revise with AI'));
+      await tester.tap(find.text('Revise with AI'));
+      await tester.pumpAndSettle();
+      expect(gen.lastUserNotes, 'shorter chorus');
+      expect(gen.lastCurrentScript, contains('Twinkle'));
+    });
+
+    testWidgets('lyrics: Manual offers template download + upload', (
+      tester,
+    ) async {
+      final saver = FakeTextFileSaver();
+      final c = ProviderContainer(
+        overrides: [
+          projectRepositoryProvider.overrideWithValue(FakeProjectRepository()),
+          textFileSaverProvider.overrideWithValue(saver),
+        ],
+      );
+      addTearDown(c.dispose);
+      await tester.pumpWidget(
+        host(
+          SongLyricsAudioStep(
+            project: _p(),
+            busy: false,
+            onUploadAudio: () {},
+            onGenerateSong: () {},
+          ),
+          c,
+        ),
+      );
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Manual'));
+      await tester.pump();
+      expect(find.text('Generate lyrics'), findsNothing);
+      expect(find.text('Upload lyrics file'), findsOneWidget);
+      await tester.tap(find.text('Download template (.txt)'));
+      await tester.pumpAndSettle();
+      final file = saver.saved['tonecraft-lyrics-template.txt'];
+      expect(file, startsWith('Type: lyric'));
+      expect(file, contains('[Chorus]'));
     });
 
     testWidgets('transcript step lists timed, typed segments', (tester) async {

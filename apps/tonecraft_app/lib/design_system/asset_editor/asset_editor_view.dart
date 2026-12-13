@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MaxLengthEnforcement;
 
 import '../breakpoints.dart';
 import 'image_model_choice.dart';
@@ -25,6 +26,9 @@ class ScopeProject {
 /// left, the hero image in the middle, version history on the right and a
 /// "What do you want to change?" bar with model selection underneath.
 /// Pure presentation — the host page owns state and persistence.
+/// Max characters of character/location info the backend accepts.
+const int kAssetInfoMaxLength = 2000;
+
 class AssetEditorView extends StatelessWidget {
   const AssetEditorView({
     super.key,
@@ -152,6 +156,11 @@ class _InfoPane extends StatelessWidget {
           controller: view.info,
           minLines: 8,
           maxLines: 14,
+          // Mirrors firestore.rules (`styleDna` / `description` <= 2000). Not
+          // enforced on input so pasted text is never silently cut; the counter
+          // turns red and saving shows an explicit error instead.
+          maxLength: kAssetInfoMaxLength,
+          maxLengthEnforcement: MaxLengthEnforcement.none,
           decoration: InputDecoration(
             labelText: '${view.kindLabel} info',
             alignLabelWithHint: true,

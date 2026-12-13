@@ -110,12 +110,31 @@ superseded — it recovered assets from the local filesystem, irrelevant with GC
 - request `{ docType: 'lyric'|'storyscript', agentModel?, userNotes?, currentScript?, projectId?,
   project: { title, concept, visualStyle, targetAge, vocalMode }, characters: [{ name, role, styleDna }] }`
 - response `{ scriptText, docType, modelUsed, creditsUsed }`
-- `currentScript` (storyscript re-ideation): the model **revises** that script applying `userNotes` as the
+- `currentScript` (re-ideation, `lyric` and `storyscript`): the model **revises** that text applying `userNotes` as the
   requested changes, returning the full revised script. Cast + concept always come from the project.
 
 Builds a doc-type-specific prompt (ported verbatim), runs the selected agent model, strips code fences,
 and bills the agent model's batch credits (flash-lite 1 / hydrogen 2 / neon 4). The client persists
 `scriptText` onto the project.
+
+## Character variants (Firestore, no endpoint)
+
+`/characters/{id}` takes an optional `parentCharacterId` (string ≤ 128): the character this one was developed
+from (same character, different outfit/look — e.g. "Mimi – Kitchen" from "Mimi"). Set on **create only**
+(immutable: not in the update allow-list). The new image is made with `characters_generate` edit mode
+(`baseImageUrl` + `editInstruction`); a variant has its own `@Tag`, can be Global or project-scoped.
+
+## Cast suggestion (concept → characters)
+
+`suggest_cast` (Bearer ID token) — read the project concept, identify the characters it needs and match them
+against the creator's Global Characters. Nothing is saved: the client shows the result and the creator adds,
+edits or removes characters afterwards.
+- request `{ agentModel?, projectId?, project: { title, concept, targetAge, visualStyle }, candidates: [{ id, name, tag?, styleDna? }] }`
+  (`candidates` = the creator's global characters not already in the cast; ≤ 60 are used)
+- response `{ matches: [{ characterId, role, reason }], newCharacters: [{ name, role, description }], modelUsed, creditsUsed }`
+- `matches[].characterId` is always one of the request's `candidates` (unknown ids are dropped);
+  `role` ∈ the app's cast roles {Lead Character, Action Performer, Lead Singer, Co-Star, Narrator, Sidekick} (unknown → Co-Star);
+  `newCharacters` are story characters no candidate fits (≤ 6). Bills the agent model's batch credits (flash-lite = 1).
 
 ## Audio: probe + generation (Phase 2)
 

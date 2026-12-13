@@ -6,6 +6,7 @@ import 'package:tonecraft_app/features/character_vault/presentation/character_pr
 import 'package:tonecraft_app/features/project_studio/presentation/project_providers.dart';
 import 'package:tonecraft_app/features/project_studio/presentation/project_steps.dart';
 import 'package:tonecraft_app/features/project_studio/presentation/story_steps.dart';
+import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
 import '../../support/fakes.dart';
@@ -251,12 +252,20 @@ void main() {
   });
 
   group('StoryScriptStep', () {
-    Widget host(Project p, List<Character> chars) => ProviderScope(
+    Widget host(
+      Project p,
+      List<Character> chars, {
+      FakeScriptGenerationRepository? gen,
+      FakeTextFileSaver? saver,
+    }) => ProviderScope(
       overrides: [
         projectRepositoryProvider.overrideWithValue(FakeProjectRepository()),
         formatValidationRepositoryProvider.overrideWithValue(
           FakeFormatValidationRepository(),
         ),
+        if (gen != null)
+          scriptGenerationRepositoryProvider.overrideWithValue(gen),
+        if (saver != null) textFileSaverProvider.overrideWithValue(saver),
         charactersStreamProvider.overrideWith((ref) => Stream.value(chars)),
       ],
       child: MaterialApp(
@@ -268,58 +277,128 @@ void main() {
       ),
     );
 
-    testWidgets('re-ideate sends the current script + changes + project cast', (
+    final twoChars = [_char('c1', 'Luna'), _char('c2', 'Milo')];
+
+    testWidgets(
+      'Ideate is the default: thoughts box + Generate, no editor yet',
+      (tester) async {
+        await tester.pumpWidget(host(_p(cast: ['c1']), twoChars));
+        await tester.pump();
+        expect(find.widgetWithText(ChoiceChip, 'Ideate'), findsOneWidget);
+        expect(find.widgetWithText(ChoiceChip, 'Manual'), findsOneWidget);
+        expect(
+          tester
+              .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Ideate'))
+              .selected,
+          isTrue,
+        );
+        expect(find.text('Generate script'), findsOneWidget);
+        expect(find.text('Review & edit the script'), findsNothing);
+        expect(find.text('Done'), findsNothing);
+        expect(find.text('Upload script file'), findsNothing);
+      },
+    );
+
+    testWidgets('tapping a cast chip tags the character in the notes', (
+      tester,
+    ) async {
+      await tester.pumpWidget(host(_p(cast: ['c1', 'c2']), twoChars));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(ActionChip, '@Luna'));
+      await tester.tap(find.widgetWithText(ActionChip, '@Milo'));
+      await tester.pump();
+      final notes = tester.widget<TextField>(
+        find.widgetWithText(
+          TextField,
+          'Your thoughts on the script (optional)',
+        ),
+      );
+      expect(notes.controller!.text, '@Luna @Milo ');
+    });
+
+    testWidgets(
+      'Generate sends the notes + project cast, then shows the draft',
+      (tester) async {
+        final gen = FakeScriptGenerationRepository(
+          result: const Result.ok(
+            GeneratedScript(
+              scriptText: _script,
+              docType: 'storyscript',
+              modelUsed: 'fake',
+              creditsUsed: 1,
+            ),
+          ),
+        );
+        await tester.pumpWidget(host(_p(cast: ['c1']), twoChars, gen: gen));
+        await tester.pump();
+        await tester.enterText(
+          find.widgetWithText(
+            TextField,
+            'Your thoughts on the script (optional)',
+          ),
+          '@Luna is shy',
+        );
+        await tester.tap(find.text('Generate script'));
+        await tester.pumpAndSettle();
+
+        expect(gen.lastUserNotes, '@Luna is shy');
+        expect(gen.lastCurrentScript, isNull); // a fresh draft, not a revision
+        expect(gen.lastCast.map((c) => c.name), ['Luna']); // c1 only
+        expect(find.text('Review & edit the script'), findsOneWidget);
+        expect(find.text('Done'), findsOneWidget);
+        expect(find.text('Generate a new draft'), findsOneWidget);
+      },
+    );
+
+    testWidgets('revise sends the current script + changes + project cast', (
       tester,
     ) async {
       final gen = FakeScriptGenerationRepository();
       await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            projectRepositoryProvider.overrideWithValue(
-              FakeProjectRepository(),
-            ),
-            formatValidationRepositoryProvider.overrideWithValue(
-              FakeFormatValidationRepository(),
-            ),
-            scriptGenerationRepositoryProvider.overrideWithValue(gen),
-            charactersStreamProvider.overrideWith(
-              (ref) => Stream.value([_char('c1', 'Luna'), _char('c2', 'Milo')]),
-            ),
-          ],
-          child: MaterialApp(
-            home: Scaffold(
-              body: SingleChildScrollView(
-                child: StoryScriptStep(project: _p(cast: ['c1']), busy: false),
-              ),
-            ),
-          ),
+        host(
+          _p(cast: ['c1'], script: _script),
+          twoChars,
+          gen: gen,
         ),
       );
       await tester.pump();
-      // No script yet: no change box / re-ideate button.
-      expect(find.text('Re-ideate with changes'), findsNothing);
-
-      await tester.enterText(find.byType(TextField).first, _script);
-      await tester.pump();
-      OutlinedButton reideate() => tester.widget(
-        find.widgetWithText(OutlinedButton, 'Re-ideate with changes'),
-      );
-      expect(reideate().onPressed, isNull); // needs a change description
+      OutlinedButton revise() =>
+          tester.widget(find.widgetWithText(OutlinedButton, 'Revise with AI'));
+      expect(revise().onPressed, isNull); // needs a change description
 
       await tester.enterText(
         find.widgetWithText(TextField, 'Ask AI to change the script'),
         'make scene 2 funnier',
       );
       await tester.pump();
-      await tester.ensureVisible(find.text('Re-ideate with changes'));
-      await tester.tap(find.text('Re-ideate with changes'));
+      await tester.ensureVisible(find.text('Revise with AI'));
+      await tester.tap(find.text('Revise with AI'));
       await tester.pumpAndSettle();
 
       expect(gen.docTypes, ['storyscript']);
       expect(gen.lastUserNotes, 'make scene 2 funnier');
       expect(gen.lastCurrentScript, _script.trim());
-      // Cast comes from the characters added to the project (c1 only).
       expect(gen.lastCast.map((c) => c.name), ['Luna']);
+    });
+
+    testWidgets('Manual: download template + upload, no AI controls', (
+      tester,
+    ) async {
+      final saver = FakeTextFileSaver();
+      await tester.pumpWidget(host(_p(cast: ['c1']), twoChars, saver: saver));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Manual'));
+      await tester.pump();
+
+      expect(find.text('Generate script'), findsNothing);
+      expect(find.text('Upload script file'), findsOneWidget);
+      await tester.tap(find.text('Download template (.txt)'));
+      await tester.pumpAndSettle();
+
+      final file = saver.saved['tonecraft-script-template.txt'];
+      expect(file, isNotNull);
+      expect(isTcsText(file!), isTrue);
+      expect(file, contains('Cast: Luna')); // uses the project's real cast
     });
 
     testWidgets('asks to cast characters first', (tester) async {
@@ -327,22 +406,37 @@ void main() {
       expect(find.textContaining('Cast your characters first'), findsOneWidget);
     });
 
-    testWidgets('only enables save after typing, and checks on demand', (
-      tester,
-    ) async {
-      await tester.pumpWidget(host(_p(cast: ['c1']), [_char('c1', 'Luna')]));
-      await tester.pump();
-      FilledButton save() =>
-          tester.widget(find.widgetWithText(FilledButton, 'Validate & save'));
-      expect(save().onPressed, isNull);
-      await tester.enterText(find.byType(TextField), _script);
-      await tester.pump();
-      expect(save().onPressed, isNotNull);
-      await tester.ensureVisible(find.text('Check script'));
-      await tester.tap(find.text('Check script'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('✓ Valid'), findsOneWidget);
-    });
+    testWidgets(
+      'Done is only enabled for an edited script; check is on demand',
+      (tester) async {
+        await tester.pumpWidget(
+          host(_p(cast: ['c1'], script: _script), [_char('c1', 'Luna')]),
+        );
+        await tester.pump();
+        // Saved and unchanged: nothing to save.
+        expect(
+          tester
+              .widget<FilledButton>(find.widgetWithText(FilledButton, 'Saved'))
+              .onPressed,
+          isNull,
+        );
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Review & edit the script'),
+          _script.replaceFirst('Moonrise', 'Sunrise'),
+        );
+        await tester.pump();
+        expect(
+          tester
+              .widget<FilledButton>(find.widgetWithText(FilledButton, 'Done'))
+              .onPressed,
+          isNotNull,
+        );
+        await tester.ensureVisible(find.text('Check script'));
+        await tester.tap(find.text('Check script'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('✓ Valid'), findsOneWidget);
+      },
+    );
   });
 
   test('storyScriptTemplate uses the real cast and is TCS', () {

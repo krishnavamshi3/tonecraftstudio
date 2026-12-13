@@ -90,6 +90,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => CharacterEditorPage(
           characterId: state.pathParameters['id'] ?? CharacterEditorPage.newId,
           projectId: state.uri.queryParameters['project'],
+          fromCharacterId: state.uri.queryParameters['from'],
         ),
       ),
       GoRoute(

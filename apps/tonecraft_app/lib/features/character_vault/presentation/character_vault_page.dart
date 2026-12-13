@@ -9,6 +9,7 @@ import 'package:tonecraft_domain/tonecraft_domain.dart';
 import '../../../design_system/app_shell.dart';
 import '../../../design_system/confirm_dialog.dart';
 import 'character_editor_page.dart';
+import 'character_actions.dart';
 import 'character_providers.dart';
 import 'move_to_global_page.dart';
 
@@ -79,57 +80,79 @@ class _CharacterCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final mainUrl = character.mainImage?.url;
     final color = _parseColor(character.accentColor);
+    final parentName = character.parentCharacterId == null
+        ? null
+        : ref
+              .watch(charactersStreamProvider)
+              .valueOrNull
+              ?.where((c) => c.id == character.parentCharacterId)
+              .map((c) => c.name)
+              .firstOrNull;
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          children: [
-            CircleAvatar(
-              radius: 28,
-              backgroundColor: color.withValues(alpha: 0.18),
-              foregroundColor: color,
-              backgroundImage: mainUrl == null ? null : NetworkImage(mainUrl),
-              child: mainUrl != null
-                  ? null
-                  : Text(
-                      character.name.isNotEmpty
-                          ? character.name.characters.first.toUpperCase()
-                          : '?',
-                    ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    character.name,
-                    style: Theme.of(context).textTheme.titleMedium,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  Text(
-                    '${character.images.length} '
-                    '${character.images.length == 1 ? 'image' : 'images'}'
-                    '${character.isGlobal ? ' · Global' : ''}',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onLongPress: () => showCharacterActions(
+          context,
+          character,
+          onEdit: () => context.push(CharacterEditorPage.pathFor(character.id)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: 28,
+                backgroundColor: color.withValues(alpha: 0.18),
+                foregroundColor: color,
+                backgroundImage: mainUrl == null ? null : NetworkImage(mainUrl),
+                child: mainUrl != null
+                    ? null
+                    : Text(
+                        character.name.isNotEmpty
+                            ? character.name.characters.first.toUpperCase()
+                            : '?',
+                      ),
               ),
-            ),
-            IconButton(
-              tooltip: 'Edit',
-              onPressed: () =>
-                  context.push(CharacterEditorPage.pathFor(character.id)),
-              icon: const Icon(Icons.edit_outlined),
-            ),
-            IconButton(
-              tooltip: 'Delete',
-              onPressed: () => _confirmDelete(context, ref),
-              icon: const Icon(Icons.delete_outline),
-            ),
-          ],
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      character.name,
+                      style: Theme.of(context).textTheme.titleMedium,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      '${character.images.length} '
+                      '${character.images.length == 1 ? 'image' : 'images'}'
+                      '${character.isGlobal ? ' · Global' : ''}'
+                      '${character.isVariant ? ' · Version of ${parentName ?? 'another character'}' : ''}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'New version (outfit / look)',
+                onPressed: () => developCharacterVariant(context, character),
+                icon: const Icon(Icons.checkroom_outlined),
+              ),
+              IconButton(
+                tooltip: 'Edit',
+                onPressed: () =>
+                    context.push(CharacterEditorPage.pathFor(character.id)),
+                icon: const Icon(Icons.edit_outlined),
+              ),
+              IconButton(
+                tooltip: 'Delete',
+                onPressed: () => _confirmDelete(context, ref),
+                icon: const Icon(Icons.delete_outline),
+              ),
+            ],
+          ),
         ),
       ),
     );

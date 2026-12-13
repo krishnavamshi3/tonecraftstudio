@@ -6,6 +6,7 @@ import 'package:tonecraft_domain/tonecraft_domain.dart';
 
 import '../../../design_system/app_shell.dart';
 import '../../../design_system/confirm_dialog.dart';
+import 'concept_form.dart';
 import 'project_options.dart';
 import 'project_providers.dart';
 
@@ -234,7 +235,7 @@ class _CreateProjectSheet extends ConsumerStatefulWidget {
 
 class _CreateProjectSheetState extends ConsumerState<_CreateProjectSheet> {
   final _title = TextEditingController();
-  final _concept = TextEditingController();
+  final _concept = ConceptFormController();
   final _budget = TextEditingController();
   ProjectType _type = ProjectType.rhyme;
   String _visualStyle = kVisualStyles.first;
@@ -252,7 +253,7 @@ class _CreateProjectSheetState extends ConsumerState<_CreateProjectSheet> {
   }
 
   Future<void> _submit() async {
-    if (countWords(_concept.text) > kConceptMaxWords) {
+    if (_concept.words(_type) > kConceptMaxWords) {
       setState(() => _error = 'Concept is over $kConceptMaxWords words.');
       return;
     }
@@ -272,7 +273,8 @@ class _CreateProjectSheetState extends ConsumerState<_CreateProjectSheet> {
         .read(projectStudioControllerProvider.notifier)
         .create(
           title: _title.text,
-          concept: _concept.text,
+          concept: _concept.compose(_type),
+          castCharacterIds: _concept.pickedIds,
           visualStyle: _visualStyle,
           targetAge: _targetAge,
           projectType: _type,
@@ -322,20 +324,20 @@ class _CreateProjectSheetState extends ConsumerState<_CreateProjectSheet> {
             }),
           ),
           const SizedBox(height: 12),
-          ConceptField(controller: _concept),
+          OptionDropdown(
+            label: 'Audience (target age)',
+            value: _targetAge,
+            options: kTargetAges,
+            onChanged: (v) => setState(() => _targetAge = v),
+          ),
+          const SizedBox(height: 16),
+          ConceptForm(controller: _concept, type: _type),
           const SizedBox(height: 12),
           OptionDropdown(
             label: 'Visual style',
             value: _visualStyle,
             options: kVisualStyles,
             onChanged: (v) => setState(() => _visualStyle = v),
-          ),
-          const SizedBox(height: 12),
-          OptionDropdown(
-            label: 'Target age',
-            value: _targetAge,
-            options: kTargetAges,
-            onChanged: (v) => setState(() => _targetAge = v),
           ),
           const SizedBox(height: 12),
           FrameTargetDropdown(

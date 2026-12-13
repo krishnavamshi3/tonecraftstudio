@@ -12,6 +12,8 @@ import '../../../core/di/core_providers.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../../location_vault/presentation/location_providers.dart'
     show tagConflict, locationsStreamProvider;
+import '../../../design_system/asset_editor/asset_editor_view.dart'
+    show kAssetInfoMaxLength;
 import '../data/api_character_generation_repository.dart';
 import '../data/firebase_character_image_uploader.dart';
 import '../data/firestore_character_repository.dart';
@@ -186,6 +188,7 @@ class CharacterVaultController extends AutoDisposeAsyncNotifier<void> {
     required String? projectId,
     required String? imageUrl,
     required bool aiGenerated,
+    String? parentCharacterId,
   }) async {
     final uid = ref.read(authStateProvider).valueOrNull?.uid;
     if (uid == null) {
@@ -195,6 +198,14 @@ class CharacterVaultController extends AutoDisposeAsyncNotifier<void> {
     if (trimmed.isEmpty || info.trim().isEmpty) {
       return const Result.err(
         ValidationFailure('Name and character info are required.'),
+      );
+    }
+    if (info.trim().length > kAssetInfoMaxLength) {
+      return Result.err(
+        ValidationFailure(
+          'Character info is ${info.trim().length} characters; the limit is '
+          '$kAssetInfoMaxLength. Please shorten it.',
+        ),
       );
     }
     final tag = (existing?.tag.isNotEmpty ?? false)
@@ -234,6 +245,7 @@ class CharacterVaultController extends AutoDisposeAsyncNotifier<void> {
           id: id,
           ownerId: uid,
           projectId: projectId,
+          parentCharacterId: parentCharacterId,
           name: trimmed,
           tag: tag,
           source: aiGenerated

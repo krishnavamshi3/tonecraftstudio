@@ -14,6 +14,7 @@ import '../../location_vault/presentation/places_section.dart';
 import '../../location_vault/presentation/location_providers.dart';
 import 'cast_section.dart';
 import 'export_clips.dart';
+import 'concept_form.dart';
 import 'project_options.dart';
 import 'project_overview.dart';
 import 'project_providers.dart';
@@ -167,7 +168,6 @@ class _Body extends ConsumerWidget {
                   project: project,
                   busy: busy,
                   onUploadAudio: () => _upload(context, ref),
-                  onGenerateLyrics: () => _generate(context, ref, 'lyric'),
                   onGenerateSong: () => _generateSong(context, ref),
                 ),
               ]
@@ -1882,7 +1882,7 @@ class _EditProjectSheet extends ConsumerStatefulWidget {
 
 class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
   late final TextEditingController _title;
-  late final TextEditingController _concept;
+  late final ConceptFormController _concept;
   late String _visualStyle;
   late String _targetAge;
   late ProjectType _type;
@@ -1896,7 +1896,7 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
     super.initState();
     final p = widget.project;
     _title = TextEditingController(text: p.title);
-    _concept = TextEditingController(text: p.concept);
+    _concept = ConceptFormController(p.concept);
     _visualStyle = p.visualStyle;
     _targetAge = p.targetAge;
     _type = p.projectType ?? ProjectType.rhyme;
@@ -1922,7 +1922,7 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
       setState(() => _error = 'Title is required.');
       return;
     }
-    if (countWords(_concept.text) > kConceptMaxWords) {
+    if (_concept.words(_type) > kConceptMaxWords) {
       setState(() => _error = 'Concept is over $kConceptMaxWords words.');
       return;
     }
@@ -1938,7 +1938,7 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
     });
     final updated = widget.project.copyWith(
       title: title,
-      concept: _concept.text.trim(),
+      concept: _concept.compose(_type),
       visualStyle: _visualStyle,
       targetAge: _targetAge,
       projectType: _type,
@@ -1989,20 +1989,20 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
                 }),
               ),
               const SizedBox(height: 12),
-              ConceptField(controller: _concept),
+              OptionDropdown(
+                label: 'Audience (target age)',
+                value: _targetAge,
+                options: kTargetAges,
+                onChanged: (v) => setState(() => _targetAge = v),
+              ),
+              const SizedBox(height: 16),
+              ConceptForm(controller: _concept, type: _type),
               const SizedBox(height: 12),
               OptionDropdown(
                 label: 'Visual style',
                 value: _visualStyle,
                 options: kVisualStyles,
                 onChanged: (v) => setState(() => _visualStyle = v),
-              ),
-              const SizedBox(height: 12),
-              OptionDropdown(
-                label: 'Target age',
-                value: _targetAge,
-                options: kTargetAges,
-                onChanged: (v) => setState(() => _targetAge = v),
               ),
               const SizedBox(height: 12),
               FrameTargetDropdown(

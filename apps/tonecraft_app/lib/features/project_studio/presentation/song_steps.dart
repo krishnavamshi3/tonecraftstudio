@@ -7,17 +7,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
+import '../../character_vault/presentation/character_providers.dart';
 import 'project_providers.dart';
+import 'story_steps.dart' show ScriptMode;
 
-/// Song/rhyme step 1 — "Lyrics & audio". Two ways in, one output (lyrics AND an
-/// audio file): bring your own lyrics/audio, or ideate lyrics with AI and then
-/// generate the audio from them.
+/// Song/rhyme step 1 — "Lyrics & audio". Output is BOTH lyrics and an audio
+/// file. The lyrics have two clearly separate paths (chips):
+///
+/// * **Ideate** (preferred): the project already knows its title and concept,
+///   so the creator just adds their thoughts, the AI drafts the lyrics, and they
+///   review / revise them.
+/// * **Manual**: download the lyrics template, upload a finished file.
+///
+/// **Done** saves the lyrics; the audio is then uploaded or generated from them.
 class SongLyricsAudioStep extends ConsumerStatefulWidget {
   const SongLyricsAudioStep({
     required this.project,
     required this.busy,
     required this.onUploadAudio,
-    required this.onGenerateLyrics,
     required this.onGenerateSong,
     super.key,
   });
@@ -25,7 +32,6 @@ class SongLyricsAudioStep extends ConsumerStatefulWidget {
   final Project project;
   final bool busy;
   final VoidCallback onUploadAudio;
-  final VoidCallback onGenerateLyrics;
   final VoidCallback onGenerateSong;
 
   @override
@@ -33,10 +39,52 @@ class SongLyricsAudioStep extends ConsumerStatefulWidget {
       _SongLyricsAudioStepState();
 }
 
+/// A starter lyrics file in the ToneCraft lyric format, for creators who write
+/// the lyrics elsewhere.
+String lyricsTemplate(String title, List<String> cast) {
+  final names = cast.isEmpty ? 'Luna, Milo' : cast.join(', ');
+  return '''Type: lyric
+Title: ${title.isEmpty ? 'My Nursery Rhyme' : title}
+Style: Cheerful toddler nursery rhyme, warm acoustic xylophone, soft ukulele
+
+[Opening Music]
+Characters: $names
+Singer: Off-Screen
+Action: A welcoming visual moment while the opening melody plays.
+
+[Verse 1]
+Characters: $names
+Singer: Off-Screen
+Lyrics:
+Two short, catchy rhyming lines for kids to sing along.
+Action: A joyful action that matches the lyrics.
+
+[Chorus]
+Characters: $names
+Singer: Off-Screen
+Lyrics:
+The repeating hook, one or two lines.
+Action: A playful action.
+''';
+}
+
 class _SongLyricsAudioStepState extends ConsumerState<SongLyricsAudioStep> {
   late final TextEditingController _lyrics;
+  final _notes = TextEditingController();
+  final _changes = TextEditingController();
+  ScriptMode _mode = ScriptMode.ideate;
+  bool _working = false;
+  String? _uploadedName;
 
   String get _saved => widget.project.scriptText?.trim() ?? '';
+
+  List<Character> get _cast {
+    final all = ref.read(charactersStreamProvider).valueOrNull ?? const [];
+    return [
+      for (final c in all)
+        if (widget.project.castCharacterIds.contains(c.id)) c,
+    ];
+  }
 
   @override
   void initState() {
@@ -47,7 +95,7 @@ class _SongLyricsAudioStepState extends ConsumerState<SongLyricsAudioStep> {
   @override
   void didUpdateWidget(covariant SongLyricsAudioStep old) {
     super.didUpdateWidget(old);
-    // AI generation (or a save elsewhere) changed the stored lyrics: show them.
+    // A save elsewhere changed the stored lyrics: show them.
     if (old.project.scriptText != widget.project.scriptText &&
         _lyrics.text.trim() != _saved) {
       _lyrics.text = _saved;
@@ -57,24 +105,82 @@ class _SongLyricsAudioStepState extends ConsumerState<SongLyricsAudioStep> {
   @override
   void dispose() {
     _lyrics.dispose();
+    _notes.dispose();
+    _changes.dispose();
     super.dispose();
   }
 
   bool get _dirty => _lyrics.text.trim() != _saved;
 
+  void _snack(String m) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+
+  Future<void> _downloadTemplate() async {
+    final res = await ref
+        .read(textFileSaverProvider)
+        .save(
+          filename: 'tonecraft-lyrics-template.txt',
+          text: lyricsTemplate(widget.project.title, [
+            for (final c in _cast) c.name,
+          ]),
+        );
+    if (!mounted) return;
+    if (res case Err<void>(:final failure)) _snack(failure.message);
+  }
+
   Future<void> _pickLyricsFile() async {
-    final messenger = ScaffoldMessenger.of(context);
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['txt', 'md'],
       withData: true,
     );
-    final bytes = picked?.files.single.bytes;
-    if (bytes == null) return;
-    setState(() => _lyrics.text = utf8.decode(bytes, allowMalformed: true));
-    messenger.showSnackBar(
-      const SnackBar(content: Text('Lyrics loaded — review, then Save.')),
-    );
+    final file = picked?.files.single;
+    final bytes = file?.bytes;
+    if (file == null || bytes == null) return;
+    setState(() {
+      _lyrics.text = utf8.decode(bytes, allowMalformed: true);
+      _uploadedName = file.name;
+    });
+    _snack('Lyrics loaded — review, then tap Done.');
+  }
+
+  /// Draft lyrics (or revise the editor's with [revise]). Not saved until Done.
+  Future<void> _ideate({bool revise = false}) async {
+    final changes = _changes.text.trim();
+    final notes = _notes.text.trim();
+    if (revise && changes.isEmpty) {
+      _snack('Describe what to change first.');
+      return;
+    }
+    setState(() => _working = true);
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .ideateLyrics(
+          project: widget.project,
+          userNotes: revise ? changes : (notes.isEmpty ? null : notes),
+          currentLyrics: revise ? _lyrics.text.trim() : null,
+          cast: [
+            for (final c in _cast)
+              ScriptCastMember(
+                name: c.name,
+                role: widget.project.castRoles[c.id]?.wire ?? 'Character',
+                styleDna: c.styleDna,
+                tag: c.handle,
+              ),
+          ],
+        );
+    if (!mounted) return;
+    switch (res) {
+      case Ok<GeneratedScript>(:final value):
+        setState(() {
+          _lyrics.text = value.scriptText;
+          _working = false;
+          if (revise) _changes.clear();
+        });
+      case Err<GeneratedScript>(:final failure):
+        setState(() => _working = false);
+        _snack(failure.message);
+    }
   }
 
   Future<void> _save() async {
@@ -92,13 +198,131 @@ class _SongLyricsAudioStepState extends ConsumerState<SongLyricsAudioStep> {
     }
   }
 
+  List<Widget> _ideateSection(bool busy) {
+    final theme = Theme.of(context);
+    final concept = widget.project.concept.trim();
+    final cast = _cast;
+    return [
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('The AI already knows', style: theme.textTheme.labelLarge),
+              const SizedBox(height: 4),
+              Text(
+                [
+                  widget.project.title,
+                  if (concept.isNotEmpty) concept,
+                ].join(' — '),
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall,
+              ),
+              if (cast.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final c in cast)
+                      ActionChip(
+                        label: Text(c.handle),
+                        onPressed: busy
+                            ? null
+                            : () => setState(
+                                () => _notes.text =
+                                    '${_notes.text} ${c.handle} '.trimLeft(),
+                              ),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        controller: _notes,
+        minLines: 3,
+        maxLines: 6,
+        maxLength: 1200,
+        decoration: const InputDecoration(
+          labelText: 'Your thoughts on the lyrics (optional)',
+          hintText:
+              'e.g. Gentle lullaby, repeat “twinkle” in the chorus, end with '
+              'a yawn…',
+          alignLabelWithHint: true,
+        ),
+      ),
+      const SizedBox(height: 8),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: FilledButton.icon(
+          onPressed: busy ? null : () => _ideate(),
+          icon: const Icon(Icons.auto_awesome_outlined),
+          label: Text(
+            _lyrics.text.trim().isEmpty
+                ? 'Generate lyrics'
+                : 'Generate a new draft',
+          ),
+        ),
+      ),
+      const SizedBox(height: 16),
+    ];
+  }
+
+  List<Widget> _manualSection(bool busy) {
+    return [
+      Text(
+        'Write the lyrics yourself: download the template, fill it in, then '
+        'upload it.',
+        style: Theme.of(context).textTheme.bodyMedium,
+      ),
+      const SizedBox(height: 12),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          OutlinedButton.icon(
+            onPressed: busy ? null : _downloadTemplate,
+            icon: const Icon(Icons.download_outlined),
+            label: const Text('Download template (.txt)'),
+          ),
+          FilledButton.tonalIcon(
+            onPressed: busy ? null : _pickLyricsFile,
+            icon: const Icon(Icons.upload_file_outlined),
+            label: Text(
+              _uploadedName == null ? 'Upload lyrics file' : 'Replace file',
+            ),
+          ),
+        ],
+      ),
+      if (_uploadedName != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            'Loaded: $_uploadedName',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+      const SizedBox(height: 16),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final busy = widget.busy;
+    // Watch (not just read) so the cast tags appear once the vault loads.
+    ref.watch(charactersStreamProvider);
+    final busy = widget.busy || _working;
     final audio = widget.project.audio;
     final hasLyrics = _saved.isNotEmpty;
     final ready = hasLyrics && audio != null;
+    final ideate = _mode == ScriptMode.ideate;
+    final hasText = _lyrics.text.trim().isNotEmpty;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -107,49 +331,92 @@ class _SongLyricsAudioStepState extends ConsumerState<SongLyricsAudioStep> {
           ready: ready,
           text: ready
               ? 'Lyrics and audio are ready — continue to Transcript.'
-              : 'This step needs both lyrics and an audio file. Upload them, '
-                    'or let AI write the lyrics and then generate the audio.',
+              : 'This step needs both lyrics and an audio file. Write the '
+                    'lyrics (Ideate or Manual), then upload or generate the '
+                    'audio.',
         ),
         const SizedBox(height: 20),
         Text('1 · Lyrics', style: theme.textTheme.titleMedium),
         const SizedBox(height: 8),
-        TextField(
-          controller: _lyrics,
-          minLines: 8,
-          maxLines: 16,
-          maxLength: 12000,
-          onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(
-            alignLabelWithHint: true,
-            labelText: 'Lyrics',
-            hintText:
-                'Paste or type lyrics, upload a .txt, or generate with AI',
-          ),
-        ),
-        const SizedBox(height: 8),
         Wrap(
           spacing: 8,
-          runSpacing: 8,
           children: [
-            OutlinedButton.icon(
-              onPressed: busy ? null : _pickLyricsFile,
-              icon: const Icon(Icons.upload_file_outlined),
-              label: const Text('Upload lyrics file'),
+            ChoiceChip(
+              avatar: const Icon(Icons.auto_awesome_outlined, size: 18),
+              label: const Text('Ideate'),
+              selected: ideate,
+              onSelected: (_) => setState(() => _mode = ScriptMode.ideate),
             ),
-            OutlinedButton.icon(
-              onPressed: busy ? null : widget.onGenerateLyrics,
-              icon: const Icon(Icons.auto_awesome_outlined),
-              label: Text(hasLyrics ? 'Regenerate with AI' : 'Ideate with AI'),
-            ),
-            FilledButton.icon(
-              onPressed: busy || !_dirty || _lyrics.text.trim().isEmpty
-                  ? null
-                  : _save,
-              icon: const Icon(Icons.save_outlined),
-              label: const Text('Save lyrics'),
+            ChoiceChip(
+              avatar: const Icon(Icons.upload_file_outlined, size: 18),
+              label: const Text('Manual'),
+              selected: !ideate,
+              onSelected: (_) => setState(() => _mode = ScriptMode.manual),
             ),
           ],
         ),
+        const SizedBox(height: 12),
+        ...(ideate ? _ideateSection(busy) : _manualSection(busy)),
+        if (hasText) ...[
+          TextField(
+            controller: _lyrics,
+            minLines: 8,
+            maxLines: 16,
+            maxLength: 12000,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              alignLabelWithHint: true,
+              labelText: ideate ? 'Review & edit the lyrics' : 'Lyrics',
+            ),
+          ),
+          if (ideate) ...[
+            const SizedBox(height: 8),
+            TextField(
+              controller: _changes,
+              minLines: 2,
+              maxLines: 4,
+              maxLength: 600,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                labelText: 'Ask AI to change the lyrics',
+                hintText: 'e.g. Make the chorus shorter, add a yawning line…',
+                alignLabelWithHint: true,
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed: busy || _changes.text.trim().isEmpty
+                    ? null
+                    : () => _ideate(revise: true),
+                icon: const Icon(Icons.refresh_rounded),
+                label: const Text('Revise with AI'),
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: busy || !_dirty ? null : _save,
+                icon: const Icon(Icons.check_rounded),
+                label: Text(_dirty ? 'Done' : 'Saved'),
+              ),
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => setState(() {
+                        _lyrics.clear();
+                        _changes.clear();
+                        _uploadedName = null;
+                      }),
+                child: const Text('Start over'),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 28),
         Text('2 · Audio', style: theme.textTheme.titleMedium),
         const SizedBox(height: 8),

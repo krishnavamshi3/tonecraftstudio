@@ -8,6 +8,8 @@ import 'package:tonecraft_domain/tonecraft_domain.dart';
 
 import '../../auth/presentation/auth_providers.dart';
 import '../../character_vault/data/firebase_character_image_uploader.dart';
+import '../../../design_system/asset_editor/asset_editor_view.dart'
+    show kAssetInfoMaxLength;
 import '../data/location_wire.dart';
 import '../data/firestore_location_repository.dart';
 
@@ -112,6 +114,14 @@ class LocationController extends AutoDisposeAsyncNotifier<void> {
     final uid = ref.read(authStateProvider).valueOrNull?.uid;
     if (uid == null) {
       return Result.err(const PermissionFailure('Sign in first.'));
+    }
+    if (description.trim().length > kAssetInfoMaxLength) {
+      return Result.err(
+        ValidationFailure(
+          'Location info is ${description.trim().length} characters; the '
+          'limit is $kAssetInfoMaxLength. Please shorten it.',
+        ),
+      );
     }
     final tag = existing?.tag.isNotEmpty == true
         ? existing!.tag

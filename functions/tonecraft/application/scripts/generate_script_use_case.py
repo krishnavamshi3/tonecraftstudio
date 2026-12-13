@@ -180,6 +180,7 @@ PROJECT DETAILS:
 - {cast_list}
 {notes}
 
+{revision}
 REQUIRED OUTPUT FORMAT (plain text only - NO markdown code fences, NO durations/timestamps):
 Type: lyric
 Title: {request.title or "Nursery Rhyme"}

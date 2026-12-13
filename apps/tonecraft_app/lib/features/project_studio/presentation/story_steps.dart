@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
@@ -39,9 +38,18 @@ $b: smiles and nods [4-10]
 ''';
 }
 
-/// Story step "Script": write it with AI, or upload/paste a script in the
-/// ToneCraft format. It is validated against the format and the project's cast,
-/// and only a valid script is saved — scenes are built from it.
+/// How the creator is writing the script.
+enum ScriptMode { ideate, manual }
+
+/// Story step "Script". Two clearly separate paths, picked with chips:
+///
+/// * **Ideate** (preferred): the project already knows its title, concept and
+///   cast, so the creator only adds their thoughts (tapping a character chip
+///   tags them), the AI drafts the script, and they review / revise it.
+/// * **Manual**: download the format template, upload a finished script file.
+///
+/// Either way the script is validated against the format and the project's
+/// cast, and **Done** only saves a valid one — scenes are built from it.
 class StoryScriptStep extends ConsumerStatefulWidget {
   const StoryScriptStep({required this.project, required this.busy, super.key});
 
@@ -54,9 +62,14 @@ class StoryScriptStep extends ConsumerStatefulWidget {
 
 class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
   late final TextEditingController _text;
+  final _notes = TextEditingController();
   final _changes = TextEditingController();
+  ScriptMode _mode = ScriptMode.ideate;
   bool _working = false;
   FormatReport? _report;
+
+  /// Name of the uploaded file in Manual mode (shown so it is clear what loaded).
+  String? _uploadedName;
 
   String get _saved => widget.project.scriptText?.trim() ?? '';
 
@@ -77,6 +90,7 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
   @override
   void dispose() {
     _text.dispose();
+    _notes.dispose();
     _changes.dispose();
     super.dispose();
   }
@@ -86,27 +100,59 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
   void _snack(String m) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
 
+  /// Insert [tag] at the cursor of the ideation notes (tagging a character).
+  void _insertTag(String tag) {
+    final sel = _notes.selection;
+    final text = _notes.text;
+    final at = sel.isValid ? sel.start : text.length;
+    final end = sel.isValid ? sel.end : text.length;
+    final before = text.substring(0, at);
+    final needsSpace =
+        before.isNotEmpty && !before.endsWith(' ') && !before.endsWith('\n');
+    final insert = '${needsSpace ? ' ' : ''}$tag ';
+    _notes.value = TextEditingValue(
+      text: text.replaceRange(at, end, insert),
+      selection: TextSelection.collapsed(offset: at + insert.length),
+    );
+    setState(() {});
+  }
+
+  Future<void> _downloadTemplate() async {
+    final res = await ref
+        .read(textFileSaverProvider)
+        .save(
+          filename: 'tonecraft-script-template.txt',
+          text: storyScriptTemplate(widget.project.title, [
+            for (final c in _cast) c.name,
+          ]),
+        );
+    if (!mounted) return;
+    if (res case Err<void>(:final failure)) _snack(failure.message);
+  }
+
   Future<void> _pickFile() async {
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['txt', 'md', 'tcs'],
       withData: true,
     );
-    final bytes = picked?.files.single.bytes;
-    if (bytes == null) return;
+    final file = picked?.files.single;
+    final bytes = file?.bytes;
+    if (file == null || bytes == null) return;
     setState(() {
       _text.text = utf8.decode(bytes, allowMalformed: true);
+      _uploadedName = file.name;
       _report = null;
     });
     await _check(save: false);
   }
 
-  /// First ideation (no script yet) or a re-ideation: when the editor already
-  /// holds a script, the AI revises it applying the typed changes. Cast and
-  /// concept always come from the project's own characters.
+  /// Draft a script (or, with [revise], revise the one in the editor applying
+  /// the typed changes). Concept and cast always come from the project.
   Future<void> _ideate({bool revise = false}) async {
     final cast = _cast;
     final changes = _changes.text.trim();
+    final notes = _notes.text.trim();
     if (revise && changes.isEmpty) {
       _snack('Describe what to change first.');
       return;
@@ -116,7 +162,7 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
         .read(projectStudioControllerProvider.notifier)
         .ideateStoryScript(
           project: widget.project,
-          userNotes: revise ? changes : null,
+          userNotes: revise ? changes : (notes.isEmpty ? null : notes),
           currentScript: revise ? _text.text.trim() : null,
           cast: [
             for (final c in cast)
@@ -162,7 +208,7 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
         });
         if (save && value.valid) {
           ref.invalidate(projectProvider(widget.project.id));
-          _snack('Script valid and saved.');
+          _snack('Script saved.');
         }
       case Err<FormatReport>(:final failure):
         setState(() => _working = false);
@@ -170,12 +216,21 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
     }
   }
 
+  void _startOver() {
+    setState(() {
+      _text.clear();
+      _changes.clear();
+      _report = null;
+      _uploadedName = null;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    // Watch (not just read) so the cast tags appear once the vault loads.
+    ref.watch(charactersStreamProvider);
     final cast = _cast;
     final busy = widget.busy || _working;
-    final report = _report;
     final ready = isTcsText(_saved);
 
     if (widget.project.castCharacterIds.isEmpty) {
@@ -193,124 +248,231 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
           ready: ready && !_dirty,
           text: ready && !_dirty
               ? 'Script saved and valid — continue to Scenes & video.'
-              : 'Ideate the script with AI, or upload a ToneCraft script file. '
-                    'Only a valid script can be saved.',
+              : 'Choose how to write the script. Only a valid script can be '
+                    'saved.',
         ),
         const SizedBox(height: 16),
         Wrap(
           spacing: 8,
-          runSpacing: 8,
           children: [
-            FilledButton.icon(
-              onPressed: busy ? null : () => _ideate(),
-              icon: const Icon(Icons.auto_awesome_outlined),
-              label: Text(
-                _text.text.trim().isEmpty
-                    ? 'Ideate with AI'
-                    : 'Start over with AI',
-              ),
+            ChoiceChip(
+              avatar: const Icon(Icons.auto_awesome_outlined, size: 18),
+              label: const Text('Ideate'),
+              selected: _mode == ScriptMode.ideate,
+              onSelected: (_) => setState(() => _mode = ScriptMode.ideate),
             ),
-            OutlinedButton.icon(
-              onPressed: busy ? null : _pickFile,
-              icon: const Icon(Icons.upload_file_outlined),
-              label: const Text('Upload script file'),
-            ),
-            OutlinedButton.icon(
-              onPressed: () async {
-                await Clipboard.setData(
-                  ClipboardData(
-                    text: storyScriptTemplate(widget.project.title, [
-                      for (final c in cast) c.name,
-                    ]),
-                  ),
-                );
-                _snack(
-                  'Script format template copied — paste it into your editor.',
-                );
-              },
-              icon: const Icon(Icons.copy_rounded),
-              label: const Text('Copy format template'),
+            ChoiceChip(
+              avatar: const Icon(Icons.upload_file_outlined, size: 18),
+              label: const Text('Manual'),
+              selected: _mode == ScriptMode.manual,
+              onSelected: (_) => setState(() => _mode = ScriptMode.manual),
             ),
           ],
         ),
         const SizedBox(height: 16),
-        TextField(
-          controller: _text,
-          minLines: 12,
-          maxLines: 28,
-          style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-          onChanged: (_) => setState(() => _report = null),
-          decoration: const InputDecoration(
-            labelText: 'ToneCraft script',
-            alignLabelWithHint: true,
-            hintText: 'Type: storyscript\nVersion: 1\n…',
-          ),
-        ),
-        if (_text.text.trim().isNotEmpty) ...[
-          const SizedBox(height: 12),
-          TextField(
-            controller: _changes,
-            minLines: 2,
-            maxLines: 4,
-            maxLength: 600,
-            onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(
-              labelText: 'Ask AI to change the script',
-              hintText:
-                  'e.g. Make scene 3 funnier, give Milo more lines, end with a lullaby…',
-              alignLabelWithHint: true,
-            ),
-          ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton.icon(
-              onPressed: busy || _changes.text.trim().isEmpty
-                  ? null
-                  : () => _ideate(revise: true),
-              icon: const Icon(Icons.refresh_rounded),
-              label: const Text('Re-ideate with changes'),
-            ),
-          ),
-        ],
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            OutlinedButton.icon(
-              onPressed: busy || _text.text.trim().isEmpty
-                  ? null
-                  : () => _check(save: false),
-              icon: const Icon(Icons.rule_rounded),
-              label: const Text('Check script'),
-            ),
-            FilledButton.icon(
-              onPressed: busy || _text.text.trim().isEmpty || !_dirty
-                  ? null
-                  : () => _check(save: true),
-              icon: const Icon(Icons.verified_outlined),
-              label: const Text('Validate & save'),
-            ),
-          ],
-        ),
+        if (_mode == ScriptMode.ideate)
+          ..._ideateSection(cast, busy)
+        else
+          ..._manualSection(busy),
+        if (_text.text.trim().isNotEmpty) ..._editorSection(busy),
         if (busy)
           const Padding(
             padding: EdgeInsets.only(top: 12),
             child: LinearProgressIndicator(),
           ),
-        if (report != null && report.valid)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Text(
-              '✓ Valid · ${report.summary['sceneCount']} scenes · '
-              '${report.summary['totalDurationSec']}s total'
-              '${_dirty ? ' — tap “Validate & save” to keep it.' : ''}',
-              style: theme.textTheme.bodyMedium,
-            ),
-          ),
-        if (report != null && !report.valid)
-          FormatIssueList(issues: report.issues),
+        ..._reportSection(),
       ],
     );
+  }
+
+  List<Widget> _ideateSection(List<Character> cast, bool busy) {
+    final theme = Theme.of(context);
+    final concept = widget.project.concept.trim();
+    final hasDraft = _text.text.trim().isNotEmpty;
+    return [
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('The AI already knows', style: theme.textTheme.labelLarge),
+              const SizedBox(height: 4),
+              Text(
+                [
+                  widget.project.title,
+                  if (concept.isNotEmpty) concept,
+                ].join(' — '),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Cast — tap to tag in your notes',
+                style: theme.textTheme.labelSmall,
+              ),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (final c in cast)
+                    ActionChip(
+                      label: Text(c.handle),
+                      onPressed: busy ? null : () => _insertTag(c.handle),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        controller: _notes,
+        minLines: 4,
+        maxLines: 8,
+        maxLength: 1200,
+        onChanged: (_) => setState(() {}),
+        decoration: const InputDecoration(
+          labelText: 'Your thoughts on the script (optional)',
+          hintText:
+              'e.g. @Luna is shy at first; @Milo makes her laugh. Gentle '
+              'ending with a lullaby under the moon…',
+          alignLabelWithHint: true,
+        ),
+      ),
+      const SizedBox(height: 8),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: FilledButton.icon(
+          onPressed: busy ? null : () => _ideate(),
+          icon: const Icon(Icons.auto_awesome_outlined),
+          label: Text(hasDraft ? 'Generate a new draft' : 'Generate script'),
+        ),
+      ),
+      const SizedBox(height: 16),
+    ];
+  }
+
+  List<Widget> _manualSection(bool busy) {
+    return [
+      Text(
+        'Write the script yourself in the ToneCraft format: download the '
+        'template, fill it in, then upload it.',
+        style: Theme.of(context).textTheme.bodyMedium,
+      ),
+      const SizedBox(height: 12),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          OutlinedButton.icon(
+            onPressed: busy ? null : _downloadTemplate,
+            icon: const Icon(Icons.download_outlined),
+            label: const Text('Download template (.txt)'),
+          ),
+          FilledButton.tonalIcon(
+            onPressed: busy ? null : _pickFile,
+            icon: const Icon(Icons.upload_file_outlined),
+            label: Text(
+              _uploadedName == null ? 'Upload script file' : 'Replace file',
+            ),
+          ),
+        ],
+      ),
+      if (_uploadedName != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            'Loaded: $_uploadedName',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+      const SizedBox(height: 16),
+    ];
+  }
+
+  /// The draft: review/edit it, ask the AI to revise it (Ideate), then Done.
+  List<Widget> _editorSection(bool busy) {
+    final ideate = _mode == ScriptMode.ideate;
+    return [
+      TextField(
+        controller: _text,
+        minLines: 12,
+        maxLines: 28,
+        style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+        onChanged: (_) => setState(() => _report = null),
+        decoration: InputDecoration(
+          labelText: ideate ? 'Review & edit the script' : 'Script',
+          alignLabelWithHint: true,
+        ),
+      ),
+      if (ideate) ...[
+        const SizedBox(height: 12),
+        TextField(
+          controller: _changes,
+          minLines: 2,
+          maxLines: 4,
+          maxLength: 600,
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(
+            labelText: 'Ask AI to change the script',
+            hintText:
+                'e.g. Make scene 3 funnier, give Milo more lines, end with a lullaby…',
+            alignLabelWithHint: true,
+          ),
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            onPressed: busy || _changes.text.trim().isEmpty
+                ? null
+                : () => _ideate(revise: true),
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('Revise with AI'),
+          ),
+        ),
+      ],
+      const SizedBox(height: 12),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          FilledButton.icon(
+            onPressed: busy || !_dirty ? null : () => _check(save: true),
+            icon: const Icon(Icons.check_rounded),
+            label: Text(_dirty ? 'Done' : 'Saved'),
+          ),
+          OutlinedButton.icon(
+            onPressed: busy ? null : () => _check(save: false),
+            icon: const Icon(Icons.rule_rounded),
+            label: const Text('Check script'),
+          ),
+          TextButton(
+            onPressed: busy ? null : _startOver,
+            child: const Text('Start over'),
+          ),
+        ],
+      ),
+    ];
+  }
+
+  List<Widget> _reportSection() {
+    final report = _report;
+    if (report == null) return const [];
+    if (!report.valid) return [FormatIssueList(issues: report.issues)];
+    return [
+      Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Text(
+          '✓ Valid · ${report.summary['sceneCount']} scenes · '
+          '${report.summary['totalDurationSec']}s total'
+          '${_dirty ? ' — tap “Done” to save it.' : ''}',
+          style: Theme.of(context).textTheme.bodyMedium,
+        ),
+      ),
+    ];
   }
 }

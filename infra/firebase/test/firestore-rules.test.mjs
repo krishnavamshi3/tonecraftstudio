@@ -188,6 +188,29 @@ test('7b: character without role is valid; legacy role can be removed', async ()
   );
 });
 
+// 7b2. A variant (e.g. Mimi in her kitchen outfit) records the character it extends.
+// The link is set at creation and is immutable afterwards.
+test('7b2: character variant: parentCharacterId on create, immutable on update', async () => {
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  const variant = { ...validCharacter('creatorUid', 'char_v1'), parentCharacterId: 'char_1' };
+  await assertSucceeds(setDoc(doc(db, 'characters', 'char_v1'), variant));
+  await assertFails(
+    setDoc(doc(db, 'characters', 'char_v2'), {
+      ...validCharacter('creatorUid', 'char_v2'),
+      parentCharacterId: 42,
+    }),
+  );
+  await assertFails(
+    setDoc(doc(db, 'characters', 'char_v3'), {
+      ...validCharacter('creatorUid', 'char_v3'),
+      parentCharacterId: 'x'.repeat(129),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(db, 'characters', 'char_v1'), { parentCharacterId: 'char_other', updatedAt: serverTimestamp() }),
+  );
+});
+
 // 7c. Image gallery: main + angles, views parallel to URLs, max 5.
 test('7c: character image gallery (main + back) validates views', async () => {
   const db = verified('creatorUid', 'creator@example.com').firestore();
