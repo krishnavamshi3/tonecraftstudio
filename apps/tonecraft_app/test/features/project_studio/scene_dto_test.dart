@@ -106,6 +106,21 @@ void main() {
     expect(scene.status16x9, 'pending');
   });
 
+  test('director plan carries the assigned locationTag through to storage', () {
+    final scene = SceneDto.fromPlan({
+      'id': 'scene_1',
+      'locationTag': '@LivingRoom',
+    });
+    expect(scene.locationTag, '@LivingRoom');
+    expect(SceneDto.toUpdateMap(scene)['locationTag'], '@LivingRoom');
+    // A plan without one (no locations in the library) stays unset.
+    expect(SceneDto.fromPlan({'id': 'scene_2'}).locationTag, isNull);
+    expect(
+      SceneDto.fromPlan({'id': 'scene_3', 'locationTag': null}).locationTag,
+      isNull,
+    );
+  });
+
   test('toUpdateMap carries frame + approval fields and server timestamp', () {
     final approved = _scene().copyWith(
       ownerId: 'uid-1',
