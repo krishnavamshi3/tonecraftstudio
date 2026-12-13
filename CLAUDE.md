@@ -103,3 +103,7 @@ emulator/integration test (or documented skip) → Flutter slice (tested) → le
 - Do not put an AI SDK call inside a use case or a widget — only inside an adapter.
 - Do not introduce a second state‑management library or a service locator alongside Riverpod.
 - Prefer small, reviewable vertical slices over large horizontal layers.
+- **Generated media is sacred.** A generated frame/clip is attached to its scene by the *backend* the moment
+  it exists (`ScenePersistencePort`). It is deleted only by an explicit, confirmed user action (delete,
+  rebuild) — never by an ordinary edit. Client scene writes exclude media (`SceneDto.toUpdateMap`
+  `includeMedia: false`); only delete/rebuild/generation-fallback pass `includeMedia: true`.

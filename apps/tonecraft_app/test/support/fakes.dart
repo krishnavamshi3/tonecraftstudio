@@ -352,7 +352,9 @@ class FakeAudioGenerationRepository implements AudioGenerationRepository {
 class FakeSceneRepository implements SceneRepository {
   Result<void>? replaceResult;
   final List<List<Scene>> replaced = [];
+  final List<bool> replaceIncludeMedia = [];
   final List<Scene> updated = [];
+  final List<bool> updatedIncludeMedia = [];
 
   /// What the server "persisted" per scene id (tests set this to simulate the
   /// server-side save); absent = the server did not write the scene.
@@ -370,8 +372,10 @@ class FakeSceneRepository implements SceneRepository {
   Future<Result<void>> replaceScenes(
     String projectId,
     String ownerId,
-    List<Scene> scenes,
-  ) async {
+    List<Scene> scenes, {
+    bool includeMedia = true,
+  }) async {
+    replaceIncludeMedia.add(includeMedia);
     if (replaceResult case Err<void>(:final failure)) {
       return Result.err(failure);
     }
@@ -380,8 +384,12 @@ class FakeSceneRepository implements SceneRepository {
   }
 
   @override
-  Future<Result<Scene>> updateScene(Scene scene) async {
+  Future<Result<Scene>> updateScene(
+    Scene scene, {
+    bool includeMedia = false,
+  }) async {
     updated.add(scene);
+    updatedIncludeMedia.add(includeMedia);
     return Result.ok(scene);
   }
 }

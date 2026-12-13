@@ -10,13 +10,23 @@ abstract interface class SceneRepository {
   Stream<List<Scene>> watchScenes(String projectId, String ownerId);
 
   /// Replace the whole timeline atomically (delete existing, write the new set).
+  ///
+  /// With [includeMedia] (the default — a rebuild is a deliberate, confirmed
+  /// action) the new scenes' frames/clips replace the old ones. Pass `false` for
+  /// edits that must leave generated media exactly as stored (e.g. refining
+  /// prompts).
   Future<Result<void>> replaceScenes(
     String projectId,
     String ownerId,
-    List<Scene> scenes,
-  );
+    List<Scene> scenes, {
+    bool includeMedia = true,
+  });
 
-  Future<Result<Scene>> updateScene(Scene scene);
+  /// Update a scene's editable fields. Generated media (frames, clips, their
+  /// status) is NOT written unless [includeMedia] — the server attaches media
+  /// when it is generated, so only a deliberate user action (delete, rebuild)
+  /// may pass it, never an ordinary edit from a possibly stale copy.
+  Future<Result<Scene>> updateScene(Scene scene, {bool includeMedia = false});
 
   /// The scene's current stored state (server truth), or null when it does not
   /// exist. Used to pick up what the server persisted for a generation.

@@ -20,6 +20,7 @@ direction. Ported from legacy POST /api/projects/:id/generate-scene.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 
 from ...domain.entities.authenticated_user import AuthenticatedUser
@@ -274,6 +275,16 @@ def build_scene_prompt(
     return "\n\n".join(lines)
 
 
+_KEY_LIKE = re.compile(r"(AIza[0-9A-Za-z_\-]{20,}|[A-Za-z0-9_\-]{32,})")
+
+
+def _reason(exc: BaseException) -> str:
+    """Short, secret-free description of a provider error for the UI."""
+    text = " ".join(str(exc).split())
+    text = _KEY_LIKE.sub("[redacted]", text)[:180]
+    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+
+
 class _Claim:
     """Whether this request holds the scene's generation claim."""
 
@@ -502,8 +513,20 @@ class GenerateSceneUseCase:
                     previous_interaction_id=prev_id if is_extension else None,
                 )
             )
-        except Exception:  # noqa: BLE001 - map provider error to domain failure
-            return Err(ProviderFailure("Video model did not return a scene clip."))
+        except Exception as exc:  # noqa: BLE001 - map provider error to domain failure
+            # Never swallow the cause: log it for us, and give the creator a short,
+            # key-free reason instead of an opaque message.
+            _log.exception(
+                "video model call failed (scene=%s model=%s ratio=%s)",
+                request.scene_id,
+                model,
+                request.aspect_ratio,
+            )
+            return Err(
+                ProviderFailure(
+                    f"Video model did not return a scene clip ({_reason(exc)})."
+                )
+            )
 
         ratio_slug = "9x16" if request.aspect_ratio == "9:16" else "16x9"
         url = self._storage.save_video(

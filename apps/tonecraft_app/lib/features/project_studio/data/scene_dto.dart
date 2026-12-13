@@ -117,8 +117,16 @@ class SceneDto {
   }
 
   /// Mutable fields the rules allow on update (plus `updatedAt`).
-  static Map<String, dynamic> toUpdateMap(Scene s) {
-    return {
+  ///
+  /// Generated media (frames, clips and their status) is written by the server
+  /// the moment it is generated, so an ordinary edit must never touch it — a
+  /// stale in-memory copy would otherwise overwrite or delete it. It is only
+  /// included ([includeMedia]) for a deliberate user action: delete, rebuild.
+  static Map<String, dynamic> toUpdateMap(
+    Scene s, {
+    bool includeMedia = false,
+  }) {
+    final map = <String, dynamic>{
       'index': s.index,
       'title': s.title,
       'startSec': s.startSec,
@@ -135,24 +143,29 @@ class SceneDto {
       'cameraMotion': s.cameraMotion,
       'animationPrompt': s.animationPrompt,
       'extendPreviousScene': s.extendPreviousScene,
-      'draftFrameUrl': s.draftFrameUrl,
-      'draftFrameStatus': s.draftFrameStatus,
-      'finalFrameUrl': s.finalFrameUrl,
-      'finalFrameStatus': s.finalFrameStatus,
-      'finalFrameSize': s.finalFrameSize,
-      'repromptHistoryCount': s.repromptHistoryCount,
       'isRecommendedShort': s.isRecommendedShort,
       'shortReason': s.shortReason,
       'includeInShort': s.includeInShort,
       'reuseSourceSceneId': s.reuseSourceSceneId,
       'sceneApproved': s.sceneApproved,
-      'clip16x9Url': s.clip16x9Url,
-      'clip9x16Url': s.clip9x16Url,
-      'videoInteractionId16x9': s.videoInteractionId16x9,
-      'videoInteractionId9x16': s.videoInteractionId9x16,
-      'status16x9': s.status16x9,
-      'status9x16': s.status9x16,
       'updatedAt': FieldValue.serverTimestamp(),
     };
+    if (includeMedia) {
+      map.addAll({
+        'draftFrameUrl': s.draftFrameUrl,
+        'draftFrameStatus': s.draftFrameStatus,
+        'finalFrameUrl': s.finalFrameUrl,
+        'finalFrameStatus': s.finalFrameStatus,
+        'finalFrameSize': s.finalFrameSize,
+        'repromptHistoryCount': s.repromptHistoryCount,
+        'clip16x9Url': s.clip16x9Url,
+        'clip9x16Url': s.clip9x16Url,
+        'videoInteractionId16x9': s.videoInteractionId16x9,
+        'videoInteractionId9x16': s.videoInteractionId9x16,
+        'status16x9': s.status16x9,
+        'status9x16': s.status9x16,
+      });
+    }
+    return map;
   }
 }

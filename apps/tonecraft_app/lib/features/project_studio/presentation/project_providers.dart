@@ -895,7 +895,13 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
           )
           .toList(growable: false);
 
-      final saved = await _scenes.replaceScenes(project.id, uid, patched);
+      // Refining prompts must leave generated frames/clips exactly as stored.
+      final saved = await _scenes.replaceScenes(
+        project.id,
+        uid,
+        patched,
+        includeMedia: false,
+      );
       if (saved case Err<void>(:final failure)) {
         return Result.err(failure);
       }
@@ -1083,7 +1089,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
             draftFrameStatus: 'ready',
             repromptHistoryCount: history,
           );
-    return _scenes.updateScene(updated);
+    return _scenes.updateScene(updated, includeMedia: true);
   }
 
   /// Generate draft starting frames for every scene in [scenes], one after the
@@ -1365,7 +1371,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
             videoInteractionId16x9: video.interactionId,
             status16x9: 'ready',
           );
-    return _scenes.updateScene(updated);
+    return _scenes.updateScene(updated, includeMedia: true);
   }
 
   /// The scene as stored right now (null if it can't be read or doesn't exist).
@@ -1798,7 +1804,10 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     bool clips = false,
   }) {
     return _withState(
-      () => _scenes.updateScene(_cleared(scene, frames, clips)),
+      () => _scenes.updateScene(
+        _cleared(scene, frames, clips),
+        includeMedia: true, // explicit user delete
+      ),
     );
   }
 
@@ -1813,7 +1822,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       for (final s in scenes) {
         final next = _cleared(s, frames, clips);
         if (next == s) continue;
-        final res = await _scenes.updateScene(next);
+        final res = await _scenes.updateScene(next, includeMedia: true);
         if (res case Err<Scene>(:final failure)) return Result.err(failure);
         changed++;
       }

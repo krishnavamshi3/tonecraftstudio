@@ -39,8 +39,9 @@ class FirestoreSceneRepository implements SceneRepository {
   Future<Result<void>> replaceScenes(
     String projectId,
     String ownerId,
-    List<Scene> scenes,
-  ) async {
+    List<Scene> scenes, {
+    bool includeMedia = true,
+  }) async {
     try {
       final col = _col(projectId);
       final existing = await col.where('ownerId', isEqualTo: ownerId).get();
@@ -58,7 +59,12 @@ class FirestoreSceneRepository implements SceneRepository {
       for (final scene in scenes) {
         final ref = col.doc(scene.id);
         if (existingIds.contains(scene.id)) {
-          batch.update(ref, SceneDto.toUpdateMap(scene));
+          // A rebuild is a deliberate user action: the rebuilt scene replaces
+          // the old one, frames and clips included.
+          batch.update(
+            ref,
+            SceneDto.toUpdateMap(scene, includeMedia: includeMedia),
+          );
         } else {
           batch.set(ref, SceneDto.toCreateMap(scene, ownerId, projectId));
         }
@@ -71,10 +77,13 @@ class FirestoreSceneRepository implements SceneRepository {
   }
 
   @override
-  Future<Result<Scene>> updateScene(Scene scene) async {
+  Future<Result<Scene>> updateScene(
+    Scene scene, {
+    bool includeMedia = false,
+  }) async {
     try {
       final ref = _col(scene.projectId).doc(scene.id);
-      await ref.update(SceneDto.toUpdateMap(scene));
+      await ref.update(SceneDto.toUpdateMap(scene, includeMedia: includeMedia));
       final saved = await ref.get();
       return Result.ok(
         SceneDto.fromFirestore(saved.id, saved.data() ?? const {}),

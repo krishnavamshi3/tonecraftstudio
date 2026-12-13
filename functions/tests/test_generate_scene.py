@@ -224,3 +224,20 @@ def test_scene_camera_direction_wins_over_the_default():
     use_case, video, _, _ = _build()
     use_case.execute(_request(duration_sec=8, camera_motion="orbit left."), USER)
     assert "Camera Direction: orbit left." in video.last_request.prompt
+
+
+def test_provider_error_is_logged_and_its_reason_surfaced(caplog):
+    class Boom(FakeVideoGenerator):
+        def generate(self, request):
+            raise RuntimeError(
+                "400 INVALID_ARGUMENT: bad key AIzaSyA1234567890abcdefghijklmnop"
+            )
+
+    use_case, _, _, ledger = _build(video=Boom())
+    with caplog.at_level("ERROR"):
+        result = use_case.execute(_request(), USER)
+    assert isinstance(result, Err) and isinstance(result.failure, ProviderFailure)
+    assert "RuntimeError: 400 INVALID_ARGUMENT" in result.failure.message
+    assert "AIza" not in result.failure.message  # secrets never reach the UI
+    assert any("video model call failed" in r.message for r in caplog.records)
+    assert ledger.entries == []
