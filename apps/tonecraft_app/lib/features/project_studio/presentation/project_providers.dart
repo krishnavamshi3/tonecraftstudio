@@ -903,7 +903,43 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     );
   }
 
+  void _setRun(String sceneId, FrameRun? run) {
+    final next = {...ref.read(frameRunsProvider)};
+    run == null ? next.remove(sceneId) : next[sceneId] = run;
+    ref.read(frameRunsProvider.notifier).state = next;
+  }
+
+  /// Generates + saves one frame and records its progress/result in
+  /// [frameRunsProvider] so the scene card can show it.
   Future<Result<Scene>> _frameCore({
+    required Scene scene,
+    required Project project,
+    required String tier,
+    Scene? previousScene,
+    List<Character> characters = const [],
+    String? repromptInstruction,
+  }) async {
+    _setRun(scene.id, FrameRun(FrameRunStatus.running, tier: tier));
+    final res = await _frameCoreInner(
+      scene: scene,
+      project: project,
+      tier: tier,
+      previousScene: previousScene,
+      characters: characters,
+      repromptInstruction: repromptInstruction,
+    );
+    _setRun(scene.id, switch (res) {
+      Ok<Scene>() => FrameRun(FrameRunStatus.done, tier: tier),
+      Err<Scene>(:final failure) => FrameRun(
+        FrameRunStatus.failed,
+        tier: tier,
+        message: failure.message,
+      ),
+    });
+    return res;
+  }
+
+  Future<Result<Scene>> _frameCoreInner({
     required Scene scene,
     required Project project,
     required String tier,
@@ -968,9 +1004,9 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
 
   /// Generate draft starting frames for every scene in [scenes], one after the
   /// other (each frame uses the previous scene's keyframe for continuity).
-  /// Scenes that already have a draft are skipped unless [redo]. Stops at the
-  /// first failure (budget, rate limit, missing character image…) and reports
-  /// how far it got.
+  /// Scenes that already have a draft are skipped unless [redo]. A scene that fails
+  /// (e.g. the model returned no image) is recorded and the run moves on;
+  /// budget, rate-limit, auth and network failures stop it.
   Future<Result<BatchFrameOutcome>> generateDraftFrames({
     required Project project,
     required List<Scene> scenes,
@@ -983,7 +1019,11 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         for (final s in scenes)
           if (redo || !s.hasDraftFrame) s.id,
       ];
+      for (final id in todo) {
+        _setRun(id, const FrameRun(FrameRunStatus.queued, tier: 'draft'));
+      }
       var done = 0;
+      var failed = 0;
       String? stoppedAt;
       Scene? prev;
       for (final original in scenes) {
@@ -993,7 +1033,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
           prev = original;
           continue;
         }
-        onProgress?.call(done, todo.length);
+        onProgress?.call(done + failed, todo.length);
         final res = await _frameCore(
           scene: original,
           project: project,
@@ -1006,20 +1046,38 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
             done++;
             prev = value;
           case Err<Scene>(:final failure):
-            stoppedAt = failure.message;
+            failed++;
+            prev = original;
+            // A bad reply for one scene must not sink the rest, but budget,
+            // auth, rate-limit and connectivity problems would hit them all.
+            if (_isBatchFatal(failure)) stoppedAt = failure.message;
         }
         if (stoppedAt != null) break;
       }
-      onProgress?.call(done, todo.length);
+      // Scenes never reached because the run stopped early: no longer queued.
+      for (final id in todo) {
+        if (ref.read(frameRunsProvider)[id]?.status == FrameRunStatus.queued) {
+          _setRun(id, null);
+        }
+      }
+      onProgress?.call(done + failed, todo.length);
       return Result.ok(
         BatchFrameOutcome(
           total: todo.length,
           done: done,
+          failed: failed,
           stoppedReason: stoppedAt,
         ),
       );
     });
   }
+
+  static bool _isBatchFatal(Failure f) =>
+      f is BudgetFailure ||
+      f is AuthFailure ||
+      f is PermissionFailure ||
+      f is NetworkFailure ||
+      (f is ServerFailure && f.status == 429);
 
   /// Approve every scene that has a frame and is not approved yet. Returns how
   /// many were approved.
@@ -1154,6 +1212,43 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     );
   }
 
+  /// Fix small mistakes in a generated scene (title, spoken line, visual prompt,
+  /// camera). Every '@Tag' must resolve to a character or location, and the
+  /// characters mentioned in the prompt are added to the scene's cast so their
+  /// reference images are used for its frames and clips.
+  Future<Result<Scene>> editScene(
+    Scene scene, {
+    required String title,
+    required String lyrics,
+    required String visualPrompt,
+    required String cameraMotion,
+  }) {
+    return _withState(() async {
+      final bad = _unknownTags([visualPrompt, lyrics, cameraMotion]);
+      if (bad != null) return Result.err(bad);
+      final cast = ref.read(charactersStreamProvider).valueOrNull ?? const [];
+      final mentioned = {
+        for (final t in [...Tag.extract(visualPrompt), ...Tag.extract(lyrics)])
+          Tag.key(t),
+      };
+      final ids = [...scene.characterIds];
+      for (final c in cast) {
+        if (mentioned.contains(Tag.key(c.handle)) && !ids.contains(c.id)) {
+          ids.add(c.id);
+        }
+      }
+      return _scenes.updateScene(
+        scene.copyWith(
+          title: title.trim(),
+          lyrics: lyrics.trim(),
+          visualPrompt: visualPrompt.trim(),
+          cameraMotion: cameraMotion.trim(),
+          characterIds: ids,
+        ),
+      );
+    });
+  }
+
   /// Flip a scene's review-gate approval (the timeline is the source of truth).
   Future<Result<Scene>> toggleSceneApproval(Scene scene) {
     return _withState(
@@ -1185,16 +1280,36 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
   }
 }
 
+enum FrameRunStatus { queued, running, done, failed }
+
+/// Live state of the last frame generation for one scene (in memory only).
+class FrameRun {
+  const FrameRun(this.status, {required this.tier, this.message});
+
+  final FrameRunStatus status;
+  final String tier; // 'draft' | 'final'
+  final String? message;
+}
+
+/// Frame generation progress per scene id, shown on each scene card.
+final frameRunsProvider = StateProvider<Map<String, FrameRun>>(
+  (ref) => const {},
+);
+
 /// Outcome of "draft all frames".
 class BatchFrameOutcome {
   const BatchFrameOutcome({
     required this.total,
     required this.done,
+    this.failed = 0,
     this.stoppedReason,
   });
 
   final int total;
   final int done;
+
+  /// Scenes that were tried and failed (the run continued past them).
+  final int failed;
 
   /// Why it stopped early (null = every scene was processed).
   final String? stoppedReason;

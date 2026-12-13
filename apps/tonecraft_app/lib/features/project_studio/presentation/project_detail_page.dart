@@ -576,10 +576,13 @@ class _ScenesSection extends ConsumerWidget {
           SnackBar(
             duration: const Duration(seconds: 8),
             content: Text(
-              value.stoppedReason == null
-                  ? '${value.done} draft frame(s) ready.'
-                  : '${value.done} of ${value.total} draft frame(s) ready. '
-                        'Stopped: ${value.stoppedReason}',
+              [
+                '${value.done} of ${value.total} draft frame(s) ready.',
+                if (value.failed > 0)
+                  '${value.failed} failed — see the scenes.',
+                if (value.stoppedReason != null)
+                  'Stopped: ${value.stoppedReason}',
+              ].join(' '),
             ),
           ),
         );
@@ -779,6 +782,102 @@ class _ScenesSection extends ConsumerWidget {
   }
 }
 
+/// Progress / success / failure of this scene's frame generation.
+class _FrameRunBanner extends ConsumerWidget {
+  const _FrameRunBanner({required this.sceneId, required this.onRetry});
+
+  final String sceneId;
+  final void Function(String tier)? onRetry;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final run = ref.watch(frameRunsProvider.select((m) => m[sceneId]));
+    if (run == null) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final what = run.tier == 'final' ? 'final frame' : 'draft frame';
+
+    final (IconData? icon, Color color, String text) = switch (run.status) {
+      FrameRunStatus.queued => (
+        Icons.schedule,
+        scheme.onSurfaceVariant,
+        'Queued — $what',
+      ),
+      FrameRunStatus.running => (null, scheme.primary, 'Generating $what…'),
+      FrameRunStatus.done => (
+        Icons.check_circle,
+        Colors.green.shade700,
+        'The $what is ready',
+      ),
+      FrameRunStatus.failed => (
+        Icons.error_outline,
+        scheme.error,
+        'Failed: ${run.message ?? 'could not generate the $what'}',
+      ),
+    };
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: color.withValues(alpha: 0.4)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                if (icon != null)
+                  Icon(icon, size: 18, color: color)
+                else
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: color,
+                    ),
+                  ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    text,
+                    style: theme.textTheme.bodySmall?.copyWith(color: color),
+                  ),
+                ),
+                if (run.status == FrameRunStatus.failed && onRetry != null)
+                  TextButton(
+                    onPressed: () => onRetry!(run.tier),
+                    child: const Text('Retry'),
+                  ),
+                if (run.status == FrameRunStatus.done ||
+                    run.status == FrameRunStatus.failed)
+                  IconButton(
+                    tooltip: 'Dismiss',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.close, size: 16),
+                    onPressed: () {
+                      final next = {...ref.read(frameRunsProvider)}
+                        ..remove(sceneId);
+                      ref.read(frameRunsProvider.notifier).state = next;
+                    },
+                  ),
+              ],
+            ),
+            if (run.status == FrameRunStatus.running) ...[
+              const SizedBox(height: 6),
+              const LinearProgressIndicator(minHeight: 3),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _SceneTile extends ConsumerWidget {
   const _SceneTile({
     required this.scene,
@@ -873,6 +972,10 @@ class _SceneTile extends ConsumerWidget {
             ),
             const SizedBox(height: 6),
             _SceneLocationPicker(project: project, scene: scene),
+            _FrameRunBanner(
+              sceneId: scene.id,
+              onRetry: busy ? null : (tier) => _frame(context, ref, tier),
+            ),
             if (scene.visualPrompt.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(
@@ -922,6 +1025,11 @@ class _SceneTile extends ConsumerWidget {
                     icon: const Icon(Icons.edit_outlined, size: 18),
                     label: const Text('Reprompt'),
                   ),
+                TextButton.icon(
+                  onPressed: busy ? null : () => _editScene(context, ref),
+                  icon: const Icon(Icons.tune, size: 18),
+                  label: const Text('Edit'),
+                ),
                 TextButton.icon(
                   onPressed: busy ? null : () => _directScene(context, ref),
                   icon: const Icon(Icons.movie_filter_outlined, size: 18),
@@ -980,6 +1088,32 @@ class _SceneTile extends ConsumerWidget {
       case Err<Scene>(:final failure):
         messenger.showSnackBar(SnackBar(content: Text(failure.message)));
     }
+  }
+
+  Future<void> _editScene(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final edited = await showDialog<_SceneEdit>(
+      context: context,
+      builder: (_) => _SceneEditDialog(scene: scene, projectId: project.id),
+    );
+    if (edited == null) return;
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .editScene(
+          scene,
+          title: edited.title,
+          lyrics: edited.lyrics,
+          visualPrompt: edited.visualPrompt,
+          cameraMotion: edited.cameraMotion,
+        );
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(switch (res) {
+          Ok<Scene>() => 'Scene ${scene.index} updated.',
+          Err<Scene>(:final failure) => failure.message,
+        }),
+      ),
+    );
   }
 
   Future<void> _reprompt(BuildContext context, WidgetRef ref) async {
@@ -1315,6 +1449,117 @@ class _ApproveButton extends StatelessWidget {
       onPressed: enabled ? onPressed : null,
       icon: Icon(icon, size: 18),
       label: Text(label),
+    );
+  }
+}
+
+class _SceneEdit {
+  const _SceneEdit(
+    this.title,
+    this.lyrics,
+    this.visualPrompt,
+    this.cameraMotion,
+  );
+  final String title;
+  final String lyrics;
+  final String visualPrompt;
+  final String cameraMotion;
+}
+
+/// Edit a generated scene in place. Type `@` in the prompt or the spoken line
+/// to pick a character or place; unknown tags are rejected on save.
+class _SceneEditDialog extends ConsumerStatefulWidget {
+  const _SceneEditDialog({required this.scene, required this.projectId});
+
+  final Scene scene;
+  final String projectId;
+
+  @override
+  ConsumerState<_SceneEditDialog> createState() => _SceneEditDialogState();
+}
+
+class _SceneEditDialogState extends ConsumerState<_SceneEditDialog> {
+  late final _title = TextEditingController(text: widget.scene.title);
+  late final _lyrics = TextEditingController(text: widget.scene.lyrics);
+  late final _prompt = TextEditingController(text: widget.scene.visualPrompt);
+  late final _camera = TextEditingController(text: widget.scene.cameraMotion);
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _lyrics.dispose();
+    _prompt.dispose();
+    _camera.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Edit scene ${widget.scene.index}'),
+      content: SizedBox(
+        width: 520,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: _title,
+                decoration: const InputDecoration(labelText: 'Title'),
+              ),
+              const SizedBox(height: 12),
+              CharacterMention(
+                controller: _prompt,
+                projectId: widget.projectId,
+                child: TextField(
+                  controller: _prompt,
+                  minLines: 4,
+                  maxLines: 10,
+                  maxLength: 2000,
+                  decoration: const InputDecoration(
+                    labelText: 'Visual prompt',
+                    helperText: 'Type @ to attach a character or place',
+                    alignLabelWithHint: true,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              CharacterMention(
+                controller: _lyrics,
+                projectId: widget.projectId,
+                child: TextField(
+                  controller: _lyrics,
+                  minLines: 2,
+                  maxLines: 5,
+                  maxLength: 2000,
+                  decoration: const InputDecoration(
+                    labelText: 'Lyrics / spoken line',
+                    alignLabelWithHint: true,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _camera,
+                maxLength: 400,
+                decoration: const InputDecoration(labelText: 'Camera motion'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(
+            _SceneEdit(_title.text, _lyrics.text, _prompt.text, _camera.text),
+          ),
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }

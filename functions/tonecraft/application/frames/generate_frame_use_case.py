@@ -4,15 +4,17 @@ Ported from legacy POST /api/projects/:id/generate-frame."""
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 from ...domain.character_images import usable_reference
 from ...domain.entities.authenticated_user import AuthenticatedUser
 from ...domain.entities.ledger import LedgerEntry
-from ...domain.entities.media import FetchedMedia
+from ...domain.entities.media import FetchedMedia, GeneratedImage
 from ...domain.failures import ProviderFailure, ValidationFailure
 from ...domain.locations import LocationRef
 from ...domain.ports import (
+    ImageGenerationError,
     ImageGenerationPort,
     ImageGenerationRequest,
     ImageStoragePort,
@@ -32,6 +34,9 @@ from ..ratelimit.rate_limit_guard import RateLimitGuard
 
 _DEFAULT_STYLE = "3D Stop-Motion Felt Storybook"
 _MAX_PARTS = 6  # reference-image cap before the text prompt (mirrors legacy)
+
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -202,6 +207,17 @@ class GenerateFrameUseCase:
         self._budget = budget
         self._rate_limiter = rate_limiter
 
+    def _generate_with_retry(self, req: ImageGenerationRequest) -> GeneratedImage:
+        """One retry when the model answers without an image — that is usually
+        transient. A safety-filter refusal is final, so it is not retried."""
+        try:
+            return self._image.generate(req)
+        except ImageGenerationError as exc:
+            if "safety filter" in exc.reason:
+                raise
+            _log.info("retrying frame once: %s", exc.reason)
+            return self._image.generate(req)
+
     def execute(
         self, request: GenerateFrameRequest, user: AuthenticatedUser
     ) -> Result[FrameResult]:
@@ -236,17 +252,20 @@ class GenerateFrameUseCase:
         singer = _singer_name(request)
         prompt = build_frame_prompt(request, ref_notes, singer)
 
+        image_request = ImageGenerationRequest(
+            prompt=prompt,
+            model=model,
+            aspect_ratio=request.aspect_ratio,
+            image_size=size if request.tier == "final" else None,
+            reference_images=tuple(ref_images),
+        )
         try:
-            image = self._image.generate(
-                ImageGenerationRequest(
-                    prompt=prompt,
-                    model=model,
-                    aspect_ratio=request.aspect_ratio,
-                    image_size=size if request.tier == "final" else None,
-                    reference_images=tuple(ref_images),
-                )
-            )
+            image = self._generate_with_retry(image_request)
+        except ImageGenerationError as exc:
+            _log.warning("image model returned no frame: %s", exc.reason)
+            return Err(ProviderFailure(exc.reason))
         except Exception:  # noqa: BLE001 - map provider error to domain failure
+            _log.exception("frame generation failed")
             return Err(
                 ProviderFailure("Image model did not return a starting frame.")
             )

@@ -192,3 +192,43 @@ def test_all_character_views_are_attached_round_robin_and_prompt_locks_identity(
     assert "main reference of character Luna" in req.prompt
     assert "alternate view #1 of character Luna" in req.prompt
     assert "ONLY for world palette" in req.prompt
+
+
+class _ScriptedImage(FakeImageGenerator):
+    """Raises the scripted errors in order, then succeeds."""
+
+    def __init__(self, errors):
+        super().__init__()
+        self._errors = list(errors)
+        self.calls = 0
+
+    def generate(self, request):
+        self.calls += 1
+        if self._errors:
+            raise self._errors.pop(0)
+        return super().generate(request)
+
+
+def test_empty_model_reply_is_retried_once_then_succeeds():
+    from tonecraft.domain.ports import ImageGenerationError
+
+    image = _ScriptedImage([ImageGenerationError("The image model did not return an image.")])
+    use_case, _, storage, ledger = _build(image=image)
+    result = use_case.execute(_request(), USER)
+    assert isinstance(result, Ok)
+    assert image.calls == 2
+    assert len(ledger.entries) == 1  # billed once, for the frame that was kept
+
+
+def test_model_reason_is_surfaced_and_safety_refusal_is_not_retried():
+    from tonecraft.domain.ports import ImageGenerationError
+
+    reason = "The image model declined this request (safety filter). Try rewording it."
+    image = _ScriptedImage([ImageGenerationError(reason)])
+    use_case, _, storage, ledger = _build(image=image)
+    result = use_case.execute(_request(), USER)
+    assert isinstance(result, Err)
+    assert isinstance(result.failure, ProviderFailure)
+    assert result.failure.message == reason
+    assert image.calls == 1
+    assert ledger.entries == [] and storage.saved == []
