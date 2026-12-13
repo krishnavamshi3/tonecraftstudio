@@ -1180,12 +1180,14 @@ class _ScenesSection extends ConsumerWidget {
                 ref.watch(charactersStreamProvider).valueOrNull ?? const [];
             return Column(
               children: [
-                if (voiceoverEnabled(project))
+                if (voiceoverEnabled(project)) ...[
+                  MusicCard(project: project, scenes: scenes, busy: busy),
                   VoiceoverBatchBar(
                     project: project,
                     scenes: scenes,
                     busy: busy,
                   ),
+                ],
                 for (var i = 0; i < scenes.length; i++)
                   _SceneTile(
                     scene: scenes[i],
@@ -2374,6 +2376,42 @@ class _RepromptDialogState extends State<_RepromptDialog> {
 /// Final export: assemble the approved scene clips + master audio into one MP4
 /// per aspect ratio, with an optional 0-credit animatic fallback for scenes that
 /// have no clip yet. Produced files are listed from `project.outputs`.
+/// What the export will mix in: the voice-overs and music that exist right now.
+class _MixNote extends ConsumerWidget {
+  const _MixNote({required this.project});
+
+  final Project project;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scenes =
+        ref.watch(scenesStreamProvider(project.id)).valueOrNull ??
+        const <Scene>[];
+    final vos =
+        ref.watch(voiceoversStreamProvider(project.id)).valueOrNull ??
+        const <String, SceneVoiceover>{};
+    final music = ref.watch(musicStreamProvider(project.id)).valueOrNull;
+    final n = voiceoverMixInputs(scenes, vos).length;
+    final hasMusic = music?.hasAudio ?? false;
+    final parts = [
+      if (n > 0) '$n voice-over${n == 1 ? '' : 's'}',
+      if (hasMusic) 'the background music',
+    ];
+    return Padding(
+      key: const ValueKey('export-mix-note'),
+      padding: const EdgeInsets.only(top: 6),
+      child: Text(
+        parts.isEmpty
+            ? 'No voice-over or music yet — the export keeps each clip’s own '
+                  'sound.'
+            : 'The export mixes in ${parts.join(' and ')}; the clips’ own '
+                  'sound dips while someone speaks.',
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+    );
+  }
+}
+
 class _ExportSection extends ConsumerStatefulWidget {
   const _ExportSection({required this.project, required this.busy});
 
@@ -2480,6 +2518,7 @@ class _ExportSectionState extends ConsumerState<_ExportSection> {
               style: theme.textTheme.bodySmall,
             ),
           ),
+        if (voiceoverEnabled(project)) _MixNote(project: project),
         const SizedBox(height: 8),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
@@ -2532,6 +2571,25 @@ class _ExportSectionState extends ConsumerState<_ExportSection> {
     return all.where((c) => ids.contains(c.id)).toList();
   }
 
+  /// The voice-overs and music bed an export of a Shorts project mixes in. Other
+  /// projects export exactly as before.
+  ({List<AssemblyVoiceover> voiceovers, String musicUrl}) get _mix {
+    if (!voiceoverEnabled(widget.project)) {
+      return (voiceovers: const <AssemblyVoiceover>[], musicUrl: '');
+    }
+    final scenes =
+        ref.read(scenesStreamProvider(widget.project.id)).valueOrNull ??
+        const <Scene>[];
+    final vos =
+        ref.read(voiceoversStreamProvider(widget.project.id)).valueOrNull ??
+        const <String, SceneVoiceover>{};
+    final music = ref.read(musicStreamProvider(widget.project.id)).valueOrNull;
+    return (
+      voiceovers: voiceoverMixInputs(scenes, vos),
+      musicUrl: (music?.hasAudio ?? false) ? music!.url! : '',
+    );
+  }
+
   Future<void> _assemble(BuildContext context, String aspectRatio) async {
     final messenger = ScaffoldMessenger.of(context);
     final scenes =
@@ -2545,6 +2603,8 @@ class _ExportSectionState extends ConsumerState<_ExportSection> {
           aspectRatio: aspectRatio,
           characters: _sceneCharacters(scenes),
           allowAnimaticFallback: _allowAnimatic,
+          voiceovers: _mix.voiceovers,
+          musicUrl: _mix.musicUrl,
         );
     if (!context.mounted) return;
     switch (result) {

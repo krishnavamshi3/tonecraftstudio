@@ -610,6 +610,8 @@ class FakeAssemblyRepository implements AssemblyRepository {
   String? lastShortsMode;
   String? lastAudioUrl;
   bool lastUseClipAudio = false;
+  List<AssemblyVoiceover> lastVoiceovers = const [];
+  String lastMusicUrl = '';
 
   @override
   Future<Result<AssembledVideo>> assemble({
@@ -624,8 +626,12 @@ class FakeAssemblyRepository implements AssemblyRepository {
     bool allowAnimaticFallback = false,
     String shortsMode = 'reframe_highlights',
     bool useClipAudio = false,
+    List<AssemblyVoiceover> voiceovers = const [],
+    String musicUrl = '',
   }) async {
     lastUseClipAudio = useClipAudio;
+    lastVoiceovers = voiceovers;
+    lastMusicUrl = musicUrl;
     formats.add(aspectRatio);
     lastSceneCount = scenes.length;
     lastCharacterCount = characters.length;
@@ -924,6 +930,66 @@ class FakeSceneVoiceoverGeneration
             voices: voices,
             fitsScene: true,
             creditsUsed: voices.length > 1 ? 4 : 2,
+          ),
+        );
+  }
+}
+
+/// In-memory [MusicRepository]: tests seed [music] (or just a prompt).
+class FakeMusicRepository implements MusicRepository {
+  ProjectMusic? music;
+  int deleteCalls = 0;
+  Result<void>? saveResult;
+
+  @override
+  Stream<ProjectMusic?> watchMusic(String projectId, String ownerId) =>
+      Stream.value(music);
+
+  @override
+  Future<Result<void>> savePrompt(
+    String projectId,
+    String ownerId,
+    String prompt,
+  ) async {
+    if (saveResult != null) return saveResult!;
+    music = ProjectMusic(
+      prompt: prompt,
+      url: music?.url,
+      status: music?.status ?? 'idle',
+      durationSec: music?.durationSec,
+      text: music?.text ?? '',
+    );
+    return const Result.ok(null);
+  }
+
+  @override
+  Future<Result<void>> deleteMusic(String projectId) async {
+    deleteCalls++;
+    music = null;
+    return const Result.ok(null);
+  }
+}
+
+/// In-memory [BackgroundMusicGenerationRepository] recording each request.
+class FakeBackgroundMusicGeneration
+    implements BackgroundMusicGenerationRepository {
+  Result<GeneratedBackgroundMusic>? result;
+  final List<Map<String, Object?>> requests = [];
+
+  @override
+  Future<Result<GeneratedBackgroundMusic>> generate({
+    required String projectId,
+    required String prompt,
+    String? title,
+    bool force = false,
+  }) async {
+    requests.add({'projectId': projectId, 'prompt': prompt, 'force': force});
+    return result ??
+        const Result.ok(
+          GeneratedBackgroundMusic(
+            url: 'https://store/music.mp3',
+            durationSec: 30,
+            creditsUsed: kMusicCredits,
           ),
         );
   }

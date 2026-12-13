@@ -20,6 +20,8 @@ import '../../character_vault/presentation/character_providers.dart'
         newCharacterId;
 import '../../location_vault/presentation/location_providers.dart';
 import '../data/api_assembly_repository.dart';
+import '../data/api_background_music_repository.dart';
+import '../data/firestore_music_repository.dart';
 import '../data/api_audio_generation_repository.dart';
 import '../data/api_audio_probe_repository.dart';
 import '../data/api_format_validation_repository.dart';
@@ -154,6 +156,23 @@ final voiceoversStreamProvider = StreamProvider.autoDispose
           .map((list) => {for (final v in list) v.sceneId: v});
     });
 
+final musicRepositoryProvider = Provider<MusicRepository>((ref) {
+  return FirestoreMusicRepository(FirebaseFirestore.instance);
+});
+
+final backgroundMusicGenerationRepositoryProvider =
+    Provider<BackgroundMusicGenerationRepository>((ref) {
+      return ApiBackgroundMusicRepository(ref.watch(apiClientProvider));
+    });
+
+/// Live background-music doc for a project (null until one is started).
+final musicStreamProvider = StreamProvider.autoDispose
+    .family<ProjectMusic?, String>((ref, projectId) {
+      final uid = ref.watch(authStateProvider).valueOrNull?.uid;
+      if (uid == null) return Stream.value(null);
+      return ref.watch(musicRepositoryProvider).watchMusic(projectId, uid);
+    });
+
 final assemblyRepositoryProvider = Provider<AssemblyRepository>((ref) {
   return ApiAssemblyRepository(ref.watch(apiClientProvider));
 });
@@ -263,6 +282,9 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       ref.read(videoGenerationRepositoryProvider);
   AssemblyRepository get _assembly => ref.read(assemblyRepositoryProvider);
   VoiceoverRepository get _voiceovers => ref.read(voiceoverRepositoryProvider);
+  MusicRepository get _music => ref.read(musicRepositoryProvider);
+  BackgroundMusicGenerationRepository get _musicGen =>
+      ref.read(backgroundMusicGenerationRepositoryProvider);
   SceneVoiceoverGenerationRepository get _voiceGen =>
       ref.read(sceneVoiceoverGenerationRepositoryProvider);
 
@@ -1521,6 +1543,8 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     required String aspectRatio,
     List<Character> characters = const [],
     bool allowAnimaticFallback = false,
+    List<AssemblyVoiceover> voiceovers = const [],
+    String musicUrl = '',
   }) async {
     final audio = project.audio;
     final clipAudio = isStoryFlow(project);
@@ -1547,6 +1571,8 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         upscale1080p: project.deliverables.upscaleTo1080pWithFfmpeg,
         allowAnimaticFallback: allowAnimaticFallback,
         shortsMode: project.deliverables.shortsMode.wire,
+        voiceovers: voiceovers,
+        musicUrl: musicUrl,
       );
       if (res case Err<AssembledVideo>(:final failure)) {
         return Result.err(failure);
@@ -1876,6 +1902,77 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     return _withState(() => _repo.deleteProject(id));
   }
 
+  void _setMusicRun(String projectId, FrameRun? run) {
+    final next = {...ref.read(musicRunsProvider)};
+    run == null ? next.remove(projectId) : next[projectId] = run;
+    ref.read(musicRunsProvider.notifier).state = next;
+  }
+
+  /// Save the creator's music prompt (no generation, no credits). Only the prompt
+  /// is writable by the client; the audio is server-owned.
+  Future<Result<void>> saveMusicPrompt(Project project, String prompt) async {
+    final uid = ref.read(authStateProvider).valueOrNull?.uid;
+    if (uid == null) return const Result.err(AuthFailure('Sign in first.'));
+    return _music.savePrompt(project.id, uid, prompt);
+  }
+
+  /// Delete the project's music (prompt + audio) — a deliberate user action.
+  Future<Result<void>> deleteMusic(Project project) =>
+      _music.deleteMusic(project.id);
+
+  /// Save the prompt and generate the project's background music. The server
+  /// attaches the audio to the music doc itself (so a closed app can't lose it);
+  /// the live stream then shows it. Progress lands in [musicRunsProvider].
+  Future<Result<GeneratedBackgroundMusic>> generateBackgroundMusic({
+    required Project project,
+    required String prompt,
+    bool force = false,
+  }) async {
+    final text = canonicalMusicPrompt(prompt);
+    if (text.isEmpty) {
+      return const Result.err(ValidationFailure('Describe the music first.'));
+    }
+    if (text.length > kMaxMusicPromptChars) {
+      return const Result.err(
+        ValidationFailure(
+          'Keep the music prompt under $kMaxMusicPromptChars characters.',
+        ),
+      );
+    }
+    _setMusicRun(
+      project.id,
+      const FrameRun(FrameRunStatus.running, tier: 'music'),
+    );
+    // Keep the prompt even if generation fails, so nothing typed is lost.
+    final saved = await saveMusicPrompt(project, prompt);
+    if (saved case Err<void>(:final failure)) {
+      _setMusicRun(
+        project.id,
+        FrameRun(
+          FrameRunStatus.failed,
+          tier: 'music',
+          message: failure.message,
+        ),
+      );
+      return Result.err(failure);
+    }
+    final res = await _musicGen.generate(
+      projectId: project.id,
+      prompt: prompt,
+      title: project.title,
+      force: force,
+    );
+    _setMusicRun(project.id, switch (res) {
+      Ok<GeneratedBackgroundMusic>() => null, // the live doc shows the result
+      Err<GeneratedBackgroundMusic>(:final failure) => FrameRun(
+        FrameRunStatus.failed,
+        tier: 'music',
+        message: failure.message,
+      ),
+    });
+    return res;
+  }
+
   void _setVoiceRun(String sceneId, FrameRun? run) {
     final next = {...ref.read(voiceoverRunsProvider)};
     run == null ? next.remove(sceneId) : next[sceneId] = run;
@@ -2117,6 +2214,27 @@ final clipRunsProvider = StateProvider<Map<String, FrameRun>>(
 final voiceoverRunsProvider = StateProvider<Map<String, FrameRun>>(
   (ref) => const {},
 );
+
+/// Background-music generation progress per project id (tier = 'music').
+final musicRunsProvider = StateProvider<Map<String, FrameRun>>(
+  (ref) => const {},
+);
+
+/// The voice-overs to lay on an export of [scenes], in timeline order: every scene
+/// whose voice-over has audio. (The server fits each to its scene, and ignores
+/// ones for scenes outside the cut, e.g. non-highlight scenes of a Short.)
+List<AssemblyVoiceover> voiceoverMixInputs(
+  List<Scene> scenes,
+  Map<String, SceneVoiceover> voiceovers,
+) => [
+  for (final s in scenes)
+    if (voiceovers[s.id] case final v? when v.hasAudio)
+      AssemblyVoiceover(
+        sceneId: s.id,
+        url: v.url!,
+        durationSec: v.durationSec ?? 0,
+      ),
+];
 
 /// Names a scene's voice-over may use besides the Narrator: the characters on
 /// its cast list (or the project's cast when it has none), as the frames and

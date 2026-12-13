@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..application.audio.generate_background_music_use_case import BackgroundMusicRequest
 from ..application.audio.generate_scene_voiceover_use_case import SceneVoiceoverRequest
 from ..application.audio.generate_song_use_case import GenerateSongRequest
 from ..application.audio.generate_voiceover_use_case import (
@@ -110,6 +111,26 @@ def handle_generate_scene_voiceover(
         force=body.get("force") is True,
     )
     result = container.generate_scene_voiceover_use_case().execute(request, user)
+    if isinstance(result, Err):
+        return error_response(result.failure)
+    return 200, result.value.to_contract()
+
+
+def handle_generate_background_music(
+    container: Container, bearer: str | None, body: dict[str, Any]
+) -> tuple[int, dict[str, object]]:
+    auth = container.authorize_use_case().authorize(bearer)
+    if isinstance(auth, Err):
+        return error_response(auth.failure)
+    user = auth.value
+
+    request = BackgroundMusicRequest(
+        project_id=str(body.get("projectId") or ""),
+        prompt=str(body.get("prompt") or ""),
+        project_title=_opt_str(body.get("title")),
+        force=body.get("force") is True,
+    )
+    result = container.generate_background_music_use_case().execute(request, user)
     if isinstance(result, Err):
         return error_response(result.failure)
     return 200, result.value.to_contract()

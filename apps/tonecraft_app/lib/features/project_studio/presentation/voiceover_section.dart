@@ -579,3 +579,275 @@ class VoiceoverBatchBar extends ConsumerWidget {
     );
   }
 }
+
+/// The project's background music: one engaging, instrumental bed for the whole
+/// video. The creator edits a short prompt (drafted from the concept and scenes);
+/// the server makes the track and writes it onto the project's music doc, so it
+/// is still there if the app is closed mid-run.
+class MusicCard extends ConsumerStatefulWidget {
+  const MusicCard({
+    super.key,
+    required this.project,
+    required this.scenes,
+    required this.busy,
+  });
+
+  final Project project;
+  final List<Scene> scenes;
+  final bool busy;
+
+  @override
+  ConsumerState<MusicCard> createState() => _MusicCardState();
+}
+
+class _MusicCardState extends ConsumerState<MusicCard> {
+  late final TextEditingController _ctl;
+
+  /// The prompt last stored/synced, so a creator edit isn't mistaken for a stream
+  /// update (and a stream update never clobbers what they're typing).
+  String _synced = '';
+  bool _seeded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctl = TextEditingController();
+    _ctl.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  bool get _dirty => _ctl.text != _synced;
+
+  /// Fill the field from the stored prompt the first time it arrives, and follow
+  /// later changes only while the creator has no unsaved edit.
+  void _follow(ProjectMusic? music) {
+    final stored = music?.prompt ?? '';
+    if (!_seeded) {
+      _seeded = true;
+      _synced = stored;
+      _ctl.text = stored;
+    } else if (stored != _synced && !_dirty) {
+      _synced = stored;
+      _ctl.text = stored;
+    }
+  }
+
+  void _draft() {
+    final p = widget.project;
+    _ctl.text = draftMusicPrompt(
+      title: p.title,
+      concept: p.concept,
+      visualStyle: p.visualStyle,
+      targetAge: p.targetAge,
+      scenes: widget.scenes,
+    );
+  }
+
+  Future<void> _save() async {
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .saveMusicPrompt(widget.project, _ctl.text);
+    if (!mounted) return;
+    switch (res) {
+      case Ok<void>():
+        setState(() => _synced = _ctl.text);
+      case Err<void>(:final failure):
+        _toast(failure.message);
+    }
+  }
+
+  Future<void> _generate({required bool force}) async {
+    if (force) {
+      final ok = await confirmAction(
+        context,
+        title: 'Make new music?',
+        message:
+            'Replaces the current background music with a new track. It uses '
+            '$kMusicCredits credits again.',
+        confirmLabel: 'Make new music',
+        destructive: false,
+      );
+      if (!ok || !mounted) return;
+    }
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .generateBackgroundMusic(
+          project: widget.project,
+          prompt: _ctl.text,
+          force: force,
+        );
+    if (!mounted) return;
+    if (res case Ok<GeneratedBackgroundMusic>(:final value)) {
+      setState(() => _synced = _ctl.text);
+      _toast(
+        value.alreadyReady
+            ? 'This prompt already has music — nothing was charged.'
+            : 'Music ready (${value.creditsUsed} credits).',
+      );
+    } // a failure is shown on the card via musicRunsProvider
+  }
+
+  Future<void> _delete() async {
+    final ok = await confirmAction(
+      context,
+      title: 'Delete the background music?',
+      message:
+          'Removes the prompt and the track. Making it again uses '
+          '$kMusicCredits credits.',
+      confirmLabel: 'Delete',
+    );
+    if (!ok || !mounted) return;
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .deleteMusic(widget.project);
+    if (!mounted) return;
+    if (res case Ok<void>()) {
+      _ctl.clear();
+      setState(() => _synced = '');
+    } else if (res case Err<void>(:final failure)) {
+      _toast(failure.message);
+    }
+  }
+
+  void _toast(String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final music = ref.watch(musicStreamProvider(widget.project.id)).valueOrNull;
+    _follow(music);
+    final run = ref.watch(musicRunsProvider)[widget.project.id];
+    final generating =
+        run?.status == FrameRunStatus.running ||
+        (music?.isGenerating() ?? false);
+    final hasAudio = music?.hasAudio ?? false;
+    final musicUrl = music?.url ?? '';
+    final outdated = (music?.isOutdated ?? false) && !_dirty;
+    final text = canonicalMusicPrompt(_ctl.text);
+    final tooLong = text.length > kMaxMusicPromptChars;
+    final canGenerate =
+        !widget.busy && !generating && text.isNotEmpty && !tooLong;
+    final remake = hasAudio && !outdated && !_dirty;
+
+    return Container(
+      key: const ValueKey('music-card'),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        border: Border.all(color: theme.colorScheme.outlineVariant),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.library_music_outlined, size: 18),
+              const SizedBox(width: 8),
+              Text('Background music', style: theme.textTheme.titleSmall),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'One instrumental track for the whole video — it sits under the '
+            'voice-over and dips while someone speaks.',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: const ValueKey('music-prompt'),
+            controller: _ctl,
+            enabled: !widget.busy && !generating,
+            minLines: 2,
+            maxLines: 6,
+            decoration: InputDecoration(
+              border: const OutlineInputBorder(),
+              isDense: true,
+              hintText:
+                  'Describe the mood, instruments and energy — e.g. upbeat '
+                  'ukulele with a catchy hook',
+              errorText: tooLong
+                  ? 'Keep it under $kMaxMusicPromptChars characters.'
+                  : null,
+              helperText: '${text.length}/$kMaxMusicPromptChars',
+            ),
+          ),
+          if (run?.status == FrameRunStatus.failed)
+            _Banner(
+              text: 'Failed: ${run!.message ?? 'Music generation failed.'}',
+              error: true,
+              onRetry: canGenerate ? () => _generate(force: false) : null,
+            )
+          else if (generating)
+            const _Banner(text: 'Making the music…', busy: true),
+          if (outdated && !generating)
+            const _Banner(
+              text:
+                  'The prompt changed since this track was made — generate '
+                  'again to update it.',
+            ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              TextButton.icon(
+                key: const ValueKey('music-draft'),
+                onPressed: widget.busy || generating ? null : _draft,
+                icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+                label: Text(text.isEmpty ? 'Draft a prompt' : 'Redraft'),
+              ),
+              if (_dirty)
+                TextButton(
+                  key: const ValueKey('music-save'),
+                  onPressed: widget.busy || generating ? null : _save,
+                  child: const Text('Save prompt'),
+                ),
+              FilledButton.tonalIcon(
+                key: const ValueKey('music-generate'),
+                onPressed: canGenerate ? () => _generate(force: remake) : null,
+                icon: Icon(
+                  remake ? Icons.refresh : Icons.music_note_outlined,
+                  size: 18,
+                ),
+                label: Text(remake ? 'Make new music' : 'Generate music'),
+              ),
+              Text(
+                '≈ $kMusicCredits credits',
+                style: theme.textTheme.bodySmall,
+              ),
+              if (hasAudio)
+                TextButton.icon(
+                  key: const ValueKey('music-play'),
+                  onPressed: () => showVideoViewer(
+                    context,
+                    url: musicUrl,
+                    aspectRatio: 16 / 9,
+                    title: 'Background music',
+                  ),
+                  icon: const Icon(Icons.play_circle_outline, size: 18),
+                  label: Text(
+                    'Play · ${(music?.durationSec ?? 0).toStringAsFixed(0)}s',
+                  ),
+                ),
+              if (music != null && (hasAudio || music.prompt.isNotEmpty))
+                IconButton(
+                  key: const ValueKey('music-delete'),
+                  tooltip: 'Delete music',
+                  onPressed: widget.busy || generating ? null : _delete,
+                  icon: const Icon(Icons.delete_outline, size: 20),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

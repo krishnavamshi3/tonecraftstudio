@@ -6,7 +6,10 @@ import '../entities/voiceover.dart';
 /// (`/projects/{id}/voiceovers/{sceneId}`). The creator writes only the script;
 /// the audio fields are written by the server, so this port cannot forge them.
 abstract interface class VoiceoverRepository {
-  Stream<List<SceneVoiceover>> watchVoiceovers(String projectId, String ownerId);
+  Stream<List<SceneVoiceover>> watchVoiceovers(
+    String projectId,
+    String ownerId,
+  );
 
   /// Save the creator's script for a scene (creates the doc if needed).
   Future<Result<void>> saveScript(

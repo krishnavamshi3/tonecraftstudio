@@ -22,6 +22,7 @@ from tonecraft.interface.admin_handler import handle_admin_allowlist
 from tonecraft.interface.assembly_handler import handle_assemble_video
 from tonecraft.interface.audio_handler import (
     handle_audio_probe,
+    handle_generate_background_music,
     handle_generate_scene_voiceover,
     handle_generate_song,
     handle_generate_voiceover,
@@ -242,6 +243,22 @@ def generate_scene_voiceover(req: https_fn.Request) -> https_fn.Response:
         "generate_scene_voiceover",
         req,
         lambda body: handle_generate_scene_voiceover(
+            build_container(), bearer_token(req.headers), body
+        ),
+    )
+
+
+@https_fn.on_request(timeout_sec=300, memory=options.MemoryOption.MB_512)
+def generate_background_music(req: https_fn.Request) -> https_fn.Response:
+    """POST generate_background_music — the project's instrumental music bed (Lyria),
+    attached to the project server-side (docs/API_CONTRACT.md).
+
+    Body: { projectId, prompt, title?, force? }.
+    """
+    return _run(
+        "generate_background_music",
+        req,
+        lambda body: handle_generate_background_music(
             build_container(), bearer_token(req.headers), body
         ),
     )

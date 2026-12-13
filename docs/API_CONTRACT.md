@@ -36,6 +36,7 @@ see [ENV_SETUP.md](./ENV_SETUP.md)) and disabled by default. Design: [ADR-0008](
 | 16 | POST | `/api/projects/:id/generate-song` | music gen (Lyria) | 2 |
 | 17 | POST | `/api/projects/:id/generate-voiceover` | TTS | 2 |
 | 17b | POST | `generate_scene_voiceover` | per-scene multi-voice voice-over (new) | — |
+| 17c | POST | `generate_background_music` | one instrumental music bed per project (new) | — |
 | 18 | POST | `/api/projects/:id/transcribe-song` | transcription | 2 |
 | 19 | POST | `/api/projects/:id/recommend-scenes` | scene plan | 3 |
 | 20 | POST | `/api/projects/:id/agent-direct` | re‑prompt scene/timeline | 3 |
@@ -164,6 +165,20 @@ The client uploads the audio file straight to Cloud Storage, then calls these (a
   `[{ text, speaker, style? }]` — supplying ≥2 `speakers` + `turns` auto-selects the multi-speaker model.
   `mimeType` ∈ {audio/mp3 (default), audio/ogg_opus, audio/wav, audio/l16, audio/alaw, audio/mulaw}. There is
   no discrete pitch field — pitch/mood/expression are driven by the per-span `style` text.
+- `generate_background_music` — **the project's instrumental music bed** (Bearer ID token).
+  request `{ projectId, prompt, title?, force? }` → `{ audio: { url, mimeType, durationSec }, alreadyReady,`
+  `modelUsed, creditsUsed }`.
+  - `prompt` is the creator's short description of the mood/instruments/energy (the app drafts one from the
+    concept and scene titles); empty or >1000 chars → `400 validation`. The server **always appends fixed rules**:
+    instrumental only (no vocals — they would fight the narration), a hook in the first two seconds, a steady
+    build, an uncluttered middle for a narrator, even dynamics and a clean ending so it loops.
+  - Lyria **30 s clip**, 6 credits. The mixer loops it to the video's length (so a 20–60 s Short is covered).
+  - **Server-side attach:** written to `projects/{p}/music/track` (`status`, `url`, `durationSec`, `text`) by the
+    backend. The creator writes **only** that doc's `prompt` (firestore.rules); media fields are server-only.
+  - **Never pay twice:** same canonical prompt already `ready` → returns it, `alreadyReady: true`, 0 credits; an
+    edited prompt regenerates; `force: true` re-makes. A second request while one runs → `409 in_progress`; a run
+    stuck >10 min is reclaimable. A failure releases the claim (`error`, or back to `ready` if a track exists).
+    Another account's project → `403`.
 - `generate_scene_voiceover` — **one scene's voice-over, every line attributed to a speaker** (Bearer ID token).
   request `{ projectId, sceneId, script, cast: [name], voices?: { "<speaker>": "<voice>" }, sceneDurationSec?,`
   `mood?, title?, force? }` → `{ audio: { url, mimeType, durationSec }, voices: { "<speaker>": "<voice>" },`
@@ -274,6 +289,7 @@ an extension turn, 3–15s fresh. Credits = duration × per-sec (360p 2 / 720p 4
 - request `{ format: '16:9'|'9:16', audio: { url }, scenes: [ScenePlan],
   characters?: [{ id, referenceImages: [url] }], burnSubtitles?, upscale1080p?,
   allowAnimaticFallback?, shortsMode?: 'reframe_highlights'|'native_highlights'|'native_full',
+  useClipAudio?, voiceovers?: [{ sceneId, url, durationSec? }], music?: { url },
   projectId?, projectTitle? }`
 - response `{ output: { format, mode, url, filename, durationSec, sceneCount,
   renderedAt, isAnimaticPreview } }`
@@ -285,7 +301,21 @@ from `reuseSourceSceneId`. Each segment is normalized to the exact target WxH (1
 1920×1080 when `upscale1080p`; 1080×1920 for 9:16), 24fps; the matching audio window is sliced
 from `startSec`. With `burnSubtitles`, a cumulative karaoke SRT is burned in. When a scene has
 no clip and `allowAnimaticFallback` is set, its approved starting frame (or lead-character
-reference) is held as a 0-credit animatic still. Assembly adds **no extra credits**. The FFmpeg
+reference) is held as a 0-credit animatic still. Assembly adds **no extra credits**.
+
+**Voice-over + music mix (optional, Shorts workflow).** With `voiceovers` and/or `music`, the finished video is
+re-mixed in a second, stream-copy pass (video is not re-encoded):
+- each voice-over **starts with its scene** (positions follow the *cut* timeline, so a skipped non-highlight
+  scene shifts later ones) and is **fitted to the scene's length** — sped up by at most 25 % when slightly long
+  (needs `durationSec`; omitted ⇒ no speed-up), cut at the scene boundary when much longer. A voice-over whose
+  scene is not in the cut is ignored;
+- while anyone speaks, the **clips' own sound and the music duck** (sidechain compression), so dialogue stays
+  clear; the music is looped to the video's length, set at about −18 dB, faded in (0.6 s) and out (1.5 s), and the
+  sum is limited so it cannot clip;
+- the base audio is the video's own track (each clip's sound, or the master track), kept underneath.
+An unreadable voice-over or music URL → `502`, nothing rendered. The render-service wire format is **v2** only
+when a mix is attached (v1 otherwise), so an older render service rejects a mix loudly instead of silently
+returning a video without the voice-over. The FFmpeg
 pipeline runs on the Cloud Run render image (ADR-0002); on the Functions runtime it returns
 `ffmpeg_unavailable`.
 

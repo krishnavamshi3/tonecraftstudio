@@ -8,6 +8,9 @@ import os
 
 from .application.admin.manage_allowlist_use_case import ManageAllowlistUseCase
 from .application.assembly.assemble_video_use_case import AssembleVideoUseCase
+from .application.audio.generate_background_music_use_case import (
+    GenerateBackgroundMusicUseCase,
+)
 from .application.audio.generate_scene_voiceover_use_case import (
     GenerateSceneVoiceoverUseCase,
 )
@@ -265,6 +268,18 @@ class Container:
             self._audio_storage,
             self._audio_probe,
             self._ledger,
+            self._budget,
+            self._rate_limiter,
+        )
+
+    def generate_background_music_use_case(self) -> GenerateBackgroundMusicUseCase:
+        music: MusicGenerationPort = self._registry.resolve("music", "lyria")
+        return GenerateBackgroundMusicUseCase(
+            music,
+            self._audio_storage,
+            self._audio_probe,
+            self._ledger,
+            self._scene_media,
             self._budget,
             self._rate_limiter,
         )

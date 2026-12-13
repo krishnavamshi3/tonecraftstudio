@@ -119,6 +119,8 @@ class InMemoryScenePersistence(ScenePersistencePort):
     def __init__(self, *, now: float = 1000.0) -> None:
         self.docs: dict[tuple[str, str], dict[str, Any]] = {}
         self._voiceovers: dict[tuple[str, str], dict[str, Any]] = {}
+        self.projects: dict[str, str] = {}  # project id -> owner id
+        self._music: dict[str, dict[str, Any]] = {}
         self.now = now
         self.fail_saves = False
 
@@ -315,6 +317,68 @@ class InMemoryScenePersistence(ScenePersistencePort):
         if self._doc(owner_id, project_id, scene_id) is None:
             return
         doc = self._voiceovers.setdefault((project_id, scene_id), {"ownerId": owner_id})
+        doc["status"] = "ready" if doc.get("url") else "error"
+        doc["errorMessage"] = message[:500]
+        doc["updatedAt"] = self.now
+
+    # Background music: one doc per project (mirrors the Firestore adapter).
+    def add_project(self, project_id: str, *, owner_id: str) -> None:
+        self.projects[project_id] = owner_id
+
+    @property
+    def music(self) -> dict[str, dict[str, Any]]:
+        return self._music
+
+    def claim_music(
+        self, owner_id: str, project_id: str, *, prompt: str, force: bool
+    ) -> VoiceoverClaim:
+        if project_id not in self.projects:
+            return VoiceoverClaim(ClaimOutcome.NOT_FOUND)
+        if self.projects[project_id] != owner_id:
+            return VoiceoverClaim(ClaimOutcome.FORBIDDEN)
+        doc = self._music.get(project_id, {"ownerId": owner_id})
+        claim = decide_voiceover_claim(
+            doc,
+            owner_id=owner_id,
+            script=prompt,
+            force=force,
+            now=self.now,
+            updated_at=doc.get("updatedAt"),
+        )
+        if claim.outcome is ClaimOutcome.CLAIMED:
+            fresh = project_id not in self._music
+            doc = self._music.setdefault(project_id, {"ownerId": owner_id})
+            doc["status"] = "generating"
+            doc["updatedAt"] = self.now
+            if fresh:
+                doc["prompt"] = prompt
+        return claim
+
+    def save_music(
+        self,
+        owner_id: str,
+        project_id: str,
+        *,
+        url: str,
+        duration_sec: float,
+        text: str,
+    ) -> None:
+        if self.fail_saves:
+            raise RuntimeError("firestore down")
+        if self.projects.get(project_id) != owner_id:
+            return
+        self._music.setdefault(project_id, {"ownerId": owner_id}).update(
+            url=url,
+            status="ready",
+            durationSec=round(duration_sec, 2),
+            text=text,
+            updatedAt=self.now,
+        )
+
+    def fail_music(self, owner_id: str, project_id: str, *, message: str) -> None:
+        if self.projects.get(project_id) != owner_id:
+            return
+        doc = self._music.setdefault(project_id, {"ownerId": owner_id})
         doc["status"] = "ready" if doc.get("url") else "error"
         doc["errorMessage"] = message[:500]
         doc["updatedAt"] = self.now

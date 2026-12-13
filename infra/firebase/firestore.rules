@@ -591,6 +591,49 @@ service cloud.firestore {
           && isOwner(existing().ownerId)
           && ownsExistingProject(projectId);
       }
+
+      // --- Subcollection: /projects/{projectId}/music/track ---
+      // The project's background-music bed: the creator writes ONLY the `prompt`;
+      // url / status / duration / text are server-written (Admin SDK), so a client
+      // can never forge generated audio. One fixed doc per project.
+      match /music/{trackId} {
+        allow get: if isApprovedUser()
+          && isValidId(projectId)
+          && trackId == 'track'
+          && (resource == null || isOwner(existing().ownerId))
+          && ownsExistingProject(projectId);
+
+        allow list: if isApprovedUser()
+          && isValidId(projectId)
+          && existing().ownerId == request.auth.uid
+          && ownsExistingProject(projectId);
+
+        allow create: if isApprovedUser()
+          && isValidId(projectId)
+          && trackId == 'track'
+          && incoming().keys().hasOnly(['ownerId', 'projectId', 'prompt', 'updatedAt'])
+          && incoming().ownerId == request.auth.uid
+          && incoming().projectId == projectId
+          && incoming().prompt is string && incoming().prompt.size() <= 1000
+          && incoming().updatedAt == request.time
+          && ownsExistingProject(projectId);
+
+        allow update: if isApprovedUser()
+          && isValidId(projectId)
+          && trackId == 'track'
+          && isOwner(existing().ownerId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['prompt', 'updatedAt'])
+          && incoming().prompt is string && incoming().prompt.size() <= 1000
+          && incoming().updatedAt == request.time
+          && ownsExistingProject(projectId);
+
+        allow delete: if isApprovedUser()
+          && isValidId(projectId)
+          && trackId == 'track'
+          && resource != null
+          && isOwner(existing().ownerId)
+          && ownsExistingProject(projectId);
+      }
     }
 
     // --- Collection: /creditLedger/{entryId} ---
