@@ -710,11 +710,13 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
 
   /// Block generation while any '@Tag' in [texts] is not a known character or
   /// location (see [unresolvedTagFailure]).
-  Failure? _unknownTags(Iterable<String> texts) => unresolvedTagFailure(
-    texts,
-    characters: ref.read(charactersStreamProvider),
-    locations: ref.read(locationsStreamProvider),
-  );
+  Failure? _unknownTags(Iterable<String> texts, {String? projectId}) =>
+      unresolvedTagFailure(
+        texts,
+        projectId: projectId,
+        characters: ref.read(charactersStreamProvider),
+        locations: ref.read(locationsStreamProvider),
+      );
 
   /// Ask the AI director to plan the scene timeline from the project's audio +
   /// script, persist the scenes to the subcollection, and update `sceneCount`.
@@ -730,7 +732,9 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         ValidationFailure('Add audio before recommending scenes.'),
       );
     }
-    final unknown = _unknownTags([project.scriptText ?? '']);
+    final unknown = _unknownTags([
+      project.scriptText ?? '',
+    ], projectId: project.id);
     if (unknown != null) return Result.err(unknown);
     return _withState(() async {
       final recommended = await _sceneRec.recommend(
@@ -836,7 +840,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       project.scriptText ?? '',
       for (final s in scenes) s.visualPrompt,
       customInstruction,
-    ]);
+    ], projectId: project.id);
     if (unknown != null) return Result.err(unknown);
     return _withState(() async {
       final directed = await _sceneDirection.direct(
@@ -947,6 +951,21 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     List<Character> characters = const [],
     String? repromptInstruction,
   }) async {
+    // Refuse before spending credits: a tag that is neither a character nor a
+    // place (project or global) would give a wrong image.
+    final unknown = _unknownTags([
+      scene.visualPrompt,
+      scene.lyrics,
+      repromptInstruction ?? '',
+    ], projectId: project.id);
+    if (unknown != null) {
+      return Result.err(
+        ValidationFailure(
+          'Scene ${scene.index}: ${unknown.message} Use Edit to fix it, then try again.',
+          code: unknown.code,
+        ),
+      );
+    }
     final isFinal = tier == 'final';
     final reprompting = repromptInstruction != null && scene.hasDraftFrame;
     // The character image is what keeps a character consistent; without one
@@ -1109,6 +1128,18 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     List<Character> characters = const [],
   }) async {
     final tall = aspectRatio == '9:16';
+    final unknown = _unknownTags([
+      scene.visualPrompt,
+      scene.lyrics,
+    ], projectId: project.id);
+    if (unknown != null) {
+      return Result.err(
+        ValidationFailure(
+          'Scene ${scene.index}: ${unknown.message} Use Edit to fix it, then try again.',
+          code: unknown.code,
+        ),
+      );
+    }
     return _withState(() async {
       final res = await _videoGen.generate(
         scene: scene,
@@ -1224,7 +1255,11 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     required String cameraMotion,
   }) {
     return _withState(() async {
-      final bad = _unknownTags([visualPrompt, lyrics, cameraMotion]);
+      final bad = _unknownTags([
+        visualPrompt,
+        lyrics,
+        cameraMotion,
+      ], projectId: scene.projectId);
       if (bad != null) return Result.err(bad);
       final cast = ref.read(charactersStreamProvider).valueOrNull ?? const [];
       final mentioned = {
@@ -1316,15 +1351,22 @@ class BatchFrameOutcome {
 }
 
 /// Characters to send for [scene]'s frames/clips: the ones on its character
-/// list, or — when the list is empty — the project's own cast, so a scene never
+/// list plus any '@tagged' in its visual prompt, or — when the list is empty — the project's own cast, so a scene never
 /// goes to the model without character references.
 List<Character> sceneCastFor(
   Scene scene,
   Project project,
   List<Character> all,
 ) {
+  // The scene's own cast plus anyone '@tagged' in its prompt, so a mentioned
+  // character's image is always sent even if they were never added to the cast.
   final ids = scene.characterIds.toSet();
-  final onScene = all.where((c) => ids.contains(c.id)).toList();
+  final mentioned = {
+    for (final t in Tag.extract(scene.visualPrompt)) Tag.key(t),
+  };
+  final onScene = all
+      .where((c) => ids.contains(c.id) || mentioned.contains(Tag.key(c.handle)))
+      .toList();
   if (onScene.isNotEmpty) return onScene;
   final cast = project.castCharacterIds.toSet();
   return all.where((c) => cast.contains(c.id)).toList();

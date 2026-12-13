@@ -9,8 +9,9 @@ import 'package:tonecraft_app/features/project_studio/presentation/project_provi
 
 import '../../support/fakes.dart';
 
-Character _char(String id, String name) => Character(
+Character _char(String id, String name, {String? projectId}) => Character(
   id: id,
+  projectId: projectId,
   ownerId: 'uid-1',
   name: name,
   source: CharacterSource.uploaded,
@@ -43,13 +44,19 @@ Scene _scene() => Scene(
   includeInShort: false,
 );
 
-Future<ProviderContainer> _container(FakeSceneRepository scenes) async {
+Future<ProviderContainer> _container(
+  FakeSceneRepository scenes, {
+  FakeFrameGenerationRepository? frames,
+}) async {
   final c = ProviderContainer(
     overrides: [
       authStateProvider.overrideWith((ref) => Stream.value(tUser)),
       sceneRepositoryProvider.overrideWithValue(scenes),
+      if (frames != null)
+        frameGenerationRepositoryProvider.overrideWithValue(frames),
       charactersStreamProvider.overrideWith(
         (ref) => Stream.value([
+          _char('char_other', 'Ghost', projectId: 'another_project'),
           _char('char_mimi', 'Mimi'),
           _char('char_mum', 'Mother'),
         ]),
@@ -64,6 +71,8 @@ Future<ProviderContainer> _container(FakeSceneRepository scenes) async {
 }
 
 void main() {
+  sceneCastTests();
+  tagValidationTests();
   test(
     'editing the prompt saves the text and adds mentioned characters',
     () async {
@@ -107,5 +116,92 @@ void main() {
 
     expect((r as Err<Scene>).failure.message, contains('@Mothr'));
     expect(scenes.updated, isEmpty);
+  });
+}
+
+Project _project() => Project(
+  id: 'proj_abc123',
+  ownerId: 'uid-1',
+  title: 't',
+  concept: '',
+  visualStyle: 'felt',
+  targetAge: '',
+  castCharacterIds: const [],
+  deliverables: const Deliverables(),
+  approvedForGeneration: false,
+  sceneCount: 1,
+  createdAt: DateTime(2026),
+  updatedAt: DateTime(2026),
+);
+
+void tagValidationTests() {
+  Future<Result<Scene>> gen(ProviderContainer c, String prompt) => c
+      .read(projectStudioControllerProvider.notifier)
+      .generateFrame(
+        scene: _scene().copyWith(visualPrompt: prompt),
+        project: _project(),
+        tier: 'draft',
+      );
+
+  test('a frame with an unknown @tag is refused before any API call', () async {
+    final frames = FakeFrameGenerationRepository();
+    final c = await _container(FakeSceneRepository(), frames: frames);
+    addTearDown(c.dispose);
+
+    final r = await gen(c, 'Mimi and @Mothr');
+
+    final msg = (r as Err<Scene>).failure.message;
+    expect(msg, contains('@Mothr'));
+    expect(msg, contains('Scene 1'));
+    expect(frames.tiers, isEmpty); // no credits spent
+    expect(c.read(frameRunsProvider)['scene_1']?.status, FrameRunStatus.failed);
+  });
+
+  test("another project's private character is not available here", () async {
+    final frames = FakeFrameGenerationRepository();
+    final c = await _container(FakeSceneRepository(), frames: frames);
+    addTearDown(c.dispose);
+
+    final r = await gen(c, 'Mimi meets @Ghost');
+
+    expect((r as Err<Scene>).failure.message, contains('@Ghost'));
+    expect(frames.tiers, isEmpty);
+  });
+
+  test('known tags (global character) pass and generate', () async {
+    final frames = FakeFrameGenerationRepository();
+    final c = await _container(FakeSceneRepository(), frames: frames);
+    addTearDown(c.dispose);
+
+    final r = await gen(c, 'Mimi hugs @Mother');
+
+    expect(r, isA<Ok<Scene>>());
+    expect(frames.tiers, ['draft']);
+  });
+}
+
+void sceneCastTests() {
+  test('sceneCastFor includes characters @tagged in the prompt', () {
+    final mimi = _char('char_mimi', 'Mimi');
+    final mother = _char('char_mum', 'Mother');
+    final scene = _scene().copyWith(
+      visualPrompt: 'Mimi and @Mother by the door.',
+    ); // characterIds = [char_mimi] only
+    final project = Project(
+      id: 'p',
+      ownerId: 'uid-1',
+      title: 't',
+      concept: '',
+      visualStyle: '',
+      targetAge: '',
+      castCharacterIds: const [],
+      deliverables: const Deliverables(),
+      approvedForGeneration: false,
+      sceneCount: 1,
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
+    final cast = sceneCastFor(scene, project, [mimi, mother]);
+    expect(cast.map((c) => c.id), containsAll(['char_mimi', 'char_mum']));
   });
 }

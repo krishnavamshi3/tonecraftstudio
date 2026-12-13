@@ -122,6 +122,20 @@ def scene_characters(request: GenerateFrameRequest) -> list[FrameCharacter]:
     ]
 
 
+def scene_locations(request: GenerateFrameRequest) -> list[LocationRef]:
+    """Every library location the scene uses: the explicit tag first, then each
+    distinct '@Tag' in the prompt that names a location."""
+    wanted = [request.location_tag or "", *extract_tags(request.visual_prompt)]
+    out: list[LocationRef] = []
+    for tag in wanted:
+        if not tag:
+            continue
+        for loc in request.locations:
+            if normalize_tag(loc.handle) == normalize_tag(tag) and loc not in out:
+                out.append(loc)
+    return out
+
+
 def scene_location(request: GenerateFrameRequest) -> LocationRef | None:
     """The scene's location: the explicit tag first, else the first '@Tag' in the prompt."""
     wanted = [request.location_tag or "", *extract_tags(request.visual_prompt)]
@@ -358,8 +372,9 @@ class GenerateFrameUseCase:
                 character=True,
             )
 
-        loc = scene_location(request)
-        if loc is not None and loc.reference_image_urls:
+        for loc in scene_locations(request)[:2]:
+            if not loc.reference_image_urls:
+                continue
             add(
                 loc.reference_image_urls[0],
                 f"is the LOCATION reference for {loc.name} ({loc.handle}) - match this "

@@ -232,3 +232,25 @@ def test_model_reason_is_surfaced_and_safety_refusal_is_not_retried():
     assert result.failure.message == reason
     assert image.calls == 1
     assert ledger.entries == [] and storage.saved == []
+
+
+def test_every_tagged_location_image_is_sent_not_just_one():
+    from tonecraft.domain.locations import LocationRef
+
+    rooms = (
+        LocationRef(name="LivingRoom", tag="@LivingRoom", reference_image_urls=("https://store/lr.png",)),
+        LocationRef(name="Garden", tag="@Garden", reference_image_urls=("https://store/g.png",)),
+    )
+    use_case, image, _, _ = _build()
+    result = use_case.execute(
+        _request(
+            visual_prompt="From @LivingRoom we see out to @Garden.",
+            locations=rooms,
+            location_tag="@LivingRoom",
+        ),
+        USER,
+    )
+    assert isinstance(result, Ok)
+    assert image.last_request is not None
+    # No characters here, so the two places are the only references.
+    assert len(image.last_request.reference_images) == 2
