@@ -1156,8 +1156,8 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
 
   /// Render a per-scene video clip for the given [aspectRatio] ('16:9' or
   /// '9:16'), then persist the clip URL + native interaction id + status onto
-  /// the scene. A continuation scene chains seamlessly from [previousScene]'s
-  /// interaction id (the server requires the previous clip to exist first).
+  /// the scene. Requires the scene's final starting frame; a continuation scene
+  /// also starts from [previousScene]'s last frame (its clip must exist first).
   Future<Result<Scene>> generateScene({
     required Scene scene,
     required Project project,
@@ -1166,6 +1166,16 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     List<Character> characters = const [],
     String? videoModel,
   }) async {
+    // Hard rule: video is generated from the approved final starting frame
+    // (never the character sheets), so no frame means no clip.
+    if ((scene.finalFrameUrl ?? '').isEmpty) {
+      return Result.err(
+        ValidationFailure(
+          'Scene ${scene.index}: generate and approve its final starting frame '
+          'first — video is built from the starting frame.',
+        ),
+      );
+    }
     final tall = aspectRatio == '9:16';
     final unknown = _unknownTags([
       scene.visualPrompt,

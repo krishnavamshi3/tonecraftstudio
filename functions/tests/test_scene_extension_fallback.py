@@ -77,7 +77,7 @@ def _ext_request(**kw) -> GenerateSceneRequest:
     return GenerateSceneRequest(**base)
 
 
-def test_fallback_extracts_last_frame_when_no_interaction_id():
+def test_extension_extracts_last_frame_of_previous_clip():
     extractor = FakeVideoFrameExtractor()
     use_case, video, storage, ledger = _build(extractor=extractor)
 
@@ -94,6 +94,9 @@ def test_fallback_extracts_last_frame_when_no_interaction_id():
     assert video.last_request is not None
     assert video.last_request.reference_media[0].data == b"\x89PNG\r\n\x1a\n-fake-last-frame"
     assert video.last_request.previous_interaction_id is None
+    # Previous last frame + this scene's starting keyframe, no character sheets.
+    assert len(video.last_request.reference_media) == 2
+    assert "STARTING FRAME" in video.last_request.prompt
     assert len(storage.saved) == 1
     assert ledger.entries[0].credits == result.value.credits_used
 
@@ -113,12 +116,12 @@ def test_fallback_uses_aspect_specific_clip_url():
     )
 
     assert isinstance(result, Ok)
-    # The vertical clip is fetched first (before character refs) for extraction.
-    assert media.urls[0] == "https://store/scene1_9x16.mp4"
+    # The vertical clip (not the wide one) is fetched for extraction.
+    assert "https://store/scene1_9x16.mp4" in media.urls
     assert "https://store/scene1_16x9.mp4" not in media.urls
 
 
-def test_native_chaining_preferred_over_fallback():
+def test_native_interaction_id_is_ignored_in_favour_of_last_frame():
     extractor = FakeVideoFrameExtractor()
     use_case, video, _, _ = _build(extractor=extractor)
 
@@ -131,10 +134,11 @@ def test_native_chaining_preferred_over_fallback():
     )
 
     assert isinstance(result, Ok)
-    # Native id present -> extractor never touched; the id chains forward.
-    assert extractor.last_video is None
+    # Frames are the continuity mechanism; the native id is never sent.
+    assert extractor.last_video is not None
     assert video.last_request is not None
-    assert video.last_request.previous_interaction_id == "int_prev"
+    assert video.last_request.previous_interaction_id is None
+    assert len(video.last_request.reference_media) == 2
 
 
 def test_no_extractor_configured_keeps_the_guard():
