@@ -150,6 +150,15 @@ final projectLedgerStreamProvider = StreamProvider.autoDispose
           .watchLedger(uid, projectId: projectId);
     });
 
+/// Live credit-ledger entries across ALL of the owner's projects and the global
+/// vaults (owner-scoped), newest first. Feeds the dashboard summary + Usage page.
+final accountLedgerStreamProvider =
+    StreamProvider.autoDispose<List<CreditLedgerEntry>>((ref) {
+      final uid = ref.watch(authStateProvider).valueOrNull?.uid;
+      if (uid == null) return Stream.value(const []);
+      return ref.watch(ledgerRepositoryProvider).watchLedger(uid);
+    });
+
 /// Live scene timeline for a project, ordered by index.
 final scenesStreamProvider = StreamProvider.autoDispose
     .family<List<Scene>, String>((ref, projectId) {

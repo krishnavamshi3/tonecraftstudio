@@ -11,6 +11,7 @@ const dashboardPath = '/projects';
 const globalCharactersPath = '/vault';
 const globalLocationsPath = '/locations';
 const profilePath = '/profile';
+const usagePath = '/usage';
 
 /// Back button for pushed (non-top-level) pages. Pops when there is history,
 /// otherwise falls back to the dashboard so the user is never stranded
@@ -127,6 +128,13 @@ class AppDrawer extends ConsumerWidget {
             label: 'Global Locations',
             selected: currentPath == globalLocationsPath,
             onTap: () => go(globalLocationsPath),
+          ),
+          _DrawerItem(
+            icon: Icons.receipt_long_outlined,
+            selectedIcon: Icons.receipt_long,
+            label: 'Usage & Credits',
+            selected: currentPath == usagePath,
+            onTap: () => go(usagePath),
           ),
           _DrawerItem(
             icon: Icons.person_outline,

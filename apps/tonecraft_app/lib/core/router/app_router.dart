@@ -15,6 +15,7 @@ import '../../features/location_vault/presentation/location_vault_page.dart';
 import '../../features/profile/presentation/profile_page.dart';
 import '../../features/project_studio/presentation/project_detail_page.dart';
 import '../../features/project_studio/presentation/project_studio_page.dart';
+import '../../features/usage/presentation/usage_page.dart';
 import '../../features/status/presentation/pages/status_page.dart';
 
 /// Central router with the auth + allowlist guard. The redirect decision is a
@@ -118,6 +119,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: ProfilePage.routePath,
         name: ProfilePage.routeName,
         builder: (context, state) => const ProfilePage(),
+      ),
+      GoRoute(
+        path: UsagePage.routePath,
+        name: UsagePage.routeName,
+        builder: (context, state) => const UsagePage(),
       ),
       GoRoute(
         path: StatusPage.routePath,

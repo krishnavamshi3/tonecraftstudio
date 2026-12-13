@@ -6,6 +6,7 @@ import 'package:tonecraft_domain/tonecraft_domain.dart';
 
 import '../../../design_system/app_shell.dart';
 import '../../../design_system/confirm_dialog.dart';
+import '../../usage/presentation/usage_summary_card.dart';
 import 'concept_form.dart';
 import 'project_options.dart';
 import 'project_providers.dart';
@@ -39,19 +40,28 @@ class ProjectStudioPage extends ConsumerWidget {
           if (projects.isEmpty) return const _EmptyStudio();
           // Flow columns by available width so cards keep a readable size from
           // phone (1 col) through tablet to a wide desktop/web window (4+).
-          return GridView.builder(
-            padding: const EdgeInsets.all(16),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 380,
-              mainAxisExtent: 184,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-            ),
-            itemCount: projects.length,
-            itemBuilder: (context, i) => _ProjectCard(project: projects[i]),
+          return Column(
+            children: [
+              const UsageSummaryCard(),
+              Expanded(child: _grid(projects)),
+            ],
           );
         },
       ),
+    );
+  }
+
+  Widget _grid(List<Project> projects) {
+    return GridView.builder(
+      padding: const EdgeInsets.all(16),
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 380,
+        mainAxisExtent: 184,
+        crossAxisSpacing: 12,
+        mainAxisSpacing: 12,
+      ),
+      itemCount: projects.length,
+      itemBuilder: (context, i) => _ProjectCard(project: projects[i]),
     );
   }
 
