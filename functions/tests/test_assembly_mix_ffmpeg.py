@@ -98,6 +98,9 @@ def _render(tmp: Path, name: str, spec: AssemblySpec) -> Path:
 def test_voiceover_and_music_keep_the_length_and_add_audio(tmp_path: Path):
     out = _render(tmp_path, "mix.mp4", _spec(tmp_path, voice=True, music=True))
     assert abs(float(_probe(out, "format=duration")) - 4.0) < 0.3
+    # The AUDIO track itself must span the whole video, not stop when the last
+    # voice-over (which ends at 3.2 s here) does.
+    assert abs(float(_probe(out, "stream=duration", "a")) - 4.0) < 0.15
     assert _probe(out, "stream=codec_type", "a") == "audio"
     assert _probe(out, "stream=codec_type", "v") == "video"
 
@@ -113,6 +116,13 @@ def test_voiceover_sits_in_its_scene_and_ducks_the_clip_sound(tmp_path: Path):
     assert _level_db(mixed, VOICE_HZ, 2.3, 0.8) > -30
     # While it speaks, the clip's own sound drops clearly (sidechain ducking).
     assert _level_db(mixed, BASE_HZ, 2.4, 0.7) < _level_db(plain, BASE_HZ, 2.4, 0.7) - 4
+
+
+def test_clip_sound_and_music_continue_after_the_last_voiceover(tmp_path: Path):
+    # The only voice-over ends at 3.2 s of a 4 s video: the rest must not go silent.
+    out = _render(tmp_path, "tail.mp4", _spec(tmp_path, voice=True, music=True))
+    assert _level_db(out, BASE_HZ, 3.3, 0.5) > -40  # clip sound still there
+    assert _level_db(out, MUSIC_HZ, 3.3, 0.5) > -70  # music still there (fading)
 
 
 def test_music_bed_loops_to_the_video_length_and_fades_out(tmp_path: Path):

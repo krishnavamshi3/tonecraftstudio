@@ -58,6 +58,8 @@ def test_music_is_looped_trimmed_faded_and_ducked_under_the_voice():
     assert "[base_d][vo_mix][music_d]amix=inputs=3" in g
     # the two voice-overs are summed first
     assert "[v1][v2]amix=inputs=2" in g
+    # the voice bus covers the whole video so ducking never cuts the audio short
+    assert "apad=whole_dur=16.000[vo]" in g
 
 
 def test_music_only_has_no_ducking():
