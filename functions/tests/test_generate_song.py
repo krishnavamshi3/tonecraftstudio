@@ -86,3 +86,35 @@ def test_contract_shape():
     contract = result.value.to_contract()
     assert contract["audio"]["durationSec"] == 30.0
     assert contract["creditsUsed"] == 6
+
+
+def test_rhyme_short_rejects_full_track_before_calling_the_provider():
+    use_case, music, storage, ledger = _build()
+    result = use_case.execute(
+        GenerateSongRequest(
+            lyrics="la la", song_length="full_track", project_type="rhyme_short"
+        ),
+        USER,
+    )
+    assert isinstance(result, Err)
+    assert isinstance(result.failure, ValidationFailure)
+    assert storage.saved == [] and ledger.entries == []
+
+
+def test_rhyme_short_rejects_out_of_window_song_and_does_not_bill():
+    use_case, _, storage, ledger = _build(duration=95.0)
+    result = use_case.execute(
+        GenerateSongRequest(lyrics="la la", project_type="rhyme_short"), USER
+    )
+    assert isinstance(result, Err)
+    assert "20-60" in result.failure.message
+    assert storage.saved == [] and ledger.entries == []
+
+
+def test_rhyme_short_accepts_a_30s_clip():
+    use_case, _, _, ledger = _build(duration=30.0)
+    result = use_case.execute(
+        GenerateSongRequest(lyrics="la la", project_type="rhyme_short"), USER
+    )
+    assert isinstance(result, Ok)
+    assert len(ledger.entries) == 1

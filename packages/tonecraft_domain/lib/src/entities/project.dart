@@ -76,6 +76,17 @@ enum ProjectType {
   static const int shortMinDurationSec = 20;
   static const int shortMaxDurationSec = 60;
 
+  /// Why [seconds] of running time doesn't fit this type, or null when it does
+  /// (or when the length is unknown, `<= 0`). Only Shorts types are limited.
+  String? durationProblem(num seconds) {
+    if (!isShort || seconds <= 0) return null;
+    if (seconds >= shortMinDurationSec && seconds <= shortMaxDurationSec) {
+      return null;
+    }
+    return 'A YouTube Short must run $shortMinDurationSec–$shortMaxDurationSec '
+        'seconds; this runs ${seconds.round()}s.';
+  }
+
   static ProjectType? fromWire(String? value) {
     if (value == null) return null;
     for (final t in ProjectType.values) {

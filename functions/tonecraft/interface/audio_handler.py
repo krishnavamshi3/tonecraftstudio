@@ -46,6 +46,7 @@ def handle_generate_song(
         style=str(body.get("style") or ""),
         project_id=_opt_str(body.get("projectId")),
         project_title=_opt_str(body.get("title")),
+        project_type=_opt_str(body.get("projectType")),
     )
     result = container.generate_song_use_case().execute(request, user)
     if isinstance(result, Err):

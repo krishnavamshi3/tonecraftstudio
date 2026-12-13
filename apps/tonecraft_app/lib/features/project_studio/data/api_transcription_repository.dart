@@ -15,6 +15,7 @@ class ApiTranscriptionRepository implements TranscriptionRepository {
     required AudioAsset audio,
     String? projectId,
     String? title,
+    ProjectType? projectType,
   }) async {
     final res = await _api.postJson(
       'transcribe_song',
@@ -27,6 +28,7 @@ class ApiTranscriptionRepository implements TranscriptionRepository {
         },
         if (projectId != null) 'projectId': projectId,
         if (title != null) 'title': title,
+        if (projectType != null) 'projectType': projectType.wire,
       },
     );
 

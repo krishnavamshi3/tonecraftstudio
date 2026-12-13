@@ -153,3 +153,29 @@ def test_successful_transcription_bills_two_credits():
     assert entry.owner_id == "uid-1"
     assert entry.credits == 2
     assert entry.estimated_usd == 0.03  # 2 * 0.015
+
+
+def test_rhyme_short_rejects_audio_outside_20_to_60s_before_billing():
+    for duration in (12.0, 95.0):
+        use_case, media, _, ledger = _build()
+        req = TranscribeSongRequest(
+            audio_url="https://cdn/song.mp3",
+            mime_type="audio/mpeg",
+            duration_sec=duration,
+            project_type="rhyme_short",
+        )
+        result = use_case.execute(req, USER)
+        assert isinstance(result, Err)
+        assert "20-60" in result.failure.message
+        assert media.last_url is None and ledger.entries == []
+
+
+def test_rhyme_short_accepts_audio_inside_the_window():
+    use_case, _, _, _ = _build()
+    req = TranscribeSongRequest(
+        audio_url="https://cdn/song.mp3",
+        mime_type="audio/mpeg",
+        duration_sec=45.0,
+        project_type="rhyme_short",
+    )
+    assert isinstance(use_case.execute(req, USER), Ok)

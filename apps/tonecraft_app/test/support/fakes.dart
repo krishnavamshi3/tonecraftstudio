@@ -210,6 +210,7 @@ class FakeTranscriptionRepository implements TranscriptionRepository {
     required AudioAsset audio,
     String? projectId,
     String? title,
+    ProjectType? projectType,
   }) async {
     lastAudio = audio;
     return result ??
@@ -260,6 +261,7 @@ class FakeAudioGenerationRepository implements AudioGenerationRepository {
     String style = '',
     String? projectId,
     String? title,
+    ProjectType? projectType,
   }) async {
     calls.add('song:$songLength');
     return songResult ??

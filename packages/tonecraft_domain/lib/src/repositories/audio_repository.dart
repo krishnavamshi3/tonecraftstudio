@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:tonecraft_core/tonecraft_core.dart';
 
+import '../entities/project.dart';
+
 /// Probed metadata for an audio file (mirrors the `audio_probe` function).
 class AudioMetadata {
   const AudioMetadata({
@@ -61,6 +63,7 @@ abstract interface class AudioGenerationRepository {
     String style = '',
     String? projectId,
     String? title,
+    ProjectType? projectType,
   });
 
   Future<Result<GeneratedAudioAsset>> generateVoiceover({

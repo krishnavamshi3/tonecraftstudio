@@ -30,6 +30,7 @@ def handle_transcribe_song(
         title=_opt_str(body.get("title")),
         project_id=_opt_str(body.get("projectId")),
         project_title=_opt_str(audio.get("originalName")),
+        project_type=_opt_str(body.get("projectType")),
     )
 
     result = container.transcribe_song_use_case().execute(request, user)

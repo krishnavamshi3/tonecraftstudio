@@ -18,6 +18,7 @@ class ApiAudioGenerationRepository implements AudioGenerationRepository {
     String style = '',
     String? projectId,
     String? title,
+    ProjectType? projectType,
   }) {
     return _call('generate_song', {
       'lyrics': lyrics,
@@ -25,6 +26,7 @@ class ApiAudioGenerationRepository implements AudioGenerationRepository {
       if (style.isNotEmpty) 'style': style,
       if (projectId != null) 'projectId': projectId,
       if (title != null) 'title': title,
+      if (projectType != null) 'projectType': projectType.wire,
     });
   }
 

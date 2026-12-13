@@ -334,6 +334,8 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       Ok<AudioMetadata>(:final value) => value,
       Err<AudioMetadata>() => AudioMetadata(durationSec: 0, mimeType: mimeType),
     };
+    final tooLong = project.projectType?.durationProblem(meta.durationSec);
+    if (tooLong != null) return Result.err(ValidationFailure(tooLong));
 
     final asset = AudioAsset(
       id: audioId,
@@ -362,6 +364,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         audio: audio,
         projectId: project.id,
         title: project.title,
+        projectType: project.projectType,
       );
       return switch (result) {
         Ok<GeneratedTranscript>(:final value) => await _repo.updateProject(
@@ -546,6 +549,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         style: project.visualStyle,
         projectId: project.id,
         title: project.title,
+        projectType: project.projectType,
       );
       return _attachGeneratedAudio(
         project,
@@ -590,6 +594,14 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
   }) async {
     return switch (result) {
       Err<GeneratedAudioAsset>(:final failure) => Result.err(failure),
+      Ok<GeneratedAudioAsset>(:final value)
+          when project.projectType?.durationProblem(value.durationSec) !=
+              null =>
+        Result.err(
+          ValidationFailure(
+            project.projectType!.durationProblem(value.durationSec)!,
+          ),
+        ),
       Ok<GeneratedAudioAsset>(:final value) => await _repo.updateProject(
         project.copyWith(
           audio: AudioAsset(

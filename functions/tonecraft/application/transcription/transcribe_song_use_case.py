@@ -26,6 +26,7 @@ from ...domain.formats.transcript_format import (
 )
 from ...domain.ports import LedgerPort, MediaFetchPort, TranscriptionPort
 from ...domain.result import Err, Ok, Result
+from ...domain.shorts import is_shorts, shorts_duration_message
 from ...infrastructure.ai.models import usd_for_credits
 from ..credits.budget_guard import BudgetGuard
 from ..ratelimit.rate_limit_guard import RateLimitGuard
@@ -42,6 +43,7 @@ class TranscribeSongRequest:
     title: str | None = None
     project_id: str | None = None
     project_title: str | None = None
+    project_type: str | None = None
 
 
 def resolve_total_duration(duration_hint_sec: float) -> int:
@@ -149,6 +151,11 @@ class TranscribeSongUseCase:
     ) -> Result[TranscriptResult]:
         if not request.audio_url.strip():
             return Err(ValidationFailure("Upload a song audio file first before transcribing."))
+
+        if is_shorts(request.project_type) and request.duration_sec > 0:
+            reason = shorts_duration_message(request.duration_sec, "song")
+            if reason:
+                return Err(ValidationFailure(reason))
 
         if self._budget is not None:
             denied = self._budget.check(
