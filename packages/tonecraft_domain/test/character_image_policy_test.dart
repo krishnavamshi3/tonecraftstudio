@@ -34,12 +34,15 @@ class _FakeProcessor implements CharacterImageProcessor {
   _FakeProcessor(this.out);
   final Uint8List out;
   int calls = 0;
+  double? lastPad;
   @override
   Future<Result<Uint8List>> fit(
     Uint8List bytes,
-    CharacterImageInfo info,
-  ) async {
+    CharacterImageInfo info, {
+    double? padToRatio,
+  }) async {
     calls++;
+    lastPad = padToRatio;
     return Result.ok(out);
   }
 }
@@ -99,40 +102,37 @@ void main() {
       expect(v.single, contains('at least 512 px'));
     });
 
-    test('main must be square..3:4; other views have no ratio rule', () {
+    test('main ratio is fixed by padding, not reported as a violation', () {
       final wide = info(1920, 1080);
-      final main = CharacterImagePolicy.dimensionViolations(
-        wide,
-        CharacterImageView.main,
-      );
-      expect(main.single, contains('too wide'));
-      expect(main.single, contains('1.78'));
       expect(
-        CharacterImagePolicy.dimensionViolations(wide, CharacterImageView.back),
+        CharacterImagePolicy.dimensionViolations(wide, CharacterImageView.main),
         isEmpty,
       );
       expect(
-        CharacterImagePolicy.dimensionViolations(
+        CharacterImagePolicy.needsRatioPad(wide, CharacterImageView.main),
+        isTrue,
+      );
+      expect(CharacterImagePolicy.padTargetRatio(wide), 1.0);
+      expect(
+        CharacterImagePolicy.needsRatioPad(wide, CharacterImageView.back),
+        isFalse,
+      );
+      expect(
+        CharacterImagePolicy.needsRatioPad(
           info(768, 1024),
           CharacterImageView.main,
         ),
-        isEmpty,
+        isFalse,
       );
-      expect(
-        CharacterImagePolicy.dimensionViolations(
-          info(600, 1200),
-          CharacterImageView.main,
-        ).single,
-        contains('too narrow'),
-      );
+      expect(CharacterImagePolicy.padTargetRatio(info(600, 1200)), 0.75);
     });
 
-    test('lists every reason together', () {
+    test('reports the too-small reason', () {
       final v = CharacterImagePolicy.dimensionViolations(
         info(300, 100),
         CharacterImageView.main,
       );
-      expect(v, hasLength(2));
+      expect(v, hasLength(1));
     });
   });
 
@@ -162,16 +162,25 @@ void main() {
       ); // content type follows the output bytes
     });
 
-    test('rejects unfixable images without calling the processor', () async {
-      final proc = _FakeProcessor(Uint8List(0));
+    test('asks the processor to pad a too-wide main image to square', () async {
+      final proc = _FakeProcessor(png(1080, 1080));
       final r = await CharacterImagePreparer(
         proc,
       ).prepare(png(1920, 1080), CharacterImageView.main);
+      expect(r, isA<Ok<PreparedCharacterImage>>());
+      expect(proc.calls, 1);
+      expect(proc.lastPad, 1.0);
+    });
+
+    test('rejects too-small images without calling the processor', () async {
+      final proc = _FakeProcessor(Uint8List(0));
+      final r = await CharacterImagePreparer(
+        proc,
+      ).prepare(png(300, 300), CharacterImageView.main);
       expect(
-        (r as Err<PreparedCharacterImage>).failure,
-        isA<ValidationFailure>(),
+        (r as Err<PreparedCharacterImage>).failure.message,
+        contains('too small'),
       );
-      expect(r.failure.message, contains('too wide'));
       expect(proc.calls, 0);
     });
 

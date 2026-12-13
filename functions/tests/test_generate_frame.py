@@ -192,3 +192,76 @@ def test_all_character_views_are_attached_round_robin_and_prompt_locks_identity(
     assert "main reference of character Luna" in req.prompt
     assert "alternate view #1 of character Luna" in req.prompt
     assert "ONLY for world palette" in req.prompt
+
+
+class _ScriptedImage(FakeImageGenerator):
+    """Raises the scripted errors in order, then succeeds."""
+
+    def __init__(self, errors):
+        super().__init__()
+        self._errors = list(errors)
+        self.calls = 0
+
+    def generate(self, request):
+        self.calls += 1
+        if self._errors:
+            raise self._errors.pop(0)
+        return super().generate(request)
+
+
+def test_empty_model_reply_is_retried_once_then_succeeds():
+    from tonecraft.domain.ports import ImageGenerationError
+
+    image = _ScriptedImage([ImageGenerationError("The image model did not return an image.")])
+    use_case, _, storage, ledger = _build(image=image)
+    result = use_case.execute(_request(), USER)
+    assert isinstance(result, Ok)
+    assert image.calls == 2
+    assert len(ledger.entries) == 1  # billed once, for the frame that was kept
+
+
+def test_model_reason_is_surfaced_and_safety_refusal_is_not_retried():
+    from tonecraft.domain.ports import ImageGenerationError
+
+    reason = "The image model declined this request (safety filter). Try rewording it."
+    image = _ScriptedImage([ImageGenerationError(reason)])
+    use_case, _, storage, ledger = _build(image=image)
+    result = use_case.execute(_request(), USER)
+    assert isinstance(result, Err)
+    assert isinstance(result.failure, ProviderFailure)
+    assert result.failure.message == reason
+    assert image.calls == 1
+    assert ledger.entries == [] and storage.saved == []
+
+
+def test_every_tagged_location_image_is_sent_not_just_one():
+    from tonecraft.domain.locations import LocationRef
+
+    rooms = (
+        LocationRef(name="LivingRoom", tag="@LivingRoom", reference_image_urls=("https://store/lr.png",)),
+        LocationRef(name="Garden", tag="@Garden", reference_image_urls=("https://store/g.png",)),
+    )
+    use_case, image, _, _ = _build()
+    result = use_case.execute(
+        _request(
+            visual_prompt="From @LivingRoom we see out to @Garden.",
+            locations=rooms,
+            location_tag="@LivingRoom",
+        ),
+        USER,
+    )
+    assert isinstance(result, Ok)
+    assert image.last_request is not None
+    # No characters here, so the two places are the only references.
+    assert len(image.last_request.reference_images) == 2
+
+
+def test_sdk_rate_limit_error_is_reported_plainly_and_not_retried():
+    from tonecraft.infrastructure.ai.gemini.image_adapter import _api_error_reason
+
+    class _Quota(Exception):
+        code = 429
+
+    assert "rate-limited" in _api_error_reason(_Quota("RESOURCE_EXHAUSTED"))
+    assert "busy" in _api_error_reason(type("E", (Exception,), {"code": 503})("x"))
+    assert "ValueError" in _api_error_reason(ValueError("boom"))

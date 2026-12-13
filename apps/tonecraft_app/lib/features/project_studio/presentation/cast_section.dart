@@ -131,6 +131,11 @@ class CastSection extends ConsumerWidget {
       context,
       c,
       projectId: project.id,
+      // Only this project's own characters are editable here; global ones are
+      // shared across projects and are edited from Global Characters.
+      onEdit: c.projectId == project.id
+          ? () => context.push(CharacterEditorPage.pathFor(c.id))
+          : null,
     );
     if (createdId == null || !context.mounted) return;
     await _save(

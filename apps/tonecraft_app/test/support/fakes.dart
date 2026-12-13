@@ -473,9 +473,12 @@ class FakeSceneDirectionRepository implements SceneDirectionRepository {
 
 /// In-memory [FrameGenerationRepository].
 class FakeFrameGenerationRepository implements FrameGenerationRepository {
-  FakeFrameGenerationRepository({this.result});
+  FakeFrameGenerationRepository({this.result, this.failSceneIds = const {}});
 
   Result<GeneratedFrame>? result;
+
+  /// Scene ids whose generation fails with a (non-fatal) model error.
+  final Set<String> failSceneIds;
   final List<String> tiers = [];
   bool lastUseCurrentFrameAsBase = false;
   String? lastRepromptInstruction;
@@ -506,6 +509,11 @@ class FakeFrameGenerationRepository implements FrameGenerationRepository {
     lastCharacterCount = characters.length;
     lastPreviousScene = previousScene;
     lastWorldBible = worldBible;
+    if (failSceneIds.contains(scene.id)) {
+      return const Result.err(
+        ServerFailure('Image model did not return a starting frame.'),
+      );
+    }
     return result ??
         Result.ok(
           GeneratedFrame(

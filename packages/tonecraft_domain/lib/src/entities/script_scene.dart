@@ -57,6 +57,54 @@ class ScriptScene {
   final List<ScriptAction> actions;
 }
 
+/// Most characters a scene attaches individually before groups take over.
+const maxIndividualCharacters = 4;
+
+/// Replaces members with their group while [ids] exceeds
+/// [maxIndividualCharacters]. Each round picks the group covering the most
+/// remaining ids (needs ≥ 2 so a group never swaps one-for-one), keeping the
+/// group's position at its first member's place. A group already in [ids]
+/// absorbs its members first. Order and uniqueness are preserved.
+List<String> collapseToGroups(
+  List<String> ids,
+  Map<String, List<String>> groups,
+) {
+  var out = [...ids];
+  // A group the scene already names covers its own members.
+  for (final e in groups.entries) {
+    if (out.contains(e.key)) {
+      out = [
+        for (final id in out)
+          if (id == e.key || !e.value.contains(id)) id,
+      ];
+    }
+  }
+  final used = <String>{};
+  while (out.length > maxIndividualCharacters) {
+    String? best;
+    var bestCover = 1;
+    for (final e in groups.entries) {
+      if (used.contains(e.key) || out.contains(e.key)) continue;
+      final cover = e.value.where(out.contains).length;
+      if (cover > bestCover) {
+        best = e.key;
+        bestCover = cover;
+      }
+    }
+    if (best == null) break;
+    used.add(best);
+    final members = groups[best]!;
+    final firstAt = out.indexWhere(members.contains);
+    final next = <String>[];
+    for (final (i, id) in out.indexed) {
+      if (i == firstAt) next.add(best);
+      if (!members.contains(id)) next.add(id);
+    }
+    out = next;
+  }
+  return out;
+}
+
 String _clip(String s, int max) => s.length <= max ? s : s.substring(0, max);
 
 String _t(double v) => v == v.roundToDouble() ? '${v.round()}' : '$v';
@@ -69,11 +117,17 @@ String _t(double v) => v == v.roundToDouble() ? '${v.round()}' : '$v';
 ///
 /// [characterIdsByName] maps lower-cased character names to vault ids; names
 /// without an id (e.g. the Narrator) are simply not cast on camera.
+///
+/// A scene with more than [maxIndividualCharacters] characters is attached by
+/// group instead: [groups] maps a group character's id to its member ids, and
+/// the group that covers the most of the scene's characters replaces them
+/// (repeated until the scene fits, or no group covers at least two).
 List<Scene> scenesFromScript({
   required String projectId,
   required String ownerId,
   required List<ScriptScene> scenes,
   required Map<String, String> characterIdsByName,
+  Map<String, List<String>> groups = const {},
 }) {
   String? idOf(String name) => characterIdsByName[name.trim().toLowerCase()];
 
@@ -81,10 +135,13 @@ List<Scene> scenesFromScript({
   var cursor = 0;
   for (final (i, s) in scenes.indexed) {
     final dur = s.durationSec.ceil().clamp(1, 600);
-    final ids = <String>[
-      for (final n in s.characters)
-        if (idOf(n) != null) idOf(n)!,
-    ];
+    final ids = collapseToGroups(
+      {
+        for (final n in s.characters)
+          if (idOf(n) != null) idOf(n)!,
+      }.toList(),
+      groups,
+    );
     final onCamera = s.dialogue.where((d) => !d.isNarrator).toList();
     final speaker = onCamera.isEmpty ? null : idOf(onCamera.first.speaker);
 

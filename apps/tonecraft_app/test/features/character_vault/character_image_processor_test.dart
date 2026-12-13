@@ -35,4 +35,38 @@ void main() {
       isTrue,
     );
   });
+
+  test('pads a too-wide main image to square without cropping', () async {
+    final wide = img.Image(width: 1536, height: 1024)
+      ..clear(img.ColorRgb8(200, 0, 0));
+    final bytes = Uint8List.fromList(img.encodeJpg(wide));
+    final r = await preparer.prepare(bytes, CharacterImageView.main);
+    final ok = (r as Ok<PreparedCharacterImage>).value;
+    expect(ok.info.width, 1536);
+    expect(ok.info.height, 1536);
+    final out = img.decodeImage(ok.bytes)!;
+    expect(out.getPixel(768, 768).r, greaterThan(150)); // picture kept
+    expect(out.getPixel(768, 5).r, greaterThan(240)); // white bar
+    expect(out.getPixel(768, 5).g, greaterThan(240));
+  });
+
+  test('pads a too-narrow main image to 3:4', () async {
+    final tall = img.Image(width: 600, height: 1200)
+      ..clear(img.ColorRgb8(0, 0, 200));
+    final bytes = Uint8List.fromList(img.encodeJpg(tall));
+    final r = await preparer.prepare(bytes, CharacterImageView.main);
+    final ok = (r as Ok<PreparedCharacterImage>).value;
+    expect(ok.info.width, 900);
+    expect(ok.info.height, 1200);
+  });
+
+  test('does not pad non-main views', () async {
+    final wide = img.Image(width: 1536, height: 1024);
+    final bytes = Uint8List.fromList(img.encodePng(wide));
+    final r = await preparer.prepare(bytes, CharacterImageView.back);
+    expect(
+      identical((r as Ok<PreparedCharacterImage>).value.bytes, bytes),
+      isTrue,
+    );
+  });
 }

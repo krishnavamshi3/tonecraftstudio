@@ -66,6 +66,11 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
 
   /// Uploaded images the AI should resemble when generating (not saved).
   final _refs = <String>[];
+
+  /// Characters this one is a group of (new characters only). Their main
+  /// images become the generation references, so the group keeps each look.
+  final _members = <Character>[];
+  static const _maxMembers = 5;
   var _model = ImageModelChoice.flashLite;
   var _aiGenerated = false;
   var _busy = false;
@@ -134,16 +139,23 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
       _busy = true;
       _error = null;
     });
+    final group = !editing && _members.isNotEmpty;
     final res = await ref
         .read(characterGenerationRepositoryProvider)
         .generate(
           name: name,
+          kind: group ? 'group' : 'character',
           prompt: editing ? '' : prompt,
           imageModel: _model.id,
           projectId: _projectId,
           baseImageUrl: editing ? _imageUrl : null,
           editInstruction: editing ? change : null,
-          referenceImageUrls: List.of(_refs),
+          referenceImageUrls: [
+            if (group)
+              for (final m in _members)
+                if (m.mainImage != null) m.mainImage!.url,
+            ..._refs,
+          ].take(group ? _maxMembers : AssetEditorView.maxReferences).toList(),
         );
     if (!mounted) return;
     setState(() {
@@ -165,6 +177,88 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
         _change.clear();
       });
     });
+  }
+
+  Future<void> _pickMembers() async {
+    final all = ref.read(charactersStreamProvider).valueOrNull ?? const [];
+    final options = [
+      for (final c in all)
+        if (c.id != _id &&
+            c.mainImage != null &&
+            (c.isGlobal || c.projectId == _projectId))
+          c,
+    ];
+    final picked = await showDialog<List<Character>>(
+      context: context,
+      builder: (_) => _GroupPickerDialog(
+        options: options,
+        selected: List.of(_members),
+        max: _maxMembers,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _members
+        ..clear()
+        ..addAll(picked);
+      if (_members.isEmpty) return;
+      final names = _members.map((m) => m.name).toList();
+      if (_name.text.trim().isEmpty) _name.text = names.join(' & ');
+      if (_info.text.trim().isEmpty) {
+        _info.text =
+            'A group of ${_members.length} characters together: '
+            '${[for (final m in _members) '${m.handle} (${_brief(m.styleDna)})'].join('; ')}.';
+      }
+    });
+  }
+
+  static String _brief(String s) {
+    final t = s.trim().replaceAll(RegExp(r'\s+'), ' ');
+    return t.length > 160 ? '${t.substring(0, 160)}…' : t;
+  }
+
+  Widget _groupSection() {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        OutlinedButton.icon(
+          key: const ValueKey('group-pick'),
+          onPressed: _busy ? null : _pickMembers,
+          icon: const Icon(Icons.groups_2_outlined, size: 18),
+          label: Text(
+            _members.isEmpty
+                ? 'Make a group from characters…'
+                : 'Change group (${_members.length}/$_maxMembers)',
+          ),
+        ),
+        if (_members.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (final m in _members)
+                  InputChip(
+                    avatar: CircleAvatar(
+                      backgroundImage: NetworkImage(m.mainImage!.url),
+                    ),
+                    label: Text(m.name),
+                    onDeleted: _busy
+                        ? null
+                        : () => setState(() => _members.remove(m)),
+                  ),
+              ],
+            ),
+          ),
+        if (_members.isNotEmpty)
+          Text(
+            'Generate draws these characters together as one new character.',
+            style: theme.textTheme.bodySmall,
+          ),
+      ],
+    );
   }
 
   /// Upload an image as generation guidance (kept out of the saved images).
@@ -263,6 +357,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
           imageUrl: _imageUrl,
           aiGenerated: _aiGenerated,
           parentCharacterId: _parent?.id,
+          memberCharacterIds: [for (final m in _members) m.id],
         );
     if (!mounted) return;
     setState(() => _busy = false);
@@ -360,6 +455,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
         onGenerate: _generate,
         onUpload: _upload,
         referenceUrls: _refs,
+        extraSection: (_isNew && !_isVariant) ? _groupSection() : null,
         onAddReference: _addReference,
         onRemoveReference: (u) => setState(() => _refs.remove(u)),
         onSelectVersion: (v) => setState(() => _imageUrl = v.url),
@@ -370,6 +466,75 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
         busy: _busy,
         errorText: _error,
       ),
+    );
+  }
+}
+
+/// Multi-select of the Global + project characters that make up a group.
+class _GroupPickerDialog extends StatefulWidget {
+  const _GroupPickerDialog({
+    required this.options,
+    required this.selected,
+    required this.max,
+  });
+
+  final List<Character> options;
+  final List<Character> selected;
+  final int max;
+
+  @override
+  State<_GroupPickerDialog> createState() => _GroupPickerDialogState();
+}
+
+class _GroupPickerDialogState extends State<_GroupPickerDialog> {
+  late final Set<String> _ids = {for (final c in widget.selected) c.id};
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Pick up to ${widget.max} characters'),
+      content: SizedBox(
+        width: 360,
+        child: widget.options.isEmpty
+            ? const Text('No characters with an image yet.')
+            : ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final c in widget.options)
+                    CheckboxListTile(
+                      key: ValueKey('group-opt-${c.id}'),
+                      value: _ids.contains(c.id),
+                      secondary: CircleAvatar(
+                        backgroundImage: NetworkImage(c.mainImage!.url),
+                      ),
+                      title: Text(c.name),
+                      subtitle: Text(
+                        '${c.handle} · ${c.isGlobal ? 'Global' : 'This project'}',
+                      ),
+                      onChanged: (v) => setState(() {
+                        if (v == true) {
+                          if (_ids.length < widget.max) _ids.add(c.id);
+                        } else {
+                          _ids.remove(c.id);
+                        }
+                      }),
+                    ),
+                ],
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, [
+            for (final c in widget.options)
+              if (_ids.contains(c.id)) c,
+          ]),
+          child: const Text('Use these'),
+        ),
+      ],
     );
   }
 }

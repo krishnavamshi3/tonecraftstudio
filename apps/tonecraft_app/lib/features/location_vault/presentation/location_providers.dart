@@ -78,11 +78,18 @@ ValidationFailure? unresolvedTagFailure(
   Iterable<String> texts, {
   required AsyncValue<List<Character>> characters,
   required AsyncValue<List<Location>> locations,
+  String? projectId,
 }) {
   if (!characters.hasValue || !locations.hasValue) return null;
+  // With a [projectId], only global items and that project's own count: a
+  // character or place private to another project is not available here.
+  bool visible(bool isGlobal, String? owner) =>
+      projectId == null || isGlobal || owner == projectId;
   final known = <String>{
-    for (final c in characters.requireValue) Tag.key(c.handle),
-    for (final l in locations.requireValue) Tag.key(l.tag),
+    for (final c in characters.requireValue)
+      if (visible(c.isGlobal, c.projectId)) Tag.key(c.handle),
+    for (final l in locations.requireValue)
+      if (visible(l.isGlobal, l.projectId)) Tag.key(l.tag),
   };
   final bad = <String>{};
   for (final t in texts) {

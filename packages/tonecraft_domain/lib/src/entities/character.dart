@@ -72,6 +72,7 @@ class Character extends Equatable {
     required this.updatedAt,
     this.projectId,
     this.parentCharacterId,
+    this.memberCharacterIds = const [],
     this.tag = '',
   });
 
@@ -82,6 +83,10 @@ class Character extends Equatable {
   /// Set when this character was developed from another one (same character,
   /// different outfit/look). Fixed at creation; the parent may be deleted later.
   final String? parentCharacterId;
+
+  /// For a group character: the characters drawn together in it. Fixed at
+  /// creation. Empty for an ordinary character.
+  final List<String> memberCharacterIds;
   final String name;
 
   /// Stored '@Tag' (empty on legacy docs; see [handle]).
@@ -104,6 +109,9 @@ class Character extends Equatable {
 
   /// A look (outfit, age…) of another character rather than a standalone one.
   bool get isVariant => parentCharacterId != null;
+
+  /// A group image of several other characters (see [memberCharacterIds]).
+  bool get isGroup => memberCharacterIds.isNotEmpty;
 
   /// The '@Tag' used in scripts: stored tag, else derived from the name.
   String get handle => tag.isNotEmpty ? tag : Tag.make(name);
@@ -136,6 +144,7 @@ class Character extends Equatable {
       ownerId: ownerId,
       projectId: makeGlobal ? null : (projectId ?? this.projectId),
       parentCharacterId: parentCharacterId,
+      memberCharacterIds: memberCharacterIds,
       name: name ?? this.name,
       tag: tag ?? this.tag,
       source: source,
@@ -155,6 +164,7 @@ class Character extends Equatable {
     ownerId,
     projectId,
     parentCharacterId,
+    memberCharacterIds,
     name,
     tag,
     source,

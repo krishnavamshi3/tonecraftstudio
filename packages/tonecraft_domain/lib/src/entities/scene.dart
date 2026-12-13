@@ -85,6 +85,11 @@ class Scene extends Equatable {
   bool get hasClip9x16 => (clip9x16Url ?? '').isNotEmpty;
 
   Scene copyWith({
+    String? title,
+    String? lyrics,
+    String? visualPrompt,
+    String? cameraMotion,
+    List<String>? characterIds,
     String? ownerId,
     String? locationTag,
     bool clearLocation = false,
@@ -96,6 +101,10 @@ class Scene extends Equatable {
     String? finalFrameSize,
     int? repromptHistoryCount,
     bool? sceneApproved,
+    bool clearDraftFrame = false,
+    bool clearFinalFrame = false,
+    bool clearClip16x9 = false,
+    bool clearClip9x16 = false,
     String? clip16x9Url,
     String? clip9x16Url,
     String? videoInteractionId16x9,
@@ -108,39 +117,51 @@ class Scene extends Equatable {
       projectId: projectId ?? this.projectId,
       ownerId: ownerId ?? this.ownerId,
       index: index,
-      title: title,
+      title: title ?? this.title,
       startSec: startSec,
       endSec: endSec,
       durationSec: durationSec,
-      lyrics: lyrics,
+      lyrics: lyrics ?? this.lyrics,
       ideationNotes: ideationNotes,
       sectionType: sectionType,
-      characterIds: characterIds,
+      characterIds: characterIds ?? this.characterIds,
       singingCharacterId: singingCharacterId,
       locationTag: clearLocation ? null : (locationTag ?? this.locationTag),
       lipSyncIntensity: lipSyncIntensity,
-      visualPrompt: visualPrompt,
-      cameraMotion: cameraMotion,
+      visualPrompt: visualPrompt ?? this.visualPrompt,
+      cameraMotion: cameraMotion ?? this.cameraMotion,
       extendPreviousScene: extendPreviousScene,
-      draftFrameUrl: draftFrameUrl ?? this.draftFrameUrl,
-      draftFrameStatus: draftFrameStatus ?? this.draftFrameStatus,
-      finalFrameUrl: finalFrameUrl ?? this.finalFrameUrl,
-      finalFrameStatus: finalFrameStatus ?? this.finalFrameStatus,
-      finalFrameSize: finalFrameSize ?? this.finalFrameSize,
+      draftFrameUrl: clearDraftFrame
+          ? null
+          : (draftFrameUrl ?? this.draftFrameUrl),
+      draftFrameStatus: clearDraftFrame
+          ? 'idle'
+          : (draftFrameStatus ?? this.draftFrameStatus),
+      finalFrameUrl: clearFinalFrame
+          ? null
+          : (finalFrameUrl ?? this.finalFrameUrl),
+      finalFrameStatus: clearFinalFrame
+          ? 'idle'
+          : (finalFrameStatus ?? this.finalFrameStatus),
+      finalFrameSize: clearFinalFrame
+          ? null
+          : (finalFrameSize ?? this.finalFrameSize),
       repromptHistoryCount: repromptHistoryCount ?? this.repromptHistoryCount,
       isRecommendedShort: isRecommendedShort,
       shortReason: shortReason,
       includeInShort: includeInShort,
       reuseSourceSceneId: reuseSourceSceneId,
       sceneApproved: sceneApproved ?? this.sceneApproved,
-      clip16x9Url: clip16x9Url ?? this.clip16x9Url,
-      clip9x16Url: clip9x16Url ?? this.clip9x16Url,
-      videoInteractionId16x9:
-          videoInteractionId16x9 ?? this.videoInteractionId16x9,
-      videoInteractionId9x16:
-          videoInteractionId9x16 ?? this.videoInteractionId9x16,
-      status16x9: status16x9 ?? this.status16x9,
-      status9x16: status9x16 ?? this.status9x16,
+      clip16x9Url: clearClip16x9 ? null : (clip16x9Url ?? this.clip16x9Url),
+      clip9x16Url: clearClip9x16 ? null : (clip9x16Url ?? this.clip9x16Url),
+      videoInteractionId16x9: clearClip16x9
+          ? null
+          : (videoInteractionId16x9 ?? this.videoInteractionId16x9),
+      videoInteractionId9x16: clearClip9x16
+          ? null
+          : (videoInteractionId9x16 ?? this.videoInteractionId9x16),
+      status16x9: clearClip16x9 ? 'pending' : (status16x9 ?? this.status16x9),
+      status9x16: clearClip9x16 ? 'pending' : (status9x16 ?? this.status9x16),
     );
   }
 

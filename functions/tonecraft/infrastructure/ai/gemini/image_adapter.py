@@ -37,11 +37,14 @@ class GeminiImageAdapter(ImageGenerationPort):
         ]
         parts.append({"text": request.prompt})
 
-        response = sdk.models.generate_content(  # type: ignore[attr-defined]
-            model=request.model,
-            contents={"parts": parts},
-            config={"imageConfig": image_config},
-        )
+        try:
+            response = sdk.models.generate_content(  # type: ignore[attr-defined]
+                model=request.model,
+                contents={"parts": parts},
+                config={"imageConfig": image_config},
+            )
+        except Exception as exc:  # noqa: BLE001 - translate SDK errors for the user
+            raise ImageGenerationError(_api_error_reason(exc)) from exc
 
         for candidate in getattr(response, "candidates", None) or []:
             parts = getattr(getattr(candidate, "content", None), "parts", None) or []
@@ -62,6 +65,24 @@ class GeminiImageAdapter(ImageGenerationPort):
                     )
 
         raise ImageGenerationError(_no_image_reason(response))
+
+
+def _api_error_reason(exc: Exception) -> str:
+    """User-facing reason for a Gemini API error (quota, overload, bad request…)."""
+    code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    text = str(exc)
+    if code == 429 or "RESOURCE_EXHAUSTED" in text:
+        return (
+            "The image model is rate-limited right now (too many requests or quota "
+            "used up). Wait a minute and try again."
+        )
+    if code in (500, 502, 503, 504) or "UNAVAILABLE" in text or "overloaded" in text.lower():
+        return "The image model is busy or temporarily unavailable. Try again shortly."
+    if code == 400:
+        return "The image model rejected the request: " + text[:160]
+    if code in (401, 403):
+        return "The image model refused our credentials or access (check the API key/project)."
+    return f"The image model failed ({type(exc).__name__}): {text[:160]}"
 
 
 def _no_image_reason(response: object) -> str:

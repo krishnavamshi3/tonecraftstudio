@@ -49,7 +49,7 @@ def _urls(value: Any) -> tuple[str, ...]:
 
 
 def _kind(value: Any) -> str:
-    return value if value in ("location", "prop") else "character"
+    return value if value in ("location", "prop", "group") else "character"
 
 
 def _opt_str(value: Any) -> str | None:

@@ -111,6 +111,75 @@ void main() {
     });
   });
 
+  group('collapseToGroups', () {
+    const groups = {
+      'grp_ab': ['a', 'b', 'c'],
+      'grp_de': ['d', 'e'],
+    };
+
+    test('leaves scenes of up to 4 characters individual', () {
+      expect(collapseToGroups(['a', 'b', 'c', 'd'], groups), [
+        'a',
+        'b',
+        'c',
+        'd',
+      ]);
+    });
+
+    test('swaps members for the group once over 4, keeping order', () {
+      expect(collapseToGroups(['x', 'a', 'b', 'c', 'd'], groups), [
+        'x',
+        'grp_ab',
+        'd',
+      ]);
+    });
+
+    test('uses several groups until the scene fits', () {
+      expect(collapseToGroups(['a', 'b', 'c', 'd', 'e', 'x', 'y'], groups), [
+        'grp_ab',
+        'grp_de',
+        'x',
+        'y',
+      ]);
+    });
+
+    test('never swaps one-for-one and stops when no group helps', () {
+      expect(collapseToGroups(['a', 'p', 'q', 'r', 's'], groups), [
+        'a',
+        'p',
+        'q',
+        'r',
+        's',
+      ]);
+    });
+
+    test('a group named in the script absorbs its members', () {
+      expect(collapseToGroups(['a', 'grp_ab', 'x'], groups), ['grp_ab', 'x']);
+    });
+  });
+
+  test('scenesFromScript attaches a group when a scene has > 4 characters', () {
+    final scenes = scenesFromScript(
+      projectId: 'p1',
+      ownerId: 'u1',
+      scenes: [
+        const ScriptScene(
+          number: 1,
+          title: 'Party',
+          durationSec: 8,
+          mood: 'happy',
+          characters: ['A', 'B', 'C', 'D', 'E'],
+          camera: 'wide',
+        ),
+      ],
+      characterIdsByName: {for (final n in 'abcde'.split('')) n: n},
+      groups: {
+        'grp': ['a', 'b', 'c'],
+      },
+    );
+    expect(scenes.single.characterIds, ['grp', 'd', 'e']);
+  });
+
   test('scenesFromScript maps durations, cast, speech, audio and camera', () {
     final scenes = scenesFromScript(
       projectId: 'p1',

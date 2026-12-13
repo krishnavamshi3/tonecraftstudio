@@ -178,3 +178,10 @@ Each text turn **must** name its speaker (annotation `speaker`). `response_forma
 `audio/mp3; rate=44100; channels=1` (adapter strips the params). **No discrete pitch field** — pitch/mood/
 expression are driven by the `style` text. Voices: the prebuilt set (Kore/Puck/Zephyr/Charon/Fenrir).
 Interactions model enum also lists `gemini-3.1-flash-tts-preview`, `gemini-3.5-transcribe`, the omni ids, etc.
+
+## Video model id (2026-12-13)
+Per the Gemini docs the only current video model is `gemini-omni-1.2-flash` (Stable; 360p–4k, 3–15 s fresh,
+extension ≤ 10 s/turn, **≤ 6 reference images, ≤ 3 per character for ≤ 2 characters**); `-1.1-flash` is
+deprecated and `gemini-omni-flash-preview` is shut down. Veo 3.1 previews were shut down on the Gemini API
+(2026-10-22). Decision (user): use `gemini-omni-1.2-flash` only; the preview id is no longer accepted.
+Re-verify live — the 2026-12-11 check below had 404'd 1.2.

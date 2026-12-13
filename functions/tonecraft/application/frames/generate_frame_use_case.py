@@ -4,15 +4,18 @@ Ported from legacy POST /api/projects/:id/generate-frame."""
 
 from __future__ import annotations
 
+import logging
+import time
 from dataclasses import dataclass
 
 from ...domain.character_images import usable_reference
 from ...domain.entities.authenticated_user import AuthenticatedUser
 from ...domain.entities.ledger import LedgerEntry
-from ...domain.entities.media import FetchedMedia
+from ...domain.entities.media import FetchedMedia, GeneratedImage
 from ...domain.failures import ProviderFailure, ValidationFailure
 from ...domain.locations import LocationRef
 from ...domain.ports import (
+    ImageGenerationError,
     ImageGenerationPort,
     ImageGenerationRequest,
     ImageStoragePort,
@@ -32,6 +35,9 @@ from ..ratelimit.rate_limit_guard import RateLimitGuard
 
 _DEFAULT_STYLE = "3D Stop-Motion Felt Storybook"
 _MAX_PARTS = 6  # reference-image cap before the text prompt (mirrors legacy)
+
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -117,6 +123,20 @@ def scene_characters(request: GenerateFrameRequest) -> list[FrameCharacter]:
     ]
 
 
+def scene_locations(request: GenerateFrameRequest) -> list[LocationRef]:
+    """Every library location the scene uses: the explicit tag first, then each
+    distinct '@Tag' in the prompt that names a location."""
+    wanted = [request.location_tag or "", *extract_tags(request.visual_prompt)]
+    out: list[LocationRef] = []
+    for tag in wanted:
+        if not tag:
+            continue
+        for loc in request.locations:
+            if normalize_tag(loc.handle) == normalize_tag(tag) and loc not in out:
+                out.append(loc)
+    return out
+
+
 def scene_location(request: GenerateFrameRequest) -> LocationRef | None:
     """The scene's location: the explicit tag first, else the first '@Tag' in the prompt."""
     wanted = [request.location_tag or "", *extract_tags(request.visual_prompt)]
@@ -184,6 +204,8 @@ def build_frame_prompt(
     )
     return "\n\n".join(lines)
 
+_RETRY_DELAY_SEC = 2.0
+
 
 class GenerateFrameUseCase:
     def __init__(
@@ -201,6 +223,20 @@ class GenerateFrameUseCase:
         self._ledger = ledger
         self._budget = budget
         self._rate_limiter = rate_limiter
+
+    def _generate_with_retry(self, req: ImageGenerationRequest) -> GeneratedImage:
+        """One retry when the model answers without an image — that is usually
+        transient. A safety-filter refusal is final, so it is not retried."""
+        try:
+            return self._image.generate(req)
+        except ImageGenerationError as exc:
+            # Final: a safety refusal, or a rate limit/quota (an instant retry
+            # only burns more of it).
+            if "safety filter" in exc.reason or "rate-limited" in exc.reason:
+                raise
+            _log.info("retrying frame once: %s", exc.reason)
+            time.sleep(_RETRY_DELAY_SEC)
+            return self._image.generate(req)
 
     def execute(
         self, request: GenerateFrameRequest, user: AuthenticatedUser
@@ -236,19 +272,24 @@ class GenerateFrameUseCase:
         singer = _singer_name(request)
         prompt = build_frame_prompt(request, ref_notes, singer)
 
+        image_request = ImageGenerationRequest(
+            prompt=prompt,
+            model=model,
+            aspect_ratio=request.aspect_ratio,
+            image_size=size if request.tier == "final" else None,
+            reference_images=tuple(ref_images),
+        )
         try:
-            image = self._image.generate(
-                ImageGenerationRequest(
-                    prompt=prompt,
-                    model=model,
-                    aspect_ratio=request.aspect_ratio,
-                    image_size=size if request.tier == "final" else None,
-                    reference_images=tuple(ref_images),
-                )
-            )
+            image = self._generate_with_retry(image_request)
+        except ImageGenerationError as exc:
+            _log.warning("image model returned no frame: %s", exc.reason)
+            return Err(ProviderFailure(exc.reason))
         except Exception:  # noqa: BLE001 - map provider error to domain failure
+            _log.exception("frame generation failed")
             return Err(
-                ProviderFailure("Image model did not return a starting frame.")
+                ProviderFailure(
+                    "Frame generation failed unexpectedly (see the function logs)."
+                )
             )
 
         url = self._storage.save_image(
@@ -339,8 +380,9 @@ class GenerateFrameUseCase:
                 character=True,
             )
 
-        loc = scene_location(request)
-        if loc is not None and loc.reference_image_urls:
+        for loc in scene_locations(request)[:2]:
+            if not loc.reference_image_urls:
+                continue
             add(
                 loc.reference_image_urls[0],
                 f"is the LOCATION reference for {loc.name} ({loc.handle}) - match this "

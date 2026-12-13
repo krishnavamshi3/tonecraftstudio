@@ -211,6 +211,22 @@ test('7b2: character variant: parentCharacterId on create, immutable on update',
   );
 });
 
+// 7b3. A group character lists its members (<= 5) at creation; immutable after.
+test('7b3: group character: memberCharacterIds on create, immutable on update', async () => {
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  const group = { ...validCharacter('creatorUid', 'char_g1'), memberCharacterIds: ['char_1', 'char_2'] };
+  await assertSucceeds(setDoc(doc(db, 'characters', 'char_g1'), group));
+  await assertFails(
+    setDoc(doc(db, 'characters', 'char_g2'), {
+      ...validCharacter('creatorUid', 'char_g2'),
+      memberCharacterIds: ['a', 'b', 'c', 'd', 'e', 'f'],
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(db, 'characters', 'char_g1'), { memberCharacterIds: [], updatedAt: serverTimestamp() }),
+  );
+});
+
 // 7c. Image gallery: main + angles, views parallel to URLs, max 5.
 test('7c: character image gallery (main + back) validates views', async () => {
   const db = verified('creatorUid', 'creator@example.com').firestore();
@@ -583,4 +599,81 @@ test('scene locationTag: valid @tag and null accepted; malformed denied; settabl
   await assertFails(setDoc(ref('s_bad'), scene('s_bad', { locationTag: 'LivingRoom' })));
   await assertFails(setDoc(ref('s_bad2'), scene('s_bad2', { locationTag: 42 })));
   await assertSucceeds(updateDoc(ref('s_none'), { locationTag: '@Lawn', updatedAt: serverTimestamp() }));
+});
+
+test('scene update persisting a generated draft frame is allowed', async () => {
+  await seed((db) =>
+    setDoc(doc(db, 'projects', 'proj_df'), {
+      ...validProject('creatorUid', 'proj_df'),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }),
+  );
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  const ref = doc(db, 'projects', 'proj_df', 'scenes', 'scene_1');
+  await assertSucceeds(
+    setDoc(ref, {
+      ...validScene('creatorUid', 'proj_df', 'scene_1', 'action_response'),
+      ideationNotes: '',
+      locationTag: '@LivingRoom',
+      extendPreviousScene: false,
+      draftFrameUrl: null,
+      draftFrameStatus: 'idle',
+      finalFrameUrl: null,
+      finalFrameStatus: 'idle',
+      finalFrameSize: null,
+      repromptHistoryCount: 0,
+      sceneApproved: false,
+      videoInteractionId16x9: null,
+      videoInteractionId9x16: null,
+    }),
+  );
+  await assertSucceeds(
+    updateDoc(ref, {
+      draftFrameUrl: 'https://storage.googleapis.com/b/characters/draft_frame_1_abc.png',
+      draftFrameStatus: 'ready',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+});
+
+test('scene update with every optional field present stays within the rules budget', async () => {
+  await seed((db) =>
+    setDoc(doc(db, 'projects', 'proj_max'), {
+      ...validProject('creatorUid', 'proj_max'),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }),
+  );
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  const ref = doc(db, 'projects', 'proj_max', 'scenes', 'scene_1');
+  const full = {
+    ...validScene('creatorUid', 'proj_max', 'scene_1', 'action_response'),
+    ideationNotes: 'n',
+    locationTag: '@LivingRoom',
+    extendPreviousScene: false,
+    draftFrameUrl: 'https://x/y.png',
+    draftFrameStatus: 'ready',
+    draftFrameModel: 'm',
+    finalFrameUrl: 'https://x/z.png',
+    finalFrameStatus: 'ready',
+    finalFrameModel: 'm',
+    finalFrameSize: '1K',
+    repromptHistoryCount: 2,
+    videoInteractionId16x9: 'v1',
+    videoInteractionId9x16: 'v2',
+    sceneApproved: true,
+    clip16x9Url: 'https://x/c.mp4',
+    clip9x16Url: 'https://x/d.mp4',
+    status16x9: 'ready',
+    status9x16: 'ready',
+    errorMessage: 'e',
+  };
+  await assertSucceeds(setDoc(ref, full));
+  const { createdAt, ...rest } = full;
+  await assertSucceeds(updateDoc(ref, { ...rest, title: 'Renamed', updatedAt: serverTimestamp() }));
+  // immutable fields stay immutable
+  await assertFails(updateDoc(ref, { ownerId: 'someoneElse', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { projectId: 'other', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { bogusField: 1, updatedAt: serverTimestamp() }));
 });

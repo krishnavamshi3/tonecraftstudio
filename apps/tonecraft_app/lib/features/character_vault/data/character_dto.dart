@@ -12,6 +12,9 @@ class CharacterDto {
       ownerId: data['ownerId'] as String? ?? '',
       projectId: data['projectId'] as String?,
       parentCharacterId: data['parentCharacterId'] as String?,
+      memberCharacterIds:
+          (data['memberCharacterIds'] as List?)?.whereType<String>().toList() ??
+          const [],
       name: data['name'] as String? ?? '',
       tag: data['tag'] as String? ?? '',
       source: CharacterSource.fromWire(data['source'] as String?),
@@ -33,6 +36,8 @@ class CharacterDto {
       'ownerId': ownerUid,
       'projectId': c.projectId,
       if (c.parentCharacterId != null) 'parentCharacterId': c.parentCharacterId,
+      if (c.memberCharacterIds.isNotEmpty)
+        'memberCharacterIds': c.memberCharacterIds,
       'name': c.name,
       'tag': c.handle,
       'source': c.source.wire,

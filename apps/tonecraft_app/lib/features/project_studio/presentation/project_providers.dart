@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
@@ -580,10 +581,18 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
           ),
         );
       }
+      // Groups this project can use (Global or its own), by id -> member ids.
+      final all = ref.read(charactersStreamProvider).valueOrNull ?? const [];
+      final groups = {
+        for (final c in [...cast, ...all])
+          if (c.isGroup && (c.isGlobal || c.projectId == project.id))
+            c.id: c.memberCharacterIds,
+      };
       final scenes = scenesFromScript(
         projectId: project.id,
         ownerId: uid,
         scenes: report.scenes,
+        groups: groups,
         // Scripts may name a character by display name or by '@Tag' (the
         // validator reports the bare tag, e.g. 'MimiKitchen'): accept both.
         characterIdsByName: {
@@ -710,11 +719,13 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
 
   /// Block generation while any '@Tag' in [texts] is not a known character or
   /// location (see [unresolvedTagFailure]).
-  Failure? _unknownTags(Iterable<String> texts) => unresolvedTagFailure(
-    texts,
-    characters: ref.read(charactersStreamProvider),
-    locations: ref.read(locationsStreamProvider),
-  );
+  Failure? _unknownTags(Iterable<String> texts, {String? projectId}) =>
+      unresolvedTagFailure(
+        texts,
+        projectId: projectId,
+        characters: ref.read(charactersStreamProvider),
+        locations: ref.read(locationsStreamProvider),
+      );
 
   /// Ask the AI director to plan the scene timeline from the project's audio +
   /// script, persist the scenes to the subcollection, and update `sceneCount`.
@@ -730,7 +741,9 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         ValidationFailure('Add audio before recommending scenes.'),
       );
     }
-    final unknown = _unknownTags([project.scriptText ?? '']);
+    final unknown = _unknownTags([
+      project.scriptText ?? '',
+    ], projectId: project.id);
     if (unknown != null) return Result.err(unknown);
     return _withState(() async {
       final recommended = await _sceneRec.recommend(
@@ -836,7 +849,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       project.scriptText ?? '',
       for (final s in scenes) s.visualPrompt,
       customInstruction,
-    ]);
+    ], projectId: project.id);
     if (unknown != null) return Result.err(unknown);
     return _withState(() async {
       final directed = await _sceneDirection.direct(
@@ -890,6 +903,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     Scene? previousScene,
     List<Character> characters = const [],
     String? repromptInstruction,
+    String? imageModel,
   }) {
     return _withState(
       () => _frameCore(
@@ -899,10 +913,19 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         previousScene: previousScene,
         characters: characters,
         repromptInstruction: repromptInstruction,
+        imageModel: imageModel,
       ),
     );
   }
 
+  void _setRun(String sceneId, FrameRun? run) {
+    final next = {...ref.read(frameRunsProvider)};
+    run == null ? next.remove(sceneId) : next[sceneId] = run;
+    ref.read(frameRunsProvider.notifier).state = next;
+  }
+
+  /// Generates + saves one frame and records its progress/result in
+  /// [frameRunsProvider] so the scene card can show it.
   Future<Result<Scene>> _frameCore({
     required Scene scene,
     required Project project,
@@ -910,7 +933,53 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     Scene? previousScene,
     List<Character> characters = const [],
     String? repromptInstruction,
+    String? imageModel,
   }) async {
+    _setRun(scene.id, FrameRun(FrameRunStatus.running, tier: tier));
+    final res = await _frameCoreInner(
+      scene: scene,
+      project: project,
+      tier: tier,
+      previousScene: previousScene,
+      characters: characters,
+      repromptInstruction: repromptInstruction,
+      imageModel: imageModel,
+    );
+    _setRun(scene.id, switch (res) {
+      Ok<Scene>() => FrameRun(FrameRunStatus.done, tier: tier),
+      Err<Scene>(:final failure) => FrameRun(
+        FrameRunStatus.failed,
+        tier: tier,
+        message: failure.message,
+      ),
+    });
+    return res;
+  }
+
+  Future<Result<Scene>> _frameCoreInner({
+    required Scene scene,
+    required Project project,
+    required String tier,
+    Scene? previousScene,
+    List<Character> characters = const [],
+    String? repromptInstruction,
+    String? imageModel,
+  }) async {
+    // Refuse before spending credits: a tag that is neither a character nor a
+    // place (project or global) would give a wrong image.
+    final unknown = _unknownTags([
+      scene.visualPrompt,
+      scene.lyrics,
+      repromptInstruction ?? '',
+    ], projectId: project.id);
+    if (unknown != null) {
+      return Result.err(
+        ValidationFailure(
+          'Scene ${scene.index}: ${unknown.message} Use Edit to fix it, then try again.',
+          code: unknown.code,
+        ),
+      );
+    }
     final isFinal = tier == 'final';
     final reprompting = repromptInstruction != null && scene.hasDraftFrame;
     // The character image is what keeps a character consistent; without one
@@ -928,6 +997,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         ),
       );
     }
+    await ref.read(sceneImageModelProvider(sceneKey(scene)).notifier).ready;
     final res = await _frameGen.generate(
       tier: tier,
       scene: scene,
@@ -939,7 +1009,13 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       previousScene: previousScene,
       characters: characters,
       castRoles: project.castRoles,
-      imageModel: project.deliverables.imageModel,
+      imageModel:
+          imageModel ??
+          knownModel(
+            ref.read(sceneImageModelProvider(sceneKey(scene))),
+            kImageModelOptions,
+          ) ??
+          project.deliverables.imageModel,
       imageSize: project.deliverables.imageSize,
       repromptInstruction: repromptInstruction,
       useCurrentFrameAsBase: reprompting,
@@ -968,9 +1044,9 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
 
   /// Generate draft starting frames for every scene in [scenes], one after the
   /// other (each frame uses the previous scene's keyframe for continuity).
-  /// Scenes that already have a draft are skipped unless [redo]. Stops at the
-  /// first failure (budget, rate limit, missing character image…) and reports
-  /// how far it got.
+  /// Scenes that already have a draft are skipped unless [redo]. A scene that fails
+  /// (e.g. the model returned no image) is recorded and the run moves on;
+  /// budget, rate-limit, auth and network failures stop it.
   Future<Result<BatchFrameOutcome>> generateDraftFrames({
     required Project project,
     required List<Scene> scenes,
@@ -983,7 +1059,11 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         for (final s in scenes)
           if (redo || !s.hasDraftFrame) s.id,
       ];
+      for (final id in todo) {
+        _setRun(id, const FrameRun(FrameRunStatus.queued, tier: 'draft'));
+      }
       var done = 0;
+      var failed = 0;
       String? stoppedAt;
       Scene? prev;
       for (final original in scenes) {
@@ -993,7 +1073,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
           prev = original;
           continue;
         }
-        onProgress?.call(done, todo.length);
+        onProgress?.call(done + failed, todo.length);
         final res = await _frameCore(
           scene: original,
           project: project,
@@ -1006,20 +1086,38 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
             done++;
             prev = value;
           case Err<Scene>(:final failure):
-            stoppedAt = failure.message;
+            failed++;
+            prev = original;
+            // A bad reply for one scene must not sink the rest, but budget,
+            // auth, rate-limit and connectivity problems would hit them all.
+            if (_isBatchFatal(failure)) stoppedAt = failure.message;
         }
         if (stoppedAt != null) break;
       }
-      onProgress?.call(done, todo.length);
+      // Scenes never reached because the run stopped early: no longer queued.
+      for (final id in todo) {
+        if (ref.read(frameRunsProvider)[id]?.status == FrameRunStatus.queued) {
+          _setRun(id, null);
+        }
+      }
+      onProgress?.call(done + failed, todo.length);
       return Result.ok(
         BatchFrameOutcome(
           total: todo.length,
           done: done,
+          failed: failed,
           stoppedReason: stoppedAt,
         ),
       );
     });
   }
+
+  static bool _isBatchFatal(Failure f) =>
+      f is BudgetFailure ||
+      f is AuthFailure ||
+      f is PermissionFailure ||
+      f is NetworkFailure ||
+      (f is ServerFailure && f.status == 429);
 
   /// Approve every scene that has a frame and is not approved yet. Returns how
   /// many were approved.
@@ -1049,9 +1147,23 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     required String aspectRatio,
     Scene? previousScene,
     List<Character> characters = const [],
+    String? videoModel,
   }) async {
     final tall = aspectRatio == '9:16';
+    final unknown = _unknownTags([
+      scene.visualPrompt,
+      scene.lyrics,
+    ], projectId: project.id);
+    if (unknown != null) {
+      return Result.err(
+        ValidationFailure(
+          'Scene ${scene.index}: ${unknown.message} Use Edit to fix it, then try again.',
+          code: unknown.code,
+        ),
+      );
+    }
     return _withState(() async {
+      await ref.read(sceneVideoModelProvider(sceneKey(scene)).notifier).ready;
       final res = await _videoGen.generate(
         scene: scene,
         aspectRatio: aspectRatio,
@@ -1062,7 +1174,13 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         previousScene: previousScene,
         characters: characters,
         castRoles: project.castRoles,
-        videoModel: project.deliverables.videoModel,
+        videoModel:
+            videoModel ??
+            knownModel(
+              ref.read(sceneVideoModelProvider(sceneKey(scene))),
+              kVideoModelOptions,
+            ) ??
+            project.deliverables.videoModel,
         resolution: project.deliverables.resolution.wire,
       );
       if (res case Err<GeneratedSceneVideo>(:final failure)) {
@@ -1154,6 +1272,47 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     );
   }
 
+  /// Fix small mistakes in a generated scene (title, spoken line, visual prompt,
+  /// camera). Every '@Tag' must resolve to a character or location, and the
+  /// characters mentioned in the prompt are added to the scene's cast so their
+  /// reference images are used for its frames and clips.
+  Future<Result<Scene>> editScene(
+    Scene scene, {
+    required String title,
+    required String lyrics,
+    required String visualPrompt,
+    required String cameraMotion,
+  }) {
+    return _withState(() async {
+      final bad = _unknownTags([
+        visualPrompt,
+        lyrics,
+        cameraMotion,
+      ], projectId: scene.projectId);
+      if (bad != null) return Result.err(bad);
+      final cast = ref.read(charactersStreamProvider).valueOrNull ?? const [];
+      final mentioned = {
+        for (final t in [...Tag.extract(visualPrompt), ...Tag.extract(lyrics)])
+          Tag.key(t),
+      };
+      final ids = [...scene.characterIds];
+      for (final c in cast) {
+        if (mentioned.contains(Tag.key(c.handle)) && !ids.contains(c.id)) {
+          ids.add(c.id);
+        }
+      }
+      return _scenes.updateScene(
+        scene.copyWith(
+          title: title.trim(),
+          lyrics: lyrics.trim(),
+          visualPrompt: visualPrompt.trim(),
+          cameraMotion: cameraMotion.trim(),
+          characterIds: ids,
+        ),
+      );
+    });
+  }
+
   /// Flip a scene's review-gate approval (the timeline is the source of truth).
   Future<Result<Scene>> toggleSceneApproval(Scene scene) {
     return _withState(
@@ -1162,6 +1321,46 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       ),
     );
   }
+
+  /// Remove a scene's generated output: [frames] (draft + final), [clips]
+  /// (16:9 + 9:16), or both. The scene plan itself is kept, and an approved
+  /// scene loses its approval when its frames go.
+  Future<Result<Scene>> clearSceneContent(
+    Scene scene, {
+    bool frames = false,
+    bool clips = false,
+  }) {
+    return _withState(
+      () => _scenes.updateScene(_cleared(scene, frames, clips)),
+    );
+  }
+
+  /// [clearSceneContent] for every scene in [scenes]; returns how many changed.
+  Future<Result<int>> clearAllGeneratedContent(
+    List<Scene> scenes, {
+    bool frames = true,
+    bool clips = true,
+  }) {
+    return _withState(() async {
+      var changed = 0;
+      for (final s in scenes) {
+        final next = _cleared(s, frames, clips);
+        if (next == s) continue;
+        final res = await _scenes.updateScene(next);
+        if (res case Err<Scene>(:final failure)) return Result.err(failure);
+        changed++;
+      }
+      return Result.ok(changed);
+    });
+  }
+
+  Scene _cleared(Scene s, bool frames, bool clips) => s.copyWith(
+    clearDraftFrame: frames,
+    clearFinalFrame: frames,
+    clearClip16x9: clips,
+    clearClip9x16: clips,
+    sceneApproved: frames ? false : null,
+  );
 
   Future<Result<void>> delete(String id) {
     return _withState(() => _repo.deleteProject(id));
@@ -1185,37 +1384,135 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
   }
 }
 
+enum FrameRunStatus { queued, running, done, failed }
+
+/// Live state of the last frame generation for one scene (in memory only).
+class FrameRun {
+  const FrameRun(this.status, {required this.tier, this.message});
+
+  final FrameRunStatus status;
+  final String tier; // 'draft' | 'final'
+  final String? message;
+}
+
+/// Frame generation progress per scene id, shown on each scene card.
+final frameRunsProvider = StateProvider<Map<String, FrameRun>>(
+  (ref) => const {},
+);
+
 /// Outcome of "draft all frames".
 class BatchFrameOutcome {
   const BatchFrameOutcome({
     required this.total,
     required this.done,
+    this.failed = 0,
     this.stoppedReason,
   });
 
   final int total;
   final int done;
 
+  /// Scenes that were tried and failed (the run continued past them).
+  final int failed;
+
   /// Why it stopped early (null = every scene was processed).
   final String? stoppedReason;
 }
 
 /// Characters to send for [scene]'s frames/clips: the ones on its character
-/// list, or — when the list is empty — the project's own cast, so a scene never
+/// list plus any '@tagged' in its visual prompt, or — when the list is empty — the project's own cast, so a scene never
 /// goes to the model without character references.
 List<Character> sceneCastFor(
   Scene scene,
   Project project,
   List<Character> all,
 ) {
-  final ids = scene.characterIds.toSet();
-  final onScene = all.where((c) => ids.contains(c.id)).toList();
-  if (onScene.isNotEmpty) return onScene;
+  // Only characters this project may use: Global ones and its own.
+  final usable = [
+    for (final c in all)
+      if (c.isGlobal || c.projectId == project.id) c,
+  ];
   final cast = project.castCharacterIds.toSet();
-  return all.where((c) => cast.contains(c.id)).toList();
+  final byId = {for (final c in usable) c.id: c};
+  final out = <Character>[];
+  void add(Character? c) {
+    if (c != null && !out.any((o) => o.id == c.id)) out.add(c);
+  }
+
+  // The scene's own cast first (by id — unambiguous).
+  for (final id in scene.characterIds) {
+    add(byId[id]);
+  }
+  // Then anyone '@tagged' in its prompt. Several characters can share a handle
+  // (a Global one and a project copy, or a look of the same name), so pick the
+  // one already in the scene/cast, then the project's own, then the first —
+  // never "whichever the stream listed first".
+  for (final t in Tag.extract(scene.visualPrompt)) {
+    final key = Tag.key(t);
+    final matches = usable.where((c) => Tag.key(c.handle) == key).toList();
+    if (matches.isEmpty || matches.any((m) => out.any((o) => o.id == m.id))) {
+      continue;
+    }
+    add(
+      matches.where((c) => cast.contains(c.id)).firstOrNull ??
+          matches.where((c) => c.projectId == project.id).firstOrNull ??
+          matches.first,
+    );
+  }
+  if (out.isNotEmpty) return out;
+  return usable.where((c) => cast.contains(c.id)).toList();
 }
 
 final projectStudioControllerProvider =
     AutoDisposeAsyncNotifierProvider<ProjectStudioController, void>(
       ProjectStudioController.new,
     );
+
+/// Key a scene's saved settings by project + scene (scene ids like `scene_1`
+/// repeat across projects).
+String sceneKey(Scene s) => '${s.projectId}/${s.id}';
+
+/// One scene's chosen model, remembered on this device (shared preferences).
+/// `null` = use the project's default. [ready] completes once the saved value
+/// has been read, so generation never races the load.
+class SceneModelChoice extends StateNotifier<String?> {
+  SceneModelChoice(this._key) : super(null) {
+    ready = _load();
+  }
+
+  final String _key;
+  late final Future<void> ready;
+
+  Future<void> _load() async {
+    try {
+      final saved = (await SharedPreferences.getInstance()).getString(_key);
+      if (mounted && state == null && saved != null) state = saved;
+    } on Object {
+      // Preferences unavailable (e.g. tests) — the choice just isn't restored.
+    }
+  }
+
+  Future<void> choose(String? id) async {
+    state = id;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      id == null ? await prefs.remove(_key) : await prefs.setString(_key, id);
+    } on Object {
+      // Not persisted; still applies for this session.
+    }
+  }
+}
+
+/// The model picked for one scene's frames / clips (key: [sceneKey]).
+final sceneImageModelProvider =
+    StateNotifierProvider.family<SceneModelChoice, String?, String>(
+      (ref, key) => SceneModelChoice('scene_image_model/$key'),
+    );
+final sceneVideoModelProvider =
+    StateNotifierProvider.family<SceneModelChoice, String?, String>(
+      (ref, key) => SceneModelChoice('scene_video_model/$key'),
+    );
+
+/// [id] if it is a model we still offer, else null (a saved id may be stale).
+String? knownModel(String? id, List<ModelOption> options) =>
+    options.any((o) => o.id == id) ? id : null;

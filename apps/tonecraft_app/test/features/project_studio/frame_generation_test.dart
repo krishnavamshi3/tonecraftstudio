@@ -287,10 +287,10 @@ void batchTests() {
       },
     );
 
-    test('draft all stops at the first failure and reports progress', () async {
+    test('draft all stops on a budget failure and reports progress', () async {
       final scenes = FakeSceneRepository();
       final frames = FakeFrameGenerationRepository(
-        result: const Result.err(ServerFailure('Budget exceeded')),
+        result: const Result.err(BudgetFailure('Budget exceeded')),
       );
       final c = _container(scenes: scenes, frames: frames);
       addTearDown(c.dispose);
@@ -311,6 +311,44 @@ void batchTests() {
       expect((out.done, out.total), (0, 2));
       expect(out.stoppedReason, 'Budget exceeded');
       expect(frames.tiers, hasLength(1)); // did not continue
+      // The scene never reached is no longer shown as queued.
+      final runs = c.read(frameRunsProvider);
+      expect(runs['scene_1']?.status, FrameRunStatus.failed);
+      expect(runs.containsKey('scene_2'), isFalse);
+    });
+
+    test('draft all records a per-scene result and continues past a model '
+        'failure', () async {
+      final scenes = FakeSceneRepository();
+      final frames = FakeFrameGenerationRepository(failSceneIds: {'scene_2'});
+      final c = _container(scenes: scenes, frames: frames);
+      addTearDown(c.dispose);
+      await c.read(authStateProvider.future);
+
+      final r = await c
+          .read(projectStudioControllerProvider.notifier)
+          .generateDraftFrames(
+            project: _project(),
+            scenes: [
+              _scene(id: 'scene_1', index: 1),
+              _scene(id: 'scene_2', index: 2),
+              _scene(id: 'scene_3', index: 3),
+            ],
+            allCharacters: [_luna()],
+          );
+
+      final out = (r as Ok<BatchFrameOutcome>).value;
+      expect((out.done, out.failed, out.total), (2, 1, 3));
+      expect(out.stoppedReason, isNull);
+      expect(frames.tiers, hasLength(3)); // scene 3 was still attempted
+      final runs = c.read(frameRunsProvider);
+      expect(runs['scene_1']?.status, FrameRunStatus.done);
+      expect(runs['scene_2']?.status, FrameRunStatus.failed);
+      expect(
+        runs['scene_2']?.message,
+        'Image model did not return a starting frame.',
+      );
+      expect(runs['scene_3']?.status, FrameRunStatus.done);
     });
 
     test('approve all approves only framed, unapproved scenes', () async {

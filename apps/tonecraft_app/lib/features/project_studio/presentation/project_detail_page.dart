@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
+import '../../../design_system/media/media_viewer.dart';
 import '../../../design_system/video/inline_video_player.dart';
 import '../../character_vault/presentation/character_providers.dart';
 import '../data/clip_downloader.dart';
@@ -20,6 +21,8 @@ import 'project_options.dart';
 import 'project_overview.dart';
 import 'project_providers.dart';
 import 'project_steps.dart';
+import 'scene_models.dart';
+import 'scene_references.dart';
 import 'song_steps.dart';
 import 'story_steps.dart';
 
@@ -576,16 +579,49 @@ class _ScenesSection extends ConsumerWidget {
           SnackBar(
             duration: const Duration(seconds: 8),
             content: Text(
-              value.stoppedReason == null
-                  ? '${value.done} draft frame(s) ready.'
-                  : '${value.done} of ${value.total} draft frame(s) ready. '
-                        'Stopped: ${value.stoppedReason}',
+              [
+                '${value.done} of ${value.total} draft frame(s) ready.',
+                if (value.failed > 0)
+                  '${value.failed} failed — see the scenes.',
+                if (value.stoppedReason != null)
+                  'Stopped: ${value.stoppedReason}',
+              ].join(' '),
             ),
           ),
         );
       case Err<BatchFrameOutcome>(:final failure):
         messenger.showSnackBar(SnackBar(content: Text(failure.message)));
     }
+  }
+
+  Future<void> _deleteAll(
+    BuildContext context,
+    WidgetRef ref,
+    List<Scene> scenes,
+  ) async {
+    final ok = await confirmAction(
+      context,
+      title: 'Delete all generated content?',
+      message:
+          'Removes every scene\'s draft/final frames and video clips. Your '
+          'scene plan, characters and locations are kept. Regenerating uses '
+          'credits.',
+      confirmLabel: 'Delete all',
+    );
+    if (!ok || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .clearAllGeneratedContent(scenes);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(switch (res) {
+          Ok<int>(:final value) =>
+            'Cleared generated content from $value scene(s).',
+          Err<int>(:final failure) => failure.message,
+        }),
+      ),
+    );
   }
 
   Future<void> _approveAll(
@@ -718,6 +754,28 @@ class _ScenesSection extends ConsumerWidget {
                   label: const Text('Approve all'),
                 ),
               ),
+            if (hasScenes &&
+                (scenesAsync.valueOrNull ?? const []).any(
+                  (s) =>
+                      s.hasDraftFrame ||
+                      s.hasFinalFrame ||
+                      s.hasClip16x9 ||
+                      s.hasClip9x16,
+                ))
+              Tooltip(
+                message: 'Delete every generated frame and clip',
+                child: OutlinedButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () => _deleteAll(
+                          context,
+                          ref,
+                          scenesAsync.valueOrNull ?? const [],
+                        ),
+                  icon: const Icon(Icons.delete_sweep_outlined),
+                  label: const Text('Delete all generated'),
+                ),
+              ),
             if (hasScenes)
               Tooltip(
                 message: 'Director Agent refines every scene + project memory',
@@ -775,6 +833,102 @@ class _ScenesSection extends ConsumerWidget {
           },
         ),
       ],
+    );
+  }
+}
+
+/// Progress / success / failure of this scene's frame generation.
+class _FrameRunBanner extends ConsumerWidget {
+  const _FrameRunBanner({required this.sceneId, required this.onRetry});
+
+  final String sceneId;
+  final void Function(String tier)? onRetry;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final run = ref.watch(frameRunsProvider.select((m) => m[sceneId]));
+    if (run == null) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final what = run.tier == 'final' ? 'final frame' : 'draft frame';
+
+    final (IconData? icon, Color color, String text) = switch (run.status) {
+      FrameRunStatus.queued => (
+        Icons.schedule,
+        scheme.onSurfaceVariant,
+        'Queued — $what',
+      ),
+      FrameRunStatus.running => (null, scheme.primary, 'Generating $what…'),
+      FrameRunStatus.done => (
+        Icons.check_circle,
+        Colors.green.shade700,
+        'The $what is ready',
+      ),
+      FrameRunStatus.failed => (
+        Icons.error_outline,
+        scheme.error,
+        'Failed: ${run.message ?? 'could not generate the $what'}',
+      ),
+    };
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: color.withValues(alpha: 0.4)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                if (icon != null)
+                  Icon(icon, size: 18, color: color)
+                else
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: color,
+                    ),
+                  ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    text,
+                    style: theme.textTheme.bodySmall?.copyWith(color: color),
+                  ),
+                ),
+                if (run.status == FrameRunStatus.failed && onRetry != null)
+                  TextButton(
+                    onPressed: () => onRetry!(run.tier),
+                    child: const Text('Retry'),
+                  ),
+                if (run.status == FrameRunStatus.done ||
+                    run.status == FrameRunStatus.failed)
+                  IconButton(
+                    tooltip: 'Dismiss',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.close, size: 16),
+                    onPressed: () {
+                      final next = {...ref.read(frameRunsProvider)}
+                        ..remove(sceneId);
+                      ref.read(frameRunsProvider.notifier).state = next;
+                    },
+                  ),
+              ],
+            ),
+            if (run.status == FrameRunStatus.running) ...[
+              const SizedBox(height: 6),
+              const LinearProgressIndicator(minHeight: 3),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
@@ -845,6 +999,32 @@ class _SceneTile extends ConsumerWidget {
                     icon: const Icon(Icons.download_rounded, size: 20),
                     onPressed: () => _downloadClips(context, ref),
                   ),
+                if (scene.hasDraftFrame ||
+                    scene.hasFinalFrame ||
+                    scene.hasClip16x9 ||
+                    scene.hasClip9x16)
+                  PopupMenuButton<String>(
+                    tooltip: 'Delete generated content',
+                    icon: const Icon(Icons.delete_outline, size: 20),
+                    enabled: !busy,
+                    onSelected: (v) => _delete(context, ref, v),
+                    itemBuilder: (_) => [
+                      if (scene.hasDraftFrame || scene.hasFinalFrame)
+                        const PopupMenuItem(
+                          value: 'frames',
+                          child: Text('Delete frames'),
+                        ),
+                      if (scene.hasClip16x9 || scene.hasClip9x16)
+                        const PopupMenuItem(
+                          value: 'clips',
+                          child: Text('Delete clips'),
+                        ),
+                      const PopupMenuItem(
+                        value: 'all',
+                        child: Text('Delete frames and clips'),
+                      ),
+                    ],
+                  ),
                 if (scene.sceneApproved)
                   Icon(
                     Icons.check_circle,
@@ -873,6 +1053,16 @@ class _SceneTile extends ConsumerWidget {
             ),
             const SizedBox(height: 6),
             _SceneLocationPicker(project: project, scene: scene),
+            SceneReferences(scene: scene, project: project),
+            SceneModelPicker(
+              scene: scene,
+              project: project,
+              previousScene: previousScene,
+            ),
+            _FrameRunBanner(
+              sceneId: scene.id,
+              onRetry: busy ? null : (tier) => _frame(context, ref, tier),
+            ),
             if (scene.visualPrompt.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(
@@ -884,19 +1074,17 @@ class _SceneTile extends ConsumerWidget {
             ],
             if (hasFrame) ...[
               const SizedBox(height: 10),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: Image.network(
-                    frameUrl,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => Container(
-                      color: theme.colorScheme.surfaceContainerHighest,
-                      alignment: Alignment.center,
-                      child: const Icon(Icons.broken_image_outlined),
-                    ),
-                  ),
+              MediaTile(
+                imageUrl: frameUrl,
+                aspectRatio: 16 / 9,
+                label: scene.finalFrameUrl?.isNotEmpty == true
+                    ? 'Final'
+                    : 'Draft',
+                onOpen: () => showImageViewer(
+                  context,
+                  url: frameUrl,
+                  title:
+                      'Scene ${scene.index} · ${scene.title.isEmpty ? 'Untitled' : scene.title}',
                 ),
               ),
             ],
@@ -923,6 +1111,11 @@ class _SceneTile extends ConsumerWidget {
                     label: const Text('Reprompt'),
                   ),
                 TextButton.icon(
+                  onPressed: busy ? null : () => _editScene(context, ref),
+                  icon: const Icon(Icons.tune, size: 18),
+                  label: const Text('Edit'),
+                ),
+                TextButton.icon(
                   onPressed: busy ? null : () => _directScene(context, ref),
                   icon: const Icon(Icons.movie_filter_outlined, size: 18),
                   label: const Text('Direct'),
@@ -943,6 +1136,37 @@ class _SceneTile extends ConsumerWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Future<void> _delete(BuildContext context, WidgetRef ref, String what) async {
+    final frames = what != 'clips';
+    final clips = what != 'frames';
+    final ok = await confirmAction(
+      context,
+      title: 'Delete generated content?',
+      message:
+          'Removes scene ${scene.index}\'s '
+          '${frames && clips
+              ? 'frames and clips'
+              : frames
+              ? 'frames'
+              : 'clips'}'
+          '. The scene plan is kept; regenerating uses credits.',
+      confirmLabel: 'Delete',
+    );
+    if (!ok || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .clearSceneContent(scene, frames: frames, clips: clips);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(switch (res) {
+          Ok<Scene>() => 'Deleted.',
+          Err<Scene>(:final failure) => failure.message,
+        }),
       ),
     );
   }
@@ -980,6 +1204,32 @@ class _SceneTile extends ConsumerWidget {
       case Err<Scene>(:final failure):
         messenger.showSnackBar(SnackBar(content: Text(failure.message)));
     }
+  }
+
+  Future<void> _editScene(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final edited = await showDialog<_SceneEdit>(
+      context: context,
+      builder: (_) => _SceneEditDialog(scene: scene, projectId: project.id),
+    );
+    if (edited == null) return;
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .editScene(
+          scene,
+          title: edited.title,
+          lyrics: edited.lyrics,
+          visualPrompt: edited.visualPrompt,
+          cameraMotion: edited.cameraMotion,
+        );
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(switch (res) {
+          Ok<Scene>() => 'Scene ${scene.index} updated.',
+          Err<Scene>(:final failure) => failure.message,
+        }),
+      ),
+    );
   }
 
   Future<void> _reprompt(BuildContext context, WidgetRef ref) async {
@@ -1156,7 +1406,6 @@ class _ClipControls extends StatelessWidget {
             keyframeUrl: keyframe,
             aspectRatio: 9 / 16,
             label: '9:16 clip ready',
-            compact: true,
           ),
         ],
       ],
@@ -1207,85 +1456,44 @@ class _ClipButton extends StatelessWidget {
   }
 }
 
-/// A rendered scene clip: an inline [InlineVideoPlayer] when the clip URL is
-/// playable (poster = the approved keyframe), else a static keyframe still with
-/// a ready badge (the clip exists but has no servable URL yet).
+/// A rendered scene clip as a small tile (poster = the keyframe); tap to play
+/// it full screen.
 class _ClipPreview extends StatelessWidget {
   const _ClipPreview({
     required this.clipUrl,
     required this.keyframeUrl,
     required this.aspectRatio,
     required this.label,
-    this.compact = false,
   });
 
   final String? clipUrl;
   final String? keyframeUrl;
   final double aspectRatio;
   final String label;
-  final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final Widget preview;
-    if (isPlayableVideoUrl(clipUrl)) {
-      preview = InlineVideoPlayer(
-        url: clipUrl!,
-        aspectRatio: aspectRatio,
-        posterUrl: keyframeUrl,
-      );
-    } else {
-      preview = ClipRRect(
-        borderRadius: BorderRadius.circular(8),
-        child: AspectRatio(
+    final playable = isPlayableVideoUrl(clipUrl);
+    return MediaTile(
+      imageUrl: keyframeUrl,
+      aspectRatio: aspectRatio,
+      isVideo: true,
+      label: playable ? label : '$label · not playable yet',
+      onOpen: () {
+        if (!playable) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('This clip has no playable URL yet.')),
+          );
+          return;
+        }
+        showVideoViewer(
+          context,
+          url: clipUrl!,
           aspectRatio: aspectRatio,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (keyframeUrl != null)
-                Image.network(
-                  keyframeUrl!,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => Container(
-                    color: theme.colorScheme.surfaceContainerHighest,
-                  ),
-                )
-              else
-                Container(color: theme.colorScheme.surfaceContainerHighest),
-              Container(color: Colors.black26),
-              Positioned(
-                left: 6,
-                bottom: 6,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black54,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    label,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    // Keep a 9:16 preview from dominating the card width.
-    return compact
-        ? Align(
-            alignment: Alignment.centerLeft,
-            child: SizedBox(width: 160, child: preview),
-          )
-        : preview;
+          title: label,
+        );
+      },
+    );
   }
 }
 
@@ -1315,6 +1523,117 @@ class _ApproveButton extends StatelessWidget {
       onPressed: enabled ? onPressed : null,
       icon: Icon(icon, size: 18),
       label: Text(label),
+    );
+  }
+}
+
+class _SceneEdit {
+  const _SceneEdit(
+    this.title,
+    this.lyrics,
+    this.visualPrompt,
+    this.cameraMotion,
+  );
+  final String title;
+  final String lyrics;
+  final String visualPrompt;
+  final String cameraMotion;
+}
+
+/// Edit a generated scene in place. Type `@` in the prompt or the spoken line
+/// to pick a character or place; unknown tags are rejected on save.
+class _SceneEditDialog extends ConsumerStatefulWidget {
+  const _SceneEditDialog({required this.scene, required this.projectId});
+
+  final Scene scene;
+  final String projectId;
+
+  @override
+  ConsumerState<_SceneEditDialog> createState() => _SceneEditDialogState();
+}
+
+class _SceneEditDialogState extends ConsumerState<_SceneEditDialog> {
+  late final _title = TextEditingController(text: widget.scene.title);
+  late final _lyrics = TextEditingController(text: widget.scene.lyrics);
+  late final _prompt = TextEditingController(text: widget.scene.visualPrompt);
+  late final _camera = TextEditingController(text: widget.scene.cameraMotion);
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _lyrics.dispose();
+    _prompt.dispose();
+    _camera.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Edit scene ${widget.scene.index}'),
+      content: SizedBox(
+        width: 520,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: _title,
+                decoration: const InputDecoration(labelText: 'Title'),
+              ),
+              const SizedBox(height: 12),
+              CharacterMention(
+                controller: _prompt,
+                projectId: widget.projectId,
+                child: TextField(
+                  controller: _prompt,
+                  minLines: 4,
+                  maxLines: 10,
+                  maxLength: 2000,
+                  decoration: const InputDecoration(
+                    labelText: 'Visual prompt',
+                    helperText: 'Type @ to attach a character or place',
+                    alignLabelWithHint: true,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              CharacterMention(
+                controller: _lyrics,
+                projectId: widget.projectId,
+                child: TextField(
+                  controller: _lyrics,
+                  minLines: 2,
+                  maxLines: 5,
+                  maxLength: 2000,
+                  decoration: const InputDecoration(
+                    labelText: 'Lyrics / spoken line',
+                    alignLabelWithHint: true,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _camera,
+                maxLength: 400,
+                decoration: const InputDecoration(labelText: 'Camera motion'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(
+            _SceneEdit(_title.text, _lyrics.text, _prompt.text, _camera.text),
+          ),
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }
@@ -1894,6 +2213,8 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
   late String _targetAge;
   late ProjectType _type;
   late FrameTarget _frames;
+  late String _imageModel;
+  late String _videoModel;
   late final TextEditingController _budget;
   bool _saving = false;
   String? _error;
@@ -1908,6 +2229,8 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
     _targetAge = p.targetAge;
     _type = p.projectType ?? ProjectType.rhyme;
     _frames = FrameTarget.fromDeliverables(p.deliverables);
+    _imageModel = p.deliverables.imageModel;
+    _videoModel = p.deliverables.videoModel;
     _budget = TextEditingController(
       text: p.creditBudget != null && p.creditBudget! > 0
           ? p.creditBudget!.toStringAsFixed(0)
@@ -1949,7 +2272,9 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
       visualStyle: _visualStyle,
       targetAge: _targetAge,
       projectType: _type,
-      deliverables: _frames.applyTo(widget.project.deliverables),
+      deliverables: _frames
+          .applyTo(widget.project.deliverables)
+          .copyWith(imageModel: _imageModel, videoModel: _videoModel),
       creditBudget: budget ?? 0,
       updatedAt: DateTime.now(),
     );
@@ -1967,6 +2292,37 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
           _error = failure.message;
         });
     }
+  }
+
+  Widget _projectModelDropdown({
+    required Key key,
+    required String label,
+    required String value,
+    required List<ModelOption> options,
+    required ValueChanged<String> onChanged,
+  }) {
+    // A stored id we no longer offer is shown as-is, never silently rewritten.
+    final known = options.any((o) => o.id == value);
+    return DropdownButtonFormField<String>(
+      key: key,
+      initialValue: value,
+      isExpanded: true,
+      decoration: InputDecoration(labelText: label),
+      items: [
+        if (!known) DropdownMenuItem(value: value, child: Text(value)),
+        for (final o in options)
+          DropdownMenuItem(
+            value: o.id,
+            child: Text(
+              '${o.label} · ${o.note}',
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ],
+      onChanged: (v) {
+        if (v != null) onChanged(v);
+      },
+    );
   }
 
   @override
@@ -2016,6 +2372,28 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
                 locked: _type.isShort,
                 value: _frames,
                 onChanged: (v) => setState(() => _frames = v),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Models for the whole project — each scene can still override '
+                'them.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              _projectModelDropdown(
+                key: const ValueKey('project-image-model'),
+                label: 'Image model (all scenes)',
+                value: _imageModel,
+                options: kImageModelOptions,
+                onChanged: (v) => setState(() => _imageModel = v),
+              ),
+              const SizedBox(height: 12),
+              _projectModelDropdown(
+                key: const ValueKey('project-video-model'),
+                label: 'Video model (all scenes)',
+                value: _videoModel,
+                options: kVideoModelOptions,
+                onChanged: (v) => setState(() => _videoModel = v),
               ),
               const SizedBox(height: 12),
               TextField(
