@@ -8,6 +8,7 @@ import os
 
 from .application.admin.manage_allowlist_use_case import ManageAllowlistUseCase
 from .application.assembly.assemble_video_use_case import AssembleVideoUseCase
+from .application.audio.draft_music_prompt_use_case import DraftMusicPromptUseCase
 from .application.audio.generate_background_music_use_case import (
     GenerateBackgroundMusicUseCase,
 )
@@ -271,6 +272,10 @@ class Container:
             self._budget,
             self._rate_limiter,
         )
+
+    def draft_music_prompt_use_case(self) -> DraftMusicPromptUseCase:
+        text_gen: TextGenerationPort = self._registry.resolve("text", "gemini")
+        return DraftMusicPromptUseCase(text_gen, self._ledger, self._budget, self._rate_limiter)
 
     def generate_background_music_use_case(self) -> GenerateBackgroundMusicUseCase:
         music: MusicGenerationPort = self._registry.resolve("music", "lyria")

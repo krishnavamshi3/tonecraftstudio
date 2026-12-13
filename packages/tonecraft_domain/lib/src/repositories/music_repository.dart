@@ -51,3 +51,29 @@ abstract interface class BackgroundMusicGenerationRepository {
     bool force = false,
   });
 }
+
+/// A music prompt an AI model wrote from the whole project.
+class WrittenMusicPrompt {
+  const WrittenMusicPrompt({
+    required this.prompt,
+    required this.creditsUsed,
+    this.modelUsed = '',
+  });
+
+  final String prompt;
+  final int creditsUsed;
+  final String modelUsed;
+}
+
+/// Port for the server-side AI music-prompt writer (`draft_music_prompt`). It reads
+/// every scene and voice-over and returns text only — nothing is generated or saved.
+abstract interface class MusicPromptWriterRepository {
+  Future<Result<WrittenMusicPrompt>> write({
+    required String projectId,
+    required String title,
+    required String concept,
+    required String visualStyle,
+    required String targetAge,
+    required List<MusicSceneBrief> scenes,
+  });
+}

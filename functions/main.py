@@ -22,6 +22,7 @@ from tonecraft.interface.admin_handler import handle_admin_allowlist
 from tonecraft.interface.assembly_handler import handle_assemble_video
 from tonecraft.interface.audio_handler import (
     handle_audio_probe,
+    handle_draft_music_prompt,
     handle_generate_background_music,
     handle_generate_scene_voiceover,
     handle_generate_song,
@@ -245,6 +246,21 @@ def generate_scene_voiceover(req: https_fn.Request) -> https_fn.Response:
         lambda body: handle_generate_scene_voiceover(
             build_container(), bearer_token(req.headers), body
         ),
+    )
+
+
+@https_fn.on_request(timeout_sec=90)
+def draft_music_prompt(req: https_fn.Request) -> https_fn.Response:
+    """POST draft_music_prompt — an AI-written music brief from the whole project
+    (docs/API_CONTRACT.md). Nothing is generated or saved.
+
+    Body: { projectId?, agentModel?, project: {title, concept, visualStyle, targetAge},
+    scenes: [{index, durationSec, title?, mood?, action?, voiceover?}] }.
+    """
+    return _run(
+        "draft_music_prompt",
+        req,
+        lambda body: handle_draft_music_prompt(build_container(), bearer_token(req.headers), body),
     )
 
 

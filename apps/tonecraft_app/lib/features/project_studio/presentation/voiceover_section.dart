@@ -608,6 +608,13 @@ class _MusicCardState extends ConsumerState<MusicCard> {
   String _synced = '';
   bool _seeded = false;
 
+  /// The card drafts a prompt for the creator once, when it opens empty, so they
+  /// only have to review and edit it.
+  bool _autoDrafted = false;
+
+  /// Shown when the AI draft failed and a basic one was used instead.
+  String? _note;
+
   @override
   void initState() {
     super.initState();
@@ -623,20 +630,86 @@ class _MusicCardState extends ConsumerState<MusicCard> {
 
   bool get _dirty => _ctl.text != _synced;
 
-  /// Fill the field from the stored prompt the first time it arrives, and follow
-  /// later changes only while the creator has no unsaved edit.
+  /// The stored prompt as of the last stream event we acted on.
+  String? _lastStored;
+
+  /// Fill the field from the stored prompt the first time it arrives, then follow
+  /// the stream only when the stored value actually CHANGES (and the creator has no
+  /// unsaved edit). Comparing against the last stream value — not against what we
+  /// just saved — matters: right after a save the stream still holds the old value
+  /// for a moment, and treating that as news would blank the field.
   void _follow(ProjectMusic? music) {
     final stored = music?.prompt ?? '';
     if (!_seeded) {
       _seeded = true;
+      _lastStored = stored;
       _synced = stored;
       _ctl.text = stored;
-    } else if (stored != _synced && !_dirty) {
-      _synced = stored;
-      _ctl.text = stored;
+    } else if (stored != _lastStored) {
+      _lastStored = stored;
+      if (!_dirty) {
+        _synced = stored;
+        _ctl.text = stored;
+      }
     }
   }
 
+  Map<String, SceneVoiceover> get _voiceovers =>
+      ref.read(voiceoversStreamProvider(widget.project.id)).valueOrNull ??
+      const {};
+
+  /// Have the AI write the prompt from every scene and the voice-overs.
+  ///
+  /// [auto] is the first-open draft: it never replaces anything the creator has
+  /// typed, saves what it writes (so reopening doesn't draft — and bill — again),
+  /// and falls back to the free rule-based draft if the AI is unavailable. A
+  /// deliberate rewrite asks before replacing text and just reports a failure.
+  Future<void> _writeWithAi({required bool auto}) async {
+    if (!auto && _ctl.text.trim().isNotEmpty) {
+      final ok = await confirmAction(
+        context,
+        title: 'Rewrite the prompt with AI?',
+        message:
+            'Replaces the current prompt with a new one written from your '
+            'scenes and voice-overs. It uses $kMusicDraftCredits credit.',
+        confirmLabel: 'Rewrite',
+        destructive: false,
+      );
+      if (!ok || !mounted) return;
+    }
+    final ctl = ref.read(projectStudioControllerProvider.notifier);
+    final res = await ctl.writeMusicPrompt(
+      project: widget.project,
+      scenes: widget.scenes,
+      voiceovers: _voiceovers,
+    );
+    if (!mounted) return;
+    switch (res) {
+      case Ok<WrittenMusicPrompt>(:final value):
+        if (auto && _ctl.text.trim().isNotEmpty) return; // they typed meanwhile
+        _ctl.text = value.prompt;
+        final saved = await ctl.saveMusicPrompt(widget.project, value.prompt);
+        if (!mounted) return;
+        setState(() {
+          _note = null;
+          if (saved is Ok<void>) _synced = value.prompt;
+        });
+      case Err<WrittenMusicPrompt>(:final failure):
+        if (auto) {
+          if (_ctl.text.trim().isEmpty) _draft();
+          setState(
+            () => _note =
+                'The AI draft was unavailable (${failure.message}) — here is a '
+                'basic one from your scenes. You can try "Write with AI" again.',
+          );
+        } else {
+          _toast(failure.message);
+        }
+    }
+  }
+
+  /// The free, rule-based draft from every scene's mood, the video's length and the
+  /// voice-overs. The fallback when the AI is unavailable.
   void _draft() {
     final p = widget.project;
     _ctl.text = draftMusicPrompt(
@@ -645,6 +718,7 @@ class _MusicCardState extends ConsumerState<MusicCard> {
       visualStyle: p.visualStyle,
       targetAge: p.targetAge,
       scenes: widget.scenes,
+      voiceovers: _voiceovers,
     );
   }
 
@@ -720,9 +794,30 @@ class _MusicCardState extends ConsumerState<MusicCard> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final music = ref.watch(musicStreamProvider(widget.project.id)).valueOrNull;
+    final musicAsync = ref.watch(musicStreamProvider(widget.project.id));
+    final music = musicAsync.valueOrNull;
+    final voiceoversAsync = ref.watch(
+      voiceoversStreamProvider(widget.project.id),
+    );
     _follow(music);
+    // Once the stored music and the voice-overs have loaded, an empty prompt is
+    // drafted automatically. (A stored prompt, or one being typed, is never touched.)
+    if (!_autoDrafted && musicAsync.hasValue && voiceoversAsync.hasValue) {
+      _autoDrafted = true;
+      if (_ctl.text.trim().isEmpty && widget.scenes.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _ctl.text.trim().isEmpty) _writeWithAi(auto: true);
+        });
+      }
+    }
+    final basis = musicDraftBasis(
+      widget.scenes,
+      voiceoversAsync.valueOrNull ?? const {},
+    );
     final run = ref.watch(musicRunsProvider)[widget.project.id];
+    final drafting = ref
+        .watch(musicDraftingProvider)
+        .contains(widget.project.id);
     final generating =
         run?.status == FrameRunStatus.running ||
         (music?.isGenerating() ?? false);
@@ -732,7 +827,7 @@ class _MusicCardState extends ConsumerState<MusicCard> {
     final text = canonicalMusicPrompt(_ctl.text);
     final tooLong = text.length > kMaxMusicPromptChars;
     final canGenerate =
-        !widget.busy && !generating && text.isNotEmpty && !tooLong;
+        !widget.busy && !generating && !drafting && text.isNotEmpty && !tooLong;
     final remake = hasAudio && !outdated && !_dirty;
 
     return Container(
@@ -759,11 +854,23 @@ class _MusicCardState extends ConsumerState<MusicCard> {
             'voice-over and dips while someone speaks.',
             style: theme.textTheme.bodySmall,
           ),
+          if (basis.scenes > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                key: const ValueKey('music-basis'),
+                'Drafted from your ${basis.scenes} scene'
+                '${basis.scenes == 1 ? '' : 's'}'
+                '${basis.voiceovers > 0 ? ' and ${basis.voiceovers} voice-over${basis.voiceovers == 1 ? '' : 's'}' : ''}'
+                ' (${basis.totalSec}s) — edit it freely.',
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
           const SizedBox(height: 8),
           TextField(
             key: const ValueKey('music-prompt'),
             controller: _ctl,
-            enabled: !widget.busy && !generating,
+            enabled: !widget.busy && !generating && !drafting,
             minLines: 2,
             maxLines: 6,
             decoration: InputDecoration(
@@ -778,6 +885,14 @@ class _MusicCardState extends ConsumerState<MusicCard> {
               helperText: '${text.length}/$kMaxMusicPromptChars',
             ),
           ),
+          if (drafting)
+            const _Banner(
+              text:
+                  'Writing the music prompt from your scenes and voice-overs…',
+              busy: true,
+            )
+          else if (_note != null)
+            _Banner(text: _note!),
           if (run?.status == FrameRunStatus.failed)
             _Banner(
               text: 'Failed: ${run!.message ?? 'Music generation failed.'}',
@@ -800,14 +915,21 @@ class _MusicCardState extends ConsumerState<MusicCard> {
             children: [
               TextButton.icon(
                 key: const ValueKey('music-draft'),
-                onPressed: widget.busy || generating ? null : _draft,
+                onPressed: widget.busy || generating || drafting
+                    ? null
+                    : () => _writeWithAi(auto: false),
                 icon: const Icon(Icons.auto_awesome_outlined, size: 18),
-                label: Text(text.isEmpty ? 'Draft a prompt' : 'Redraft'),
+                label: Text(
+                  '${text.isEmpty ? 'Write with AI' : 'Rewrite with AI'} · '
+                  '≈$kMusicDraftCredits credit',
+                ),
               ),
               if (_dirty)
                 TextButton(
                   key: const ValueKey('music-save'),
-                  onPressed: widget.busy || generating ? null : _save,
+                  onPressed: widget.busy || generating || drafting
+                      ? null
+                      : _save,
                   child: const Text('Save prompt'),
                 ),
               FilledButton.tonalIcon(

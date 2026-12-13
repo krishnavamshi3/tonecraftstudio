@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..application.audio.draft_music_prompt_use_case import (
+    DraftMusicPromptRequest,
+    SceneBrief,
+)
 from ..application.audio.generate_background_music_use_case import BackgroundMusicRequest
 from ..application.audio.generate_scene_voiceover_use_case import SceneVoiceoverRequest
 from ..application.audio.generate_song_use_case import GenerateSongRequest
@@ -134,6 +138,50 @@ def handle_generate_background_music(
     if isinstance(result, Err):
         return error_response(result.failure)
     return 200, result.value.to_contract()
+
+
+def handle_draft_music_prompt(
+    container: Container, bearer: str | None, body: dict[str, Any]
+) -> tuple[int, dict[str, object]]:
+    auth = container.authorize_use_case().authorize(bearer)
+    if isinstance(auth, Err):
+        return error_response(auth.failure)
+    user = auth.value
+
+    project_raw = body.get("project")
+    project: dict[str, Any] = project_raw if isinstance(project_raw, dict) else {}
+    scenes_raw = body.get("scenes")
+    scenes = (
+        [_scene_brief(s) for s in scenes_raw if isinstance(s, dict)]
+        if isinstance(scenes_raw, list)
+        else []
+    )
+    request = DraftMusicPromptRequest(
+        title=str(project.get("title") or ""),
+        concept=str(project.get("concept") or ""),
+        visual_style=str(project.get("visualStyle") or ""),
+        target_age=str(project.get("targetAge") or ""),
+        scenes=scenes,
+        agent_model=_opt_str(body.get("agentModel")),
+        project_id=_opt_str(body.get("projectId")),
+    )
+    result = container.draft_music_prompt_use_case().execute(request, user)
+    if isinstance(result, Err):
+        return error_response(result.failure)
+    return 200, result.value.to_contract()
+
+
+def _scene_brief(raw: dict[str, Any]) -> SceneBrief:
+    index = raw.get("index")
+    duration = raw.get("durationSec")
+    return SceneBrief(
+        index=int(index) if isinstance(index, int | float) else 0,
+        duration_sec=int(duration) if isinstance(duration, int | float) else 8,
+        title=str(raw.get("title") or ""),
+        mood=str(raw.get("mood") or ""),
+        action=str(raw.get("action") or ""),
+        voiceover=str(raw.get("voiceover") or ""),
+    )
 
 
 def _opt_str(value: Any) -> str | None:
