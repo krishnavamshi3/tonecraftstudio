@@ -153,8 +153,11 @@ class CastSection extends ConsumerWidget {
       ),
     );
     if (!context.mounted) return;
-    if (choice == 'new') await _create(context, ref);
-    if (choice == 'global') await _add(context, ref, available);
+    if (choice == 'new') {
+      await _create(context, ref);
+    } else if (choice == 'global') {
+      await _add(context, ref, available);
+    }
   }
 
   @override
