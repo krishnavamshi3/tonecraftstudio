@@ -7,6 +7,8 @@ import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
 import '../../auth/presentation/auth_providers.dart';
+import '../../character_vault/presentation/character_providers.dart'
+    show characterGenerationRepositoryProvider, charactersStreamProvider;
 import '../../character_vault/data/firebase_character_image_uploader.dart';
 import '../../../design_system/asset_editor/asset_editor_view.dart'
     show kAssetInfoMaxLength;
@@ -156,6 +158,45 @@ class LocationController extends AutoDisposeAsyncNotifier<void> {
         createdAt: now,
         updatedAt: now,
       ),
+    );
+  }
+
+  /// Create a project place from an AI suggestion. With [generate] the AI also
+  /// paints its reference image (uses image credits); otherwise only the
+  /// written description is saved and art can be added later.
+  Future<Result<Location>> createSuggested({
+    required String name,
+    required String description,
+    required String projectId,
+    bool generate = false,
+  }) async {
+    final characters =
+        ref.read(charactersStreamProvider).valueOrNull ?? const [];
+    final locations = ref.read(locationsStreamProvider).valueOrNull ?? const [];
+    var images = <String>[];
+    if (generate) {
+      final gen = await ref
+          .read(characterGenerationRepositoryProvider)
+          .generate(
+            name: name,
+            prompt: description.isEmpty ? name : description,
+            projectId: projectId,
+            kind: 'location',
+          );
+      switch (gen) {
+        case Ok<GeneratedCharacter>(:final value):
+          images = [value.referenceImageUrl];
+        case Err<GeneratedCharacter>(:final failure):
+          return Result.err(failure);
+      }
+    }
+    return save(
+      name: name,
+      description: description.isEmpty ? name : description,
+      referenceImages: images,
+      projectId: projectId,
+      characters: characters,
+      locations: locations,
     );
   }
 

@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
+import '../../character_vault/presentation/character_mention.dart';
 import '../../character_vault/presentation/character_providers.dart';
+import '../../location_vault/presentation/location_providers.dart';
 import 'concept_template.dart';
 import 'project_options.dart';
 
@@ -15,14 +17,21 @@ class ConceptFormController extends ChangeNotifier {
     _legacy = data.unlabeled;
     tags = [...data.tags];
     newCharacters.text = data.newCharacters;
+    placeTags = [...data.placeTags];
+    newPlaces.text = data.newPlaces;
     for (final e in data.fields.entries) {
       field(e.key).text = e.value;
     }
     newCharacters.addListener(notifyListeners);
+    newPlaces.addListener(notifyListeners);
   }
 
   final _fields = <String, TextEditingController>{};
   final newCharacters = TextEditingController();
+  final newPlaces = TextEditingController();
+
+  /// '@Tags' of existing places picked for this project.
+  List<String> placeTags = [];
 
   /// '@Tags' of existing characters picked for this project.
   List<String> tags = [];
@@ -54,6 +63,20 @@ class ConceptFormController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void addPlaces(Iterable<Location> chosen) {
+    for (final l in chosen) {
+      if (l.tag.isNotEmpty && !placeTags.contains(l.tag)) {
+        placeTags = [...placeTags, l.tag];
+      }
+    }
+    notifyListeners();
+  }
+
+  void removePlace(String tag) {
+    placeTags = placeTags.where((t) => t != tag).toList();
+    notifyListeners();
+  }
+
   void removeTag(String tag) {
     tags = tags.where((t) => t != tag).toList();
     idsByTag.remove(tag);
@@ -71,6 +94,8 @@ class ConceptFormController extends ChangeNotifier {
       fields: fields,
       tags: tags,
       newCharacters: newCharacters.text,
+      placeTags: placeTags,
+      newPlaces: newPlaces.text,
     );
   }
 
@@ -92,6 +117,7 @@ class ConceptFormController extends ChangeNotifier {
       c.dispose();
     }
     newCharacters.dispose();
+    newPlaces.dispose();
     super.dispose();
   }
 }
@@ -129,6 +155,33 @@ class _ConceptFormState extends ConsumerState<ConceptForm> {
     if (chosen != null) widget.controller.addCharacters(chosen);
   }
 
+  Future<void> _pickPlaces() async {
+    final all = ref.read(locationsStreamProvider).valueOrNull ?? const [];
+    final chosen = await showLocationPickerDialog(
+      context,
+      locations: [
+        for (final l in all)
+          if (l.isGlobal) l,
+      ],
+      selectedTags: widget.controller.placeTags,
+    );
+    if (chosen != null) widget.controller.addPlaces(chosen);
+  }
+
+  /// Typing '@' in the new-places box opens the place picker.
+  void _onNewPlacesChanged(String value) {
+    final c = widget.controller.newPlaces;
+    final sel = c.selection;
+    final at = sel.isValid ? sel.baseOffset : value.length;
+    if (at > 0 && at <= value.length && value[at - 1] == '@') {
+      c.value = TextEditingValue(
+        text: value.replaceRange(at - 1, at, ''),
+        selection: TextSelection.collapsed(offset: at - 1),
+      );
+      _pickPlaces();
+    }
+  }
+
   /// Typing '@' opens the picker instead of leaving a raw '@' in the text.
   void _onNewCharactersChanged(String value) {
     final c = widget.controller.newCharacters;
@@ -149,6 +202,7 @@ class _ConceptFormState extends ConsumerState<ConceptForm> {
     final ctl = widget.controller;
     // Keep the vault stream alive so the @ picker already has the characters.
     ref.watch(charactersStreamProvider);
+    ref.watch(locationsStreamProvider);
     return ListenableBuilder(
       listenable: ctl,
       builder: (context, _) {
@@ -187,20 +241,61 @@ class _ConceptFormState extends ConsumerState<ConceptForm> {
                     'e.g. Pip, Bella the owl — type @ to pick existing ones',
               ),
             ),
+            const SizedBox(height: 16),
+            Text('Places you have in mind', style: theme.textTheme.titleSmall),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                for (final t in ctl.placeTags)
+                  InputChip(
+                    avatar: const Icon(Icons.place_outlined, size: 16),
+                    label: Text(t),
+                    onDeleted: () => ctl.removePlace(t),
+                  ),
+                ActionChip(
+                  avatar: const Icon(Icons.add_location_alt_outlined, size: 16),
+                  label: const Text('Add place'),
+                  onPressed: _pickPlaces,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: ctl.newPlaces,
+              onChanged: _onNewPlacesChanged,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                labelText: 'New places (comma separated)',
+                hintText:
+                    'e.g. Mimi\'s kitchen, the moonlit garden — type @ to pick '
+                    'existing ones',
+              ),
+            ),
             for (final spec in conceptSpecsFor(widget.type)) ...[
               const SizedBox(height: 12),
-              TextField(
+              CharacterMention(
                 controller: ctl.field(spec.key),
-                minLines: spec.minLines,
-                maxLines: 8,
-                keyboardType: TextInputType.multiline,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: InputDecoration(
-                  labelText: spec.label,
-                  hintText: spec.hint,
-                  alignLabelWithHint: true,
+                child: TextField(
+                  controller: ctl.field(spec.key),
+                  minLines: spec.minLines,
+                  maxLines: 8,
+                  keyboardType: TextInputType.multiline,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: InputDecoration(
+                    labelText: spec.label,
+                    hintText: spec.hint,
+                    alignLabelWithHint: true,
+                  ),
                 ),
               ),
+              if (spec.targetWords != null)
+                _TargetWordsCounter(
+                  controller: ctl.field(spec.key),
+                  target: spec.targetWords!,
+                ),
             ],
             Align(
               alignment: Alignment.centerRight,
@@ -223,39 +318,152 @@ class _ConceptFormState extends ConsumerState<ConceptForm> {
   }
 }
 
+/// One row in a picker dialog.
+class _PickItem {
+  const _PickItem({
+    required this.id,
+    required this.name,
+    required this.tag,
+    required this.group,
+    this.imageUrl,
+  });
+
+  final String id;
+  final String name;
+  final String tag;
+
+  /// Section header shown above the row ('' for none).
+  final String group;
+  final String? imageUrl;
+}
+
+_PickItem _charItem(Character c) => _PickItem(
+  id: c.id,
+  name: c.name,
+  tag: c.handle,
+  group: 'Characters',
+  imageUrl: c.mainImage?.url,
+);
+
+_PickItem _placeItem(Location l) => _PickItem(
+  id: l.id,
+  name: l.name,
+  tag: l.tag,
+  group: 'Places',
+  imageUrl: l.referenceImages.isEmpty ? null : l.referenceImages.first,
+);
+
 /// Multi-select picker over [characters] (already tagged ones start checked).
 /// Returns the characters ticked, or null when cancelled.
 Future<List<Character>?> showCharacterPickerDialog(
   BuildContext context, {
   required List<Character> characters,
   List<String> selectedTags = const [],
+}) async {
+  final ids = await _showPicker(
+    context,
+    title: 'Choose characters',
+    emptyText:
+        'No global characters yet — type new names in the box instead, or '
+        'create characters first.',
+    items: [for (final c in characters) _charItem(c)],
+    selectedTags: selectedTags,
+  );
+  if (ids == null) return null;
+  return [
+    for (final c in characters)
+      if (ids.contains(c.id)) c,
+  ];
+}
+
+/// Multi-select picker over [locations]; returns the places ticked.
+Future<List<Location>?> showLocationPickerDialog(
+  BuildContext context, {
+  required List<Location> locations,
+  List<String> selectedTags = const [],
+}) async {
+  final ids = await _showPicker(
+    context,
+    title: 'Choose places',
+    emptyText:
+        'No global places yet — type new names in the box instead, or create '
+        'places first.',
+    items: [for (final l in locations) _placeItem(l)],
+    selectedTags: selectedTags,
+  );
+  if (ids == null) return null;
+  return [
+    for (final l in locations)
+      if (ids.contains(l.id)) l,
+  ];
+}
+
+/// `@` mention picker: characters AND places in one list. Returns the chosen
+/// '@Tags' in list order, or null when cancelled.
+Future<List<String>?> showMentionPickerDialog(
+  BuildContext context, {
+  required List<Character> characters,
+  List<Location> locations = const [],
+}) async {
+  final items = [
+    for (final c in characters) _charItem(c),
+    for (final l in locations) _placeItem(l),
+  ];
+  final ids = await _showPicker(
+    context,
+    title: locations.isEmpty
+        ? 'Choose characters'
+        : 'Mention a character or place',
+    emptyText: 'No characters or places yet — create some first.',
+    items: items,
+    selectedTags: const [],
+  );
+  if (ids == null) return null;
+  return [
+    for (final i in items)
+      if (ids.contains(i.id) && i.tag.isNotEmpty) i.tag,
+  ];
+}
+
+Future<Set<String>?> _showPicker(
+  BuildContext context, {
+  required String title,
+  required String emptyText,
+  required List<_PickItem> items,
+  required List<String> selectedTags,
 }) {
-  return showDialog<List<Character>>(
+  return showDialog<Set<String>>(
     context: context,
-    builder: (_) => _CharacterPickerDialog(
-      characters: characters,
+    builder: (_) => _PickerDialog(
+      title: title,
+      emptyText: emptyText,
+      items: items,
       selectedTags: selectedTags,
     ),
   );
 }
 
-class _CharacterPickerDialog extends StatefulWidget {
-  const _CharacterPickerDialog({
-    required this.characters,
+class _PickerDialog extends StatefulWidget {
+  const _PickerDialog({
+    required this.title,
+    required this.emptyText,
+    required this.items,
     required this.selectedTags,
   });
 
-  final List<Character> characters;
+  final String title;
+  final String emptyText;
+  final List<_PickItem> items;
   final List<String> selectedTags;
 
   @override
-  State<_CharacterPickerDialog> createState() => _CharacterPickerDialogState();
+  State<_PickerDialog> createState() => _PickerDialogState();
 }
 
-class _CharacterPickerDialogState extends State<_CharacterPickerDialog> {
+class _PickerDialogState extends State<_PickerDialog> {
   late final Set<String> _picked = {
-    for (final c in widget.characters)
-      if (widget.selectedTags.contains(c.handle)) c.id,
+    for (final i in widget.items)
+      if (widget.selectedTags.contains(i.tag)) i.id,
   };
   String _query = '';
 
@@ -263,25 +471,21 @@ class _CharacterPickerDialogState extends State<_CharacterPickerDialog> {
   Widget build(BuildContext context) {
     final q = _query.trim().toLowerCase();
     final shown = [
-      for (final c in widget.characters)
+      for (final i in widget.items)
         if (q.isEmpty ||
-            c.name.toLowerCase().contains(q) ||
-            c.handle.toLowerCase().contains(q))
-          c,
+            i.name.toLowerCase().contains(q) ||
+            i.tag.toLowerCase().contains(q))
+          i,
     ];
+    final multiGroup = {for (final i in widget.items) i.group}.length > 1;
+    String? lastGroup;
     return AlertDialog(
-      title: const Text('Choose characters'),
+      title: Text(widget.title),
       content: SizedBox(
         width: 420,
-        height: 360,
-        child: widget.characters.isEmpty
-            ? const Center(
-                child: Text(
-                  'No global characters yet — type new names in the box '
-                  'instead, or create characters first.',
-                  textAlign: TextAlign.center,
-                ),
-              )
+        height: (MediaQuery.sizeOf(context).height * 0.6).clamp(320.0, 560.0),
+        child: widget.items.isEmpty
+            ? Center(child: Text(widget.emptyText, textAlign: TextAlign.center))
             : Column(
                 children: [
                   TextField(
@@ -289,35 +493,44 @@ class _CharacterPickerDialogState extends State<_CharacterPickerDialog> {
                     onChanged: (v) => setState(() => _query = v),
                     decoration: const InputDecoration(
                       prefixIcon: Icon(Icons.search),
-                      hintText: 'Search characters',
+                      hintText: 'Search',
                     ),
                   ),
                   Expanded(
                     child: ListView(
                       children: [
-                        for (final c in shown)
+                        for (final i in shown) ...[
+                          if (multiGroup && i.group != lastGroup)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                              child: Text(
+                                lastGroup = i.group,
+                                style: Theme.of(context).textTheme.labelLarge,
+                              ),
+                            ),
                           CheckboxListTile(
-                            value: _picked.contains(c.id),
+                            value: _picked.contains(i.id),
                             onChanged: (v) => setState(
                               () => v == true
-                                  ? _picked.add(c.id)
-                                  : _picked.remove(c.id),
+                                  ? _picked.add(i.id)
+                                  : _picked.remove(i.id),
                             ),
                             secondary: CircleAvatar(
-                              backgroundImage: c.mainImage == null
+                              backgroundImage: i.imageUrl == null
                                   ? null
-                                  : NetworkImage(c.mainImage!.url),
-                              child: c.mainImage == null
+                                  : NetworkImage(i.imageUrl!),
+                              child: i.imageUrl == null
                                   ? Text(
-                                      c.name.isEmpty
+                                      i.name.isEmpty
                                           ? '?'
-                                          : c.name[0].toUpperCase(),
+                                          : i.name[0].toUpperCase(),
                                     )
                                   : null,
                             ),
-                            title: Text(c.name),
-                            subtitle: Text(c.handle),
+                            title: Text(i.name),
+                            subtitle: Text(i.tag),
                           ),
+                        ],
                       ],
                     ),
                   ),
@@ -330,13 +543,51 @@ class _CharacterPickerDialogState extends State<_CharacterPickerDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () => Navigator.of(context).pop([
-            for (final c in widget.characters)
-              if (_picked.contains(c.id)) c,
-          ]),
+          onPressed: () => Navigator.of(context).pop(_picked),
           child: const Text('Add'),
         ),
       ],
+    );
+  }
+}
+
+/// "N / about 200 words": a gentle length guide under a free-text answer. It
+/// never blocks saving; it only turns to a warning colour when far past target.
+class _TargetWordsCounter extends StatelessWidget {
+  const _TargetWordsCounter({required this.controller, required this.target});
+
+  final TextEditingController controller;
+  final int target;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final n = controller.text
+            .trim()
+            .split(RegExp(r'\s+'))
+            .where((w) => w.isNotEmpty)
+            .length;
+        final over = n > target * 1.5;
+        return Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 4, right: 4),
+            child: Text(
+              n == 0
+                  ? 'Aim for about $target words'
+                  : over
+                  ? '$n words — a bit long, about $target works best'
+                  : '$n / about $target words',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: over ? theme.colorScheme.error : null,
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

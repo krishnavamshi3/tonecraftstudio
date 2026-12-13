@@ -6,6 +6,7 @@ import json
 
 from tonecraft.application.cast.suggest_cast_use_case import (
     CandidateCharacter,
+    KnownPlace,
     SuggestCastRequest,
     SuggestCastUseCase,
     build_cast_prompt,
@@ -58,7 +59,7 @@ def test_prompt_handles_no_candidates():
 def test_parse_valid_reply():
     parsed = parse_cast_suggestion(_reply(), [LUNA, MILO])
     assert parsed is not None
-    matches, ideas = parsed
+    matches, ideas, _ = parsed
     assert [(m.character_id, m.role) for m in matches] == [("char_luna", "Lead Character")]
     assert [(i.name, i.role) for i in ideas] == [("Pip", "Sidekick")]
 
@@ -75,13 +76,13 @@ def test_parse_drops_unknown_and_duplicate_ids():
             {"characterId": "char_luna", "role": "Sidekick", "reason": "dup"},
         ]
     )
-    matches, _ = parse_cast_suggestion(reply, [LUNA, MILO]) or ([], [])
+    matches, _, _ = parse_cast_suggestion(reply, [LUNA, MILO]) or ([], [], [])
     assert [m.character_id for m in matches] == ["char_luna"]
 
 
 def test_parse_unknown_role_falls_back_to_costar():
     reply = _reply(matches=[{"characterId": "char_luna", "role": "Villain", "reason": ""}])
-    matches, _ = parse_cast_suggestion(reply, [LUNA]) or ([], [])
+    matches, _, _ = parse_cast_suggestion(reply, [LUNA]) or ([], [], [])
     assert matches[0].role == "Co-Star"
 
 
@@ -92,7 +93,7 @@ def test_parse_drops_new_character_that_duplicates_an_existing_name():
             {"name": " ", "role": "x", "description": ""},
         ]
     )
-    _, ideas = parse_cast_suggestion(reply, [LUNA]) or ([], [])
+    _, ideas, _ = parse_cast_suggestion(reply, [LUNA]) or ([], [], [])
     assert ideas == []
 
 
@@ -132,3 +133,111 @@ def test_provider_failure_and_garbage_reply_are_provider_failures_without_billin
         result = use_case.execute(_req(), USER)
         assert isinstance(result, Err) and isinstance(result.failure, ProviderFailure)
         assert ledger.entries == []
+
+
+def test_prompt_includes_script_existing_cast_and_asks_for_props():
+    prompt = build_cast_prompt(
+        _req(script_text="[Scene 1] Luna carries the red toy in a basket", cast_names=["Milo"])
+    )
+    assert "SCRIPT / LYRICS SO FAR" in prompt
+    assert "red toy in a basket" in prompt
+    assert "ALREADY IN THE CAST" in prompt and "Milo" in prompt
+    assert '"props"' in prompt and "baskets" in prompt
+
+
+def test_parse_keeps_props_without_a_role_and_drops_cast_duplicates():
+    reply = _reply(
+        newCharacters=[
+            {
+                "name": "Red toy",
+                "kind": "prop",
+                "role": "Sidekick",
+                "description": "A red wooden car.",
+            },
+            {"name": "Basket", "kind": "PROP", "description": "Wicker."},
+            {"name": "Pip", "kind": "character", "role": "Sidekick", "description": "Firefly."},
+            {"name": "Milo", "kind": "character", "role": "Co-Star", "description": "dup of cast"},
+        ]
+    )
+    _, ideas, _ = parse_cast_suggestion(reply, [LUNA], ["Milo"]) or ([], [], [])
+    assert [(i.name, i.kind, i.role) for i in ideas] == [
+        ("Red toy", "prop", ""),
+        ("Basket", "prop", ""),
+        ("Pip", "character", "Sidekick"),
+    ]
+
+
+def test_script_alone_is_enough_and_contract_carries_kind():
+    use_case, _, _ = _build(
+        text=_reply(newCharacters=[{"name": "Basket", "kind": "prop", "description": "Wicker"}])
+    )
+    result = use_case.execute(_req(concept="", script_text="Type: lyric\nLuna hugs a basket"), USER)
+    assert isinstance(result, Ok)
+    idea = result.value.to_contract()["newCharacters"][0]  # type: ignore[index]
+    assert idea["kind"] == "prop" and idea["role"] == ""
+
+
+def test_prompt_lists_existing_places_and_asks_for_new_ones():
+    prompt = build_cast_prompt(
+        _req(places=[KnownPlace(name="Kitchen", tag="@Kitchen", description="Yellow walls")])
+    )
+    assert (
+        "EXISTING PLACES (already" in prompt and "@Kitchen" in prompt and "Yellow walls" in prompt
+    )
+    assert '"newPlaces"' in prompt
+    assert "EXISTING PLACES (already" not in build_cast_prompt(_req())
+
+
+def test_parse_new_places_drops_known_places_and_duplicates():
+    reply = _reply(
+        newPlaces=[
+            {"name": "Kitchen", "description": "already have it"},
+            {"name": "garden", "description": "Green lawn"},
+            {"name": "Garden", "description": "dup"},
+            {"name": "  ", "description": "nameless"},
+            {"name": "Treehouse", "description": "Wooden"},
+        ]
+    )
+    known = [KnownPlace(name="Kitchen", tag="@Kitchen"), KnownPlace(name="Shed", tag="@Garden")]
+    parsed = parse_cast_suggestion(reply, [LUNA], None, known)
+    assert parsed is not None
+    # '@Garden' is the Shed's tag, so a place called Garden would clash with it.
+    assert [p.name for p in parsed[2]] == ["Treehouse"]
+
+
+def test_contract_carries_new_places():
+    use_case, _, _ = _build(
+        text=_reply(newPlaces=[{"name": "Garden", "description": "Green lawn"}])
+    )
+    result = use_case.execute(_req(), USER)
+    assert isinstance(result, Ok)
+    assert result.value.to_contract()["newPlaces"] == [  # type: ignore[index]
+        {"name": "Garden", "description": "Green lawn"}
+    ]
+
+
+def test_prompt_makes_props_a_separate_required_list():
+    prompt = build_cast_prompt(_req(concept="Luna has a red toy and a blue toy"))
+    assert '"props": [' in prompt
+    assert "EVERY physical object" in prompt
+    assert "ONE prop per distinct item" in prompt
+
+
+def test_parse_reads_the_props_list_as_roleless_props_and_dedupes():
+    reply = _reply(
+        newCharacters=[{"name": "Pip", "role": "Sidekick", "description": "Firefly"}],
+        props=[
+            {"name": "Red toy", "description": "Red wooden car"},
+            {"name": "Blue toy", "description": "Blue ball"},
+            {"name": "red toy", "description": "dup"},
+            {"name": "Milo", "description": "already cast"},
+            {"name": "  "},
+        ],
+    )
+    parsed = parse_cast_suggestion(reply, [LUNA], ["Milo"])
+    assert parsed is not None
+    assert [(i.name, i.kind, i.role) for i in parsed[1]] == [
+        ("Pip", "character", "Sidekick"),
+        ("Red toy", "prop", ""),
+        ("Blue toy", "prop", ""),
+    ]

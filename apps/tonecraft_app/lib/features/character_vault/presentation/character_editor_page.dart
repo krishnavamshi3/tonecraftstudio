@@ -63,6 +63,9 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
   String? _projectId;
   String? _imageUrl;
   final _history = <AssetVersion>[];
+
+  /// Uploaded images the AI should resemble when generating (not saved).
+  final _refs = <String>[];
   var _model = ImageModelChoice.flashLite;
   var _aiGenerated = false;
   var _busy = false;
@@ -140,6 +143,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
           projectId: _projectId,
           baseImageUrl: editing ? _imageUrl : null,
           editInstruction: editing ? change : null,
+          referenceImageUrls: List.of(_refs),
         );
     if (!mounted) return;
     setState(() {
@@ -160,6 +164,41 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
         );
         _change.clear();
       });
+    });
+  }
+
+  /// Upload an image as generation guidance (kept out of the saved images).
+  Future<void> _addReference() async {
+    final uid = ref.read(authStateProvider).valueOrNull?.uid;
+    if (uid == null || _refs.length >= AssetEditorView.maxReferences) return;
+    final picked = await pickCharacterImage(context, CharacterImageView.main);
+    if (picked == null || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final prepared = await ref
+        .read(characterImagePreparerProvider)
+        .prepare(picked.bytes, CharacterImageView.main);
+    final up = switch (prepared) {
+      Ok<PreparedCharacterImage>(:final value) =>
+        await ref
+            .read(characterImageUploaderProvider)
+            .upload(
+              bytes: value.bytes,
+              ownerId: uid,
+              characterId: _id,
+              view: CharacterImageView.main,
+              contentType: value.contentType,
+            ),
+      Err<PreparedCharacterImage>(:final failure) => Result<String>.err(
+        failure,
+      ),
+    };
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      up.fold((f) => _error = f.message, _refs.add);
     });
   }
 
@@ -320,6 +359,9 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
         onModelChanged: (m) => setState(() => _model = m),
         onGenerate: _generate,
         onUpload: _upload,
+        referenceUrls: _refs,
+        onAddReference: _addReference,
+        onRemoveReference: (u) => setState(() => _refs.remove(u)),
         onSelectVersion: (v) => setState(() => _imageUrl = v.url),
         projectId: _projectId,
         projects: [for (final p in projects) ScopeProject(p.id, p.title)],

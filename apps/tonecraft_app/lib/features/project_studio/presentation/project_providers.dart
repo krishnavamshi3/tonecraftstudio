@@ -409,8 +409,11 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
   Future<Result<CastSuggestion>> suggestCast({
     required Project project,
     required List<Character> candidates,
+    List<String> castNames = const [],
+    List<Location> places = const [],
   }) {
-    if (project.concept.trim().isEmpty) {
+    final hasScript = project.scriptText?.trim().isNotEmpty ?? false;
+    if (project.concept.trim().isEmpty && !hasScript) {
       return Future.value(
         const Result.err(
           ValidationFailure('Add a concept to the project first.'),
@@ -424,6 +427,9 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         visualStyle: project.visualStyle,
         targetAge: project.targetAge,
         projectId: project.id,
+        scriptText: project.scriptText,
+        existingCast: castNames,
+        places: places,
         candidates: [
           for (final c in candidates)
             CastCandidate(
@@ -578,8 +584,14 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         projectId: project.id,
         ownerId: uid,
         scenes: report.scenes,
+        // Scripts may name a character by display name or by '@Tag' (the
+        // validator reports the bare tag, e.g. 'MimiKitchen'): accept both.
         characterIdsByName: {
-          for (final c in cast) c.name.trim().toLowerCase(): c.id,
+          for (final c in cast) ...{
+            c.name.trim().toLowerCase(): c.id,
+            if (c.handle.isNotEmpty)
+              c.handle.replaceFirst('@', '').toLowerCase(): c.id,
+          },
         },
       );
       final saved = await _scenes.replaceScenes(project.id, uid, scenes);

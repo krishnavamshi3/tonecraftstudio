@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 # Mirrors the client's `CastRole` wire strings.
 CAST_ROLES: tuple[str, ...] = (
@@ -32,6 +32,16 @@ class NewCharacterIdea:
     name: str
     role: str
     description: str
+    # 'character' or 'prop' (a recurring object that must look identical in every scene).
+    kind: str = "character"
+
+
+@dataclass(frozen=True)
+class NewPlaceIdea:
+    """A recurring setting (kitchen, garden) the story needs that the library lacks."""
+
+    name: str
+    description: str
 
 
 @dataclass(frozen=True)
@@ -40,6 +50,7 @@ class CastSuggestionResult:
     new_characters: list[NewCharacterIdea]
     model_used: str
     credits_used: int
+    new_places: list[NewPlaceIdea] = field(default_factory=list)
 
     def to_contract(self) -> dict[str, object]:
         return {
@@ -48,9 +59,15 @@ class CastSuggestionResult:
                 for m in self.matches
             ],
             "newCharacters": [
-                {"name": n.name, "role": n.role, "description": n.description}
+                {
+                    "name": n.name,
+                    "role": n.role,
+                    "description": n.description,
+                    "kind": n.kind,
+                }
                 for n in self.new_characters
             ],
+            "newPlaces": [{"name": p.name, "description": p.description} for p in self.new_places],
             "modelUsed": self.model_used,
             "creditsUsed": self.credits_used,
         }

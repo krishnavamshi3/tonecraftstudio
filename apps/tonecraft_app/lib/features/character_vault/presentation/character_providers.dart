@@ -136,6 +136,9 @@ class CharacterVaultController extends AutoDisposeAsyncNotifier<void> {
     String? imageModel,
     String? imageSize,
     String? projectId,
+
+    /// 'character' (default) or 'prop' (a recurring object, e.g. a red toy).
+    String kind = 'character',
   }) async {
     final uid = ref.read(authStateProvider).valueOrNull?.uid;
     if (uid == null) {
@@ -148,6 +151,7 @@ class CharacterVaultController extends AutoDisposeAsyncNotifier<void> {
         imageModel: imageModel,
         imageSize: imageSize,
         projectId: projectId,
+        kind: kind,
       );
       return gen.flatMapFuture((draft) {
         final now = DateTime.now();

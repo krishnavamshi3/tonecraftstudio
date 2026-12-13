@@ -7,6 +7,7 @@ import 'package:tonecraft_domain/tonecraft_domain.dart';
 import '../../../design_system/confirm_dialog.dart';
 import '../../character_vault/presentation/character_actions.dart';
 import '../../character_vault/presentation/character_providers.dart';
+import '../../location_vault/presentation/location_providers.dart';
 import '../../character_vault/presentation/character_editor_page.dart';
 import 'project_providers.dart';
 
@@ -217,6 +218,7 @@ class CastSection extends ConsumerWidget {
         CastSuggestionPanel(
           project: project,
           candidates: available,
+          castNames: [for (final c in cast) c.name],
           onAdd: (ids, roles) => _save(
             context,
             ref,
@@ -319,6 +321,7 @@ class CastSuggestionPanel extends ConsumerStatefulWidget {
     required this.project,
     required this.candidates,
     required this.onAdd,
+    this.castNames = const [],
     super.key,
   });
 
@@ -326,6 +329,9 @@ class CastSuggestionPanel extends ConsumerStatefulWidget {
 
   /// Global characters not yet in the cast.
   final List<Character> candidates;
+
+  /// Names already in the cast (the AI never suggests them again).
+  final List<String> castNames;
 
   /// Adds characters (with roles) to the cast; true when it was saved.
   final Future<bool> Function(List<String> ids, Map<String, CastRole> roles)
@@ -342,6 +348,7 @@ class _CastSuggestionPanelState extends ConsumerState<CastSuggestionPanel> {
 
   /// New-character ideas already created, so they are not offered twice.
   final _created = <String>{};
+  final _createdPlaces = <String>{};
 
   void _snack(String m) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
@@ -350,7 +357,12 @@ class _CastSuggestionPanelState extends ConsumerState<CastSuggestionPanel> {
     setState(() => _working = true);
     final res = await ref
         .read(projectStudioControllerProvider.notifier)
-        .suggestCast(project: widget.project, candidates: widget.candidates);
+        .suggestCast(
+          project: widget.project,
+          candidates: widget.candidates,
+          castNames: widget.castNames,
+          places: _library(),
+        );
     if (!mounted) return;
     switch (res) {
       case Ok<CastSuggestion>(:final value):
@@ -358,9 +370,46 @@ class _CastSuggestionPanelState extends ConsumerState<CastSuggestionPanel> {
           _working = false;
           _suggestion = value;
           _created.clear();
+          _createdPlaces.clear();
         });
       case Err<CastSuggestion>(:final failure):
         setState(() => _working = false);
+        _snack(failure.message);
+    }
+  }
+
+  /// Places usable in this project: Global + this project's own.
+  List<Location> _library() => [
+    for (final l in ref.read(locationsStreamProvider).valueOrNull ?? const [])
+      if (l.isGlobal || l.projectId == widget.project.id) l,
+  ];
+
+  /// Make the suggested place for this project. With [generate] the AI also
+  /// paints its reference image (uses image credits).
+  Future<void> _createPlace(
+    PlaceSuggestion place, {
+    bool generate = false,
+  }) async {
+    setState(() => _working = true);
+    final res = await ref
+        .read(locationControllerProvider.notifier)
+        .createSuggested(
+          name: place.name,
+          description: place.description,
+          projectId: widget.project.id,
+          generate: generate,
+        );
+    if (!mounted) return;
+    setState(() => _working = false);
+    switch (res) {
+      case Ok<Location>(:final value):
+        _createdPlaces.add(place.name);
+        _snack(
+          generate
+              ? '"${value.name}" generated — tag it as ${value.tag} in scripts.'
+              : '"${value.name}" saved — tag it as ${value.tag} in scripts.',
+        );
+      case Err<Location>(:final failure):
         _snack(failure.message);
     }
   }
@@ -379,22 +428,39 @@ class _CastSuggestionPanelState extends ConsumerState<CastSuggestionPanel> {
     if (mounted) setState(() => _working = false);
   }
 
-  Future<void> _createAndAdd(NewCharacterSuggestion idea) async {
+  /// Make the suggested character/prop and add it to the cast. With [generate]
+  /// the AI also paints its reference image (uses image credits); otherwise
+  /// only the written description is saved and art can be added later.
+  Future<void> _createAndAdd(
+    NewCharacterSuggestion idea, {
+    bool generate = false,
+  }) async {
     setState(() => _working = true);
-    final res = await ref
-        .read(characterVaultControllerProvider.notifier)
-        .createFromDescription(
-          name: idea.name,
-          description: idea.description.isEmpty ? idea.name : idea.description,
-          projectId: widget.project.id,
-        );
+    final description = idea.description.isEmpty ? idea.name : idea.description;
+    final vault = ref.read(characterVaultControllerProvider.notifier);
+    final res = generate
+        ? await vault.generateAndSave(
+            name: idea.name,
+            prompt: description,
+            projectId: widget.project.id,
+            kind: idea.isProp ? 'prop' : 'character',
+          )
+        : await vault.createFromDescription(
+            name: idea.name,
+            description: description,
+            projectId: widget.project.id,
+          );
     if (!mounted) return;
     switch (res) {
       case Ok<Character>(:final value):
         _created.add(idea.name);
         await _apply([value.id], {if (idea.role != null) value.id: idea.role!});
         if (mounted) {
-          _snack('"${idea.name}" created — open it from the cast to add art.');
+          _snack(
+            generate
+                ? '"${idea.name}" generated and added.'
+                : '"${idea.name}" created — open it from the cast to add art.',
+          );
         }
       case Err<Character>(:final failure):
         setState(() => _working = false);
@@ -420,7 +486,24 @@ class _CastSuggestionPanelState extends ConsumerState<CastSuggestionPanel> {
         for (final n in s.newCharacters)
           if (!_created.contains(n.name)) n,
     ];
-    final hasConcept = widget.project.concept.trim().isNotEmpty;
+    // Keep the places stream alive and hide suggestions already in the library.
+    final library = ref.watch(locationsStreamProvider).valueOrNull ?? const [];
+    final have = {
+      for (final l in library) ...{
+        l.name.trim().toLowerCase(),
+        l.tag.replaceFirst('@', '').toLowerCase(),
+      },
+    };
+    final places = [
+      if (s != null)
+        for (final p in s.newPlaces)
+          if (!_createdPlaces.contains(p.name) &&
+              !have.contains(p.name.trim().toLowerCase()))
+            p,
+    ];
+    final hasConcept =
+        widget.project.concept.trim().isNotEmpty ||
+        (widget.project.scriptText?.trim().isNotEmpty ?? false);
 
     return Card(
       child: Padding(
@@ -441,16 +524,21 @@ class _CastSuggestionPanelState extends ConsumerState<CastSuggestionPanel> {
                 FilledButton.tonalIcon(
                   onPressed: _working || !hasConcept ? null : _find,
                   icon: const Icon(Icons.search_rounded),
-                  label: Text(s == null ? 'Find characters' : 'Find again'),
+                  label: Text(
+                    s == null ? 'Find characters & props' : 'Find again',
+                  ),
                 ),
               ],
             ),
             const SizedBox(height: 4),
             Text(
               hasConcept
-                  ? 'AI reads your concept, picks fitting characters from your '
-                        'Global Characters and proposes any that are missing. '
-                        'You stay in control — add, edit or remove anyone after.'
+                  ? 'AI reads your concept${(widget.project.scriptText?.trim().isNotEmpty ?? false) ? ' and script' : ''}, '
+                        'picks fitting characters from your Global Characters '
+                        'and spots any that are missing — plus recurring props '
+                        '(a red toy, a basket) and places (the kitchen, the '
+                        'garden) that must look the same in every scene. You stay in control — add, edit or remove '
+                        'anything after.'
                   : 'Add a concept to the project to get cast suggestions.',
               style: theme.textTheme.bodySmall,
             ),
@@ -458,13 +546,17 @@ class _CastSuggestionPanelState extends ConsumerState<CastSuggestionPanel> {
               const SizedBox(height: 12),
               const LinearProgressIndicator(),
             ],
-            if (s != null && matches.isEmpty && ideas.isEmpty && !_working)
+            if (s != null &&
+                matches.isEmpty &&
+                ideas.isEmpty &&
+                places.isEmpty &&
+                !_working)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: Text(
                   s.isEmpty
-                      ? 'No clear characters found in the concept — add them '
-                            'manually below.'
+                      ? 'No characters, props or places found in the concept — add '
+                            'them manually below.'
                       : 'Everything suggested is already in your cast.',
                   style: theme.textTheme.bodyMedium,
                 ),
@@ -519,26 +611,113 @@ class _CastSuggestionPanelState extends ConsumerState<CastSuggestionPanel> {
             if (ideas.isNotEmpty) ...[
               const SizedBox(height: 12),
               Text(
-                'Your story also needs (not in your characters yet)',
+                'Missing for consistency — add them so they look the same in '
+                'every scene',
                 style: theme.textTheme.labelLarge,
               ),
               for (final n in ideas)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const CircleAvatar(
-                    child: Icon(Icons.person_add_alt_1_outlined, size: 18),
-                  ),
-                  title: Text(n.name),
-                  subtitle: Text(
-                    [
-                      if (n.role != null) n.role!.wire,
-                      if (n.description.isNotEmpty) n.description,
-                    ].join(' · '),
-                  ),
-                  trailing: OutlinedButton(
-                    onPressed: _working ? null : () => _createAndAdd(n),
-                    child: const Text('Create'),
-                  ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: CircleAvatar(
+                        child: Icon(
+                          n.isProp
+                              ? Icons.toys_outlined
+                              : Icons.person_add_alt_1_outlined,
+                          size: 18,
+                        ),
+                      ),
+                      title: Row(
+                        children: [
+                          Flexible(child: Text(n.name)),
+                          const SizedBox(width: 8),
+                          Chip(
+                            label: Text(n.isProp ? 'Prop' : 'Character'),
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                          ),
+                        ],
+                      ),
+                      subtitle: Text(
+                        [
+                          if (n.role != null) n.role!.wire,
+                          if (n.description.isNotEmpty) n.description,
+                        ].join(' · '),
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Wrap(
+                        spacing: 8,
+                        children: [
+                          OutlinedButton(
+                            onPressed: _working ? null : () => _createAndAdd(n),
+                            child: const Text('Create'),
+                          ),
+                          FilledButton.tonalIcon(
+                            onPressed: _working
+                                ? null
+                                : () => _createAndAdd(n, generate: true),
+                            icon: const Icon(Icons.auto_awesome, size: 18),
+                            label: const Text('Generate'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'Create saves the description only; Generate also paints '
+                  'its reference image (uses image credits).',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+            ],
+            if (places.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                'Places the story is set in — save them so every scene looks '
+                'the same',
+                style: theme.textTheme.labelLarge,
+              ),
+              for (final p in places)
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const CircleAvatar(
+                        child: Icon(Icons.place_outlined, size: 18),
+                      ),
+                      title: Text(p.name),
+                      subtitle: p.description.isEmpty
+                          ? null
+                          : Text(p.description),
+                    ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Wrap(
+                        spacing: 8,
+                        children: [
+                          OutlinedButton(
+                            onPressed: _working ? null : () => _createPlace(p),
+                            child: const Text('Create'),
+                          ),
+                          FilledButton.tonalIcon(
+                            onPressed: _working
+                                ? null
+                                : () => _createPlace(p, generate: true),
+                            icon: const Icon(Icons.auto_awesome, size: 18),
+                            label: const Text('Generate'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
             ],
           ],

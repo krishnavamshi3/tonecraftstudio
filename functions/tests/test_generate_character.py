@@ -30,9 +30,7 @@ def _build(fail: bool = False):
 
 def test_blank_name_or_prompt_is_validation_error():
     use_case, _, storage, ledger = _build()
-    result = use_case.execute(
-        GenerateCharacterRequest(name="  ", prompt="an owl"), USER
-    )
+    result = use_case.execute(GenerateCharacterRequest(name="  ", prompt="an owl"), USER)
     assert isinstance(result, Err)
     assert isinstance(result.failure, ValidationFailure)
     assert storage.saved == []
@@ -94,9 +92,7 @@ def test_explicit_pro_model_with_2k_bills_more():
 
 def test_provider_error_maps_to_provider_failure_and_no_billing():
     use_case, _, storage, ledger = _build(fail=True)
-    result = use_case.execute(
-        GenerateCharacterRequest(name="Luna", prompt="owl"), USER
-    )
+    result = use_case.execute(GenerateCharacterRequest(name="Luna", prompt="owl"), USER)
     assert isinstance(result, Err)
     assert isinstance(result.failure, ProviderFailure)
     assert storage.saved == []
@@ -113,6 +109,102 @@ def test_location_kind_uses_location_template_and_16x9():
     assert "LOCATION reference" in image.last_request.prompt
     assert image.last_request.aspect_ratio == "16:9"
     assert 'location "Lawn"' in ledger.entries[0].action
+
+
+def test_prop_kind_uses_prop_template_square_and_prop_ledger_label():
+    use_case, image, _, ledger = _build()
+    result = use_case.execute(
+        GenerateCharacterRequest(name="Red toy", prompt="red wooden toy car", kind="prop"),
+        USER,
+    )
+    assert isinstance(result, Ok)
+    assert "PROP reference" in image.last_request.prompt
+    assert "red wooden toy car" in image.last_request.prompt
+    assert image.last_request.aspect_ratio == "1:1"
+    assert 'prop "Red toy"' in ledger.entries[0].action
+
+
+STORAGE = "https://firebasestorage.googleapis.com/v0/b/x/o/characters%2Fu%2Fc%2Fmain_1?alt=media"
+
+
+def _build_with_media(fail_media: bool = False):
+    from tonecraft.infrastructure.media.fakes import InMemoryMediaFetch
+
+    image = FakeImageGenerator()
+    media = InMemoryMediaFetch(data=b"ref-bytes", mime_type="image/png", fail=fail_media)
+    use_case, _, storage, ledger = _build()
+    use_case = GenerateCharacterImageUseCase(
+        image, storage, ledger, media_fetch=media
+    )
+    return use_case, image, ledger
+
+
+def test_reference_images_are_attached_and_prompt_says_how_to_use_them():
+    use_case, image, _ = _build_with_media()
+    result = use_case.execute(
+        GenerateCharacterRequest(
+            name="Mimi",
+            prompt="a cat girl",
+            reference_image_urls=(STORAGE, STORAGE, STORAGE, STORAGE),
+        ),
+        USER,
+    )
+    assert isinstance(result, Ok)
+    sent = image.last_request
+    assert sent is not None
+    assert len(sent.reference_images) == 3  # capped
+    assert "attached reference image" in sent.prompt
+    assert "a cat girl" in sent.prompt
+
+
+def test_no_reference_images_means_no_reference_wording():
+    use_case, image, _ = _build_with_media()
+    use_case.execute(GenerateCharacterRequest(name="Mimi", prompt="a cat girl"), USER)
+    assert image.last_request is not None
+    assert image.last_request.reference_images == ()
+    assert "reference image(s)" not in image.last_request.prompt
+
+
+def test_reference_urls_must_be_our_storage_not_arbitrary_hosts():
+    use_case, image, ledger = _build_with_media()
+    result = use_case.execute(
+        GenerateCharacterRequest(
+            name="Mimi",
+            prompt="a cat girl",
+            reference_image_urls=("http://169.254.169.254/computeMetadata/v1/",),
+        ),
+        USER,
+    )
+    assert isinstance(result, Err)
+    assert isinstance(result.failure, ValidationFailure)
+    assert image.last_request is None and ledger.entries == []
+
+
+def test_unloadable_reference_is_a_validation_error_and_costs_nothing():
+    use_case, image, ledger = _build_with_media(fail_media=True)
+    result = use_case.execute(
+        GenerateCharacterRequest(name="Mimi", prompt="x", reference_image_urls=(STORAGE,)),
+        USER,
+    )
+    assert isinstance(result, Err)
+    assert isinstance(result.failure, ValidationFailure)
+    assert image.last_request is None and ledger.entries == []
+
+
+def test_model_returning_no_image_surfaces_its_reason_and_bills_nothing():
+    from tonecraft.domain.ports import ImageGenerationError
+
+    class Declining(FakeImageGenerator):
+        def generate(self, request):  # type: ignore[no-untyped-def]
+            raise ImageGenerationError("The image model declined this request (safety filter).")
+
+    _, _, storage, ledger = _build()
+    use_case = GenerateCharacterImageUseCase(Declining(), storage, ledger)
+    result = use_case.execute(GenerateCharacterRequest(name="Mimi", prompt="x"), USER)
+    assert isinstance(result, Err)
+    assert isinstance(result.failure, ProviderFailure)
+    assert "safety filter" in result.failure.message
+    assert ledger.entries == []
 
 
 def test_edit_mode_attaches_base_image_and_allows_blank_prompt():

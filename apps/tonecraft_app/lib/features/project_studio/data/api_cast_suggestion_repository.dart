@@ -18,6 +18,9 @@ class ApiCastSuggestionRepository implements CastSuggestionRepository {
     required String targetAge,
     required List<CastCandidate> candidates,
     String? projectId,
+    String? scriptText,
+    List<String> existingCast = const [],
+    List<Location> places = const [],
   }) async {
     final res = await _api.postJson(
       'suggest_cast',
@@ -27,7 +30,18 @@ class ApiCastSuggestionRepository implements CastSuggestionRepository {
           'concept': concept,
           'visualStyle': visualStyle,
           'targetAge': targetAge,
+          if (scriptText != null && scriptText.trim().isNotEmpty)
+            'scriptText': scriptText,
         },
+        if (places.isNotEmpty)
+          'places': [
+            for (final l in places)
+              {'name': l.name, 'tag': l.tag, 'description': l.description},
+          ],
+        if (existingCast.isNotEmpty)
+          'existingCast': [
+            for (final n in existingCast) {'name': n},
+          ],
         'candidates': [
           for (final c in candidates)
             {'id': c.id, 'name': c.name, 'tag': c.tag, 'styleDna': c.styleDna},
@@ -62,6 +76,17 @@ CastSuggestion parseCastSuggestion(Map<String, dynamic> json) {
             name: (n['name'] as String).trim(),
             role: CastRole.fromWire(n['role'] as String?),
             description: (n['description'] as String?) ?? '',
+            kind: n['kind'] == 'prop'
+                ? SuggestionKind.prop
+                : SuggestionKind.character,
+          ),
+    ],
+    newPlaces: [
+      for (final p in items(json['newPlaces']))
+        if (((p['name'] as String?) ?? '').trim().isNotEmpty)
+          PlaceSuggestion(
+            name: (p['name'] as String).trim(),
+            description: (p['description'] as String?) ?? '',
           ),
     ],
     creditsUsed: (json['creditsUsed'] as num?)?.toInt() ?? 0,

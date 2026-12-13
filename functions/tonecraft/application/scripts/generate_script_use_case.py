@@ -16,6 +16,7 @@ from ...domain.entities.ledger import LedgerEntry
 from ...domain.entities.script import ScriptDocType, ScriptResult
 from ...domain.failures import ProviderFailure
 from ...domain.formats.script_format import parse_script
+from ...domain.formats.script_tagging import tag_cast_mentions
 from ...domain.ports import LedgerPort, TextGenerationPort
 from ...domain.result import Err, Ok, Result
 from ...domain.tags import make_tag
@@ -78,9 +79,7 @@ class GenerateScriptRequest:
 def build_cast_list_text(cast: list[CastMember]) -> str:
     if not cast:
         return _DEFAULT_CAST
-    return "\n- ".join(
-        f"{c.handle} = {c.name} ({c.role}: {c.style_dna[:120]})" for c in cast
-    )
+    return "\n- ".join(f"{c.handle} = {c.name} ({c.role}: {c.style_dna[:120]})" for c in cast)
 
 
 def build_locations_text(locations: list[LocationInfo]) -> str:
@@ -104,7 +103,8 @@ def clean_script_text(raw: str) -> str:
 
 def build_script_prompt(request: GenerateScriptRequest) -> str:
     cast_list = build_cast_list_text(request.cast)
-    cast_names = ", ".join(c.name for c in request.cast) if request.cast else "Luna, Milo"
+    # The Cast header uses '@Tags' too: the parser treats '@Mimi' and 'Mimi' as one.
+    cast_names = ", ".join(c.handle for c in request.cast) if request.cast else "@Luna, @Milo"
     notes = (
         f"- Creator Notes / Theme: {request.user_notes.strip()}"
         if request.user_notes and request.user_notes.strip()
@@ -148,21 +148,22 @@ Duration: 10
 Mood: calm, wondering
 Setting: Where and when the scene takes place
 Location: @LocationTag (optional; only when Locations are listed above)
-Characters: Name1, Name2
+Characters: @Name1, @Name2
 Camera: slow push-in, eye level
 Audio: soft ukulele, crickets
 Dialogue:
 Narrator: One or two short narration sentences.
-Name1: "A short line of spoken dialogue."
+@Name1: "A short line of spoken dialogue."
 Action:
-Name1: concrete visual action [0-4]
-Name2: concrete visual action [4-10]
+@Name1: concrete visual action [0-4]
+@Name2: concrete visual action [4-10]
 
 {revision}
 Rules:
 - Start with "Type: storyscript" then "Version: 1" on the first lines.
 - Write 4 to 8 sequential scenes numbered Scene 1, Scene 2, ... with no gaps.
 - Every scene MUST have Duration (whole seconds, 4 to 12), Mood, Characters, Camera and at least one Dialogue or Action line.
+- TAGGING (required): refer to every cast member ONLY by their exact @Tag from "Cast Characters" above - in the Cast header, every Characters line, the speaker of every Dialogue line, the subject of every Action line, and whenever you mention them inside Setting or Action text. Never use a bare name for a cast member. Do NOT put "@" inside the spoken words of a Dialogue line (spoken words are plain text). "Narrator" is not a tag.
 - Only use characters from the Cast. Every Dialogue speaker must be in that scene's Characters line, or be "Narrator".
 - Action lines name a character from that scene's Characters; the optional [start-end] range is in seconds from scene start and must fit inside Duration.
 - Keep dialogue concise and natural for voice-over and lip sync."""
@@ -187,12 +188,12 @@ Title: {request.title or "Nursery Rhyme"}
 Style: Cheerful toddler nursery rhyme, warm acoustic xylophone, soft ukulele & gentle rhythm
 
 [Opening Music]
-Characters: Name1, Name2
+Characters: @Name1, @Name2
 Singer: Off-Screen
 Action: Welcoming visual moment while opening melody plays.
 
 [Hook]
-Characters: Name1, Name2
+Characters: @Name1, @Name2
 Singer: Off-Screen
 Lyrics:
 Two catchy rhyming lines for kids to sing along!
@@ -202,7 +203,8 @@ Rules:
 - Start with "Type: lyric" on line 1.
 - Write 4 to 6 musical sections ([Opening Music], [Hook], [Verse 1], [Chorus], [Outro]).
 - Do NOT include timestamps or durations anywhere.
-- Always list Characters present and Singer (Off-Screen or a cast character name)."""
+- Always list Characters present and Singer (Off-Screen or a cast character).
+- TAGGING (required): refer to cast members ONLY by their exact @Tag from "Cast Characters" above (Characters line, Singer line, and Action text). Do NOT put "@" inside the sung Lyrics lines."""
 
 
 class GenerateScriptUseCase:
@@ -247,14 +249,18 @@ class GenerateScriptUseCase:
         script_text = clean_script_text(raw)
         if not script_text:
             return Err(ProviderFailure("The AI model returned an empty script."))
+        # Guarantee '@Tag' references for the cast even when the model used bare names.
+        script_text = tag_cast_mentions(script_text, [(c.name, c.handle) for c in request.cast])
 
         is_story = request.doc_type is ScriptDocType.storyscript
         # Generated stories must satisfy TCS v1; surface (don't hide) any
         # problems so the creator can fix them in the editor before scenes.
         issues: list[str] = []
         if is_story:
-            known = tuple(c.name for c in request.cast) or None
-            known_locs = tuple(loc.handle for loc in request.locations) if request.locations else None
+            known = tuple(n for c in request.cast for n in (c.name, c.handle)) or None
+            known_locs = (
+                tuple(loc.handle for loc in request.locations) if request.locations else None
+            )
             issues = [str(i) for i in parse_script(script_text, known, known_locs).issues]
         self._ledger.append(
             LedgerEntry(

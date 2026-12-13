@@ -3,10 +3,13 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
+import '../../character_vault/presentation/character_mention.dart';
 import '../../character_vault/presentation/character_providers.dart';
+import 'ideation_session.dart';
 import 'project_providers.dart';
 import 'song_steps.dart' show FormatIssueList, StepStatusBanner;
 
@@ -64,6 +67,7 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
   late final TextEditingController _text;
   final _notes = TextEditingController();
   final _changes = TextEditingController();
+  final _session = IdeationSession();
   ScriptMode _mode = ScriptMode.ideate;
   bool _working = false;
   FormatReport? _report;
@@ -157,6 +161,10 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
       _snack('Describe what to change first.');
       return;
     }
+    if (_session.exhausted) {
+      _snack('Compact the conversation to continue ideating.');
+      return;
+    }
     setState(() => _working = true);
     final res = await ref
         .read(projectStudioControllerProvider.notifier)
@@ -180,6 +188,9 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
         setState(() {
           _text.text = value.scriptText;
           _working = false;
+          _session.record(
+            revise ? changes : (notes.isEmpty ? 'First draft' : notes),
+          );
           if (revise) _changes.clear();
         });
         await _check(save: false);
@@ -208,7 +219,17 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
         });
         if (save && value.valid) {
           ref.invalidate(projectProvider(widget.project.id));
-          _snack('Script saved.');
+          // The script may introduce characters/props the cast doesn't have yet.
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text('Script saved.'),
+              action: SnackBarAction(
+                label: 'Check cast for missing',
+                onPressed: () =>
+                    context.push('/projects/${widget.project.id}/cast'),
+              ),
+            ),
+          );
         }
       case Err<FormatReport>(:final failure):
         setState(() => _working = false);
@@ -222,6 +243,7 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
       _changes.clear();
       _report = null;
       _uploadedName = null;
+      _session.reset();
     });
   }
 
@@ -288,7 +310,9 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
   List<Widget> _ideateSection(List<Character> cast, bool busy) {
     final theme = Theme.of(context);
     final concept = widget.project.concept.trim();
-    final hasDraft = _text.text.trim().isNotEmpty;
+    // Once there is a draft the revise box below takes over, so the first-draft
+    // inputs (and a second 'generate') are not shown.
+    if (_text.text.trim().isNotEmpty) return const [];
     return [
       Card(
         child: Padding(
@@ -329,18 +353,22 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
         ),
       ),
       const SizedBox(height: 12),
-      TextField(
+      CharacterMention(
         controller: _notes,
-        minLines: 4,
-        maxLines: 8,
-        maxLength: 1200,
-        onChanged: (_) => setState(() {}),
-        decoration: const InputDecoration(
-          labelText: 'Your thoughts on the script (optional)',
-          hintText:
-              'e.g. @Luna is shy at first; @Milo makes her laugh. Gentle '
-              'ending with a lullaby under the moon…',
-          alignLabelWithHint: true,
+        projectId: widget.project.id,
+        child: TextField(
+          controller: _notes,
+          minLines: 4,
+          maxLines: 8,
+          maxLength: 1200,
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(
+            labelText: 'Your thoughts on the script (optional)',
+            hintText:
+                'e.g. @Luna is shy at first; @Milo makes her laugh. Gentle '
+                'ending with a lullaby under the moon…',
+            alignLabelWithHint: true,
+          ),
         ),
       ),
       const SizedBox(height: 8),
@@ -349,7 +377,7 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
         child: FilledButton.icon(
           onPressed: busy ? null : () => _ideate(),
           icon: const Icon(Icons.auto_awesome_outlined),
-          label: Text(hasDraft ? 'Generate a new draft' : 'Generate script'),
+          label: const Text('Generate script'),
         ),
       ),
       const SizedBox(height: 16),
@@ -398,42 +426,61 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
   List<Widget> _editorSection(bool busy) {
     final ideate = _mode == ScriptMode.ideate;
     return [
-      TextField(
+      CharacterMention(
         controller: _text,
-        minLines: 12,
-        maxLines: 28,
-        style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-        onChanged: (_) => setState(() => _report = null),
-        decoration: InputDecoration(
-          labelText: ideate ? 'Review & edit the script' : 'Script',
-          alignLabelWithHint: true,
+        projectId: widget.project.id,
+        child: TextField(
+          controller: _text,
+          minLines: 12,
+          maxLines: 28,
+          style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+          onChanged: (_) => setState(() => _report = null),
+          decoration: InputDecoration(
+            labelText: ideate ? 'Review & edit the script' : 'Script',
+            alignLabelWithHint: true,
+          ),
         ),
       ),
       if (ideate) ...[
         const SizedBox(height: 12),
-        TextField(
-          controller: _changes,
-          minLines: 2,
-          maxLines: 4,
-          maxLength: 600,
-          onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(
-            labelText: 'Ask AI to change the script',
-            hintText:
-                'e.g. Make scene 3 funnier, give Milo more lines, end with a lullaby…',
-            alignLabelWithHint: true,
-          ),
+        IdeationRoundsNotice(
+          session: _session,
+          busy: busy,
+          onCompact: () => setState(() {
+            _session.compact();
+            _changes.clear();
+          }),
         ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: OutlinedButton.icon(
-            onPressed: busy || _changes.text.trim().isEmpty
-                ? null
-                : () => _ideate(revise: true),
-            icon: const Icon(Icons.refresh_rounded),
-            label: const Text('Revise with AI'),
+        if (!_session.exhausted) ...[
+          const SizedBox(height: 12),
+          CharacterMention(
+            controller: _changes,
+            projectId: widget.project.id,
+            child: TextField(
+              controller: _changes,
+              minLines: 2,
+              maxLines: 4,
+              maxLength: 600,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                labelText: 'Ask AI to change the script',
+                hintText:
+                    'e.g. Make scene 3 funnier, give Milo more lines, end with a lullaby…',
+                alignLabelWithHint: true,
+              ),
+            ),
           ),
-        ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              onPressed: busy || _changes.text.trim().isEmpty
+                  ? null
+                  : () => _ideate(revise: true),
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Revise with AI'),
+            ),
+          ),
+        ],
       ],
       const SizedBox(height: 12),
       Wrap(

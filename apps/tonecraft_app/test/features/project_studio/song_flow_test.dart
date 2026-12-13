@@ -239,6 +239,9 @@ void main() {
       expect(gen.lastUserNotes, 'gentle lullaby');
       expect(gen.lastCurrentScript, isNull);
       expect(find.text('Review & edit the lyrics'), findsOneWidget);
+      // First-draft inputs give way to the revise box.
+      expect(find.text('Generate lyrics'), findsNothing);
+      expect(find.text('Generate a new draft'), findsNothing);
       // The draft differs from what is saved, so Done is enabled; audio is not.
       expect(
         tester

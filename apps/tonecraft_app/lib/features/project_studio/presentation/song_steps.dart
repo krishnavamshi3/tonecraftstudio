@@ -7,7 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
+import '../../character_vault/presentation/character_mention.dart';
 import '../../character_vault/presentation/character_providers.dart';
+import 'ideation_session.dart';
 import 'project_providers.dart';
 import 'story_steps.dart' show ScriptMode;
 
@@ -72,6 +74,7 @@ class _SongLyricsAudioStepState extends ConsumerState<SongLyricsAudioStep> {
   late final TextEditingController _lyrics;
   final _notes = TextEditingController();
   final _changes = TextEditingController();
+  final _session = IdeationSession();
   ScriptMode _mode = ScriptMode.ideate;
   bool _working = false;
   String? _uploadedName;
@@ -152,6 +155,10 @@ class _SongLyricsAudioStepState extends ConsumerState<SongLyricsAudioStep> {
       _snack('Describe what to change first.');
       return;
     }
+    if (_session.exhausted) {
+      _snack('Compact the conversation to continue ideating.');
+      return;
+    }
     setState(() => _working = true);
     final res = await ref
         .read(projectStudioControllerProvider.notifier)
@@ -175,6 +182,9 @@ class _SongLyricsAudioStepState extends ConsumerState<SongLyricsAudioStep> {
         setState(() {
           _lyrics.text = value.scriptText;
           _working = false;
+          _session.record(
+            revise ? changes : (notes.isEmpty ? 'First draft' : notes),
+          );
           if (revise) _changes.clear();
         });
       case Err<GeneratedScript>(:final failure):
@@ -199,6 +209,8 @@ class _SongLyricsAudioStepState extends ConsumerState<SongLyricsAudioStep> {
   }
 
   List<Widget> _ideateSection(bool busy) {
+    // Once there is a draft the revise box takes over; no second 'generate'.
+    if (_lyrics.text.trim().isNotEmpty) return const [];
     final theme = Theme.of(context);
     final concept = widget.project.concept.trim();
     final cast = _cast;
@@ -244,17 +256,21 @@ class _SongLyricsAudioStepState extends ConsumerState<SongLyricsAudioStep> {
         ),
       ),
       const SizedBox(height: 12),
-      TextField(
+      CharacterMention(
         controller: _notes,
-        minLines: 3,
-        maxLines: 6,
-        maxLength: 1200,
-        decoration: const InputDecoration(
-          labelText: 'Your thoughts on the lyrics (optional)',
-          hintText:
-              'e.g. Gentle lullaby, repeat “twinkle” in the chorus, end with '
-              'a yawn…',
-          alignLabelWithHint: true,
+        projectId: widget.project.id,
+        child: TextField(
+          controller: _notes,
+          minLines: 3,
+          maxLines: 6,
+          maxLength: 1200,
+          decoration: const InputDecoration(
+            labelText: 'Your thoughts on the lyrics (optional)',
+            hintText:
+                'e.g. Gentle lullaby, repeat “twinkle” in the chorus, end with '
+                'a yawn…',
+            alignLabelWithHint: true,
+          ),
         ),
       ),
       const SizedBox(height: 8),
@@ -263,11 +279,7 @@ class _SongLyricsAudioStepState extends ConsumerState<SongLyricsAudioStep> {
         child: FilledButton.icon(
           onPressed: busy ? null : () => _ideate(),
           icon: const Icon(Icons.auto_awesome_outlined),
-          label: Text(
-            _lyrics.text.trim().isEmpty
-                ? 'Generate lyrics'
-                : 'Generate a new draft',
-          ),
+          label: const Text('Generate lyrics'),
         ),
       ),
       const SizedBox(height: 16),
@@ -358,41 +370,61 @@ class _SongLyricsAudioStepState extends ConsumerState<SongLyricsAudioStep> {
         const SizedBox(height: 12),
         ...(ideate ? _ideateSection(busy) : _manualSection(busy)),
         if (hasText) ...[
-          TextField(
+          CharacterMention(
             controller: _lyrics,
-            minLines: 8,
-            maxLines: 16,
-            maxLength: 12000,
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              alignLabelWithHint: true,
-              labelText: ideate ? 'Review & edit the lyrics' : 'Lyrics',
+            projectId: widget.project.id,
+            child: TextField(
+              controller: _lyrics,
+              minLines: 8,
+              maxLines: 16,
+              maxLength: 12000,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                alignLabelWithHint: true,
+                labelText: ideate ? 'Review & edit the lyrics' : 'Lyrics',
+              ),
             ),
           ),
           if (ideate) ...[
             const SizedBox(height: 8),
-            TextField(
-              controller: _changes,
-              minLines: 2,
-              maxLines: 4,
-              maxLength: 600,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                labelText: 'Ask AI to change the lyrics',
-                hintText: 'e.g. Make the chorus shorter, add a yawning line…',
-                alignLabelWithHint: true,
-              ),
+            IdeationRoundsNotice(
+              session: _session,
+              busy: busy,
+              onCompact: () => setState(() {
+                _session.compact();
+                _changes.clear();
+              }),
             ),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: OutlinedButton.icon(
-                onPressed: busy || _changes.text.trim().isEmpty
-                    ? null
-                    : () => _ideate(revise: true),
-                icon: const Icon(Icons.refresh_rounded),
-                label: const Text('Revise with AI'),
+            if (!_session.exhausted) ...[
+              const SizedBox(height: 8),
+              CharacterMention(
+                controller: _changes,
+                projectId: widget.project.id,
+                child: TextField(
+                  controller: _changes,
+                  minLines: 2,
+                  maxLines: 4,
+                  maxLength: 600,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    labelText: 'Ask AI to change the lyrics',
+                    hintText:
+                        'e.g. Make the chorus shorter, add a yawning line…',
+                    alignLabelWithHint: true,
+                  ),
+                ),
               ),
-            ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  onPressed: busy || _changes.text.trim().isEmpty
+                      ? null
+                      : () => _ideate(revise: true),
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('Revise with AI'),
+                ),
+              ),
+            ],
           ],
           const SizedBox(height: 8),
           Wrap(
@@ -411,6 +443,7 @@ class _SongLyricsAudioStepState extends ConsumerState<SongLyricsAudioStep> {
                         _lyrics.clear();
                         _changes.clear();
                         _uploadedName = null;
+                        _session.reset();
                       }),
                 child: const Text('Start over'),
               ),

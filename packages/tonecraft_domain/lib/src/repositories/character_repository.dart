@@ -50,6 +50,10 @@ abstract interface class CharacterGenerationRepository {
     /// and the requested change. [prompt] may then be blank.
     String? baseImageUrl,
     String? editInstruction,
+
+    /// Up to 3 uploaded images the result should resemble (guidance only; they
+    /// are never saved as the character's image).
+    List<String> referenceImageUrls = const [],
   });
 }
 

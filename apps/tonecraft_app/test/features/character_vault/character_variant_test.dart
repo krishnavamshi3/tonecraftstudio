@@ -42,6 +42,7 @@ class _FakeGen implements CharacterGenerationRepository {
     String kind = 'character',
     String? baseImageUrl,
     String? editInstruction,
+    List<String> referenceImageUrls = const [],
   }) async {
     this.baseImageUrl = baseImageUrl;
     this.editInstruction = editInstruction;

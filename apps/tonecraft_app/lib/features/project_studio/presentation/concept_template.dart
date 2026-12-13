@@ -7,20 +7,38 @@ class ConceptSectionSpec {
     this.label,
     this.hint, {
     this.minLines = 2,
+    this.targetWords,
   });
 
   final String key;
   final String label;
   final String hint;
   final int minLines;
+
+  /// Suggested length in words (a nudge with a live counter, never a block).
+  final int? targetWords;
 }
+
+/// About how long the story/song overview should be.
+const kOverviewWords = 200;
+
+ConceptSectionSpec _overview(String noun, String hint) => ConceptSectionSpec(
+  'overview',
+  '$noun overview (about $kOverviewWords words)',
+  hint,
+  minLines: 6,
+  targetWords: kOverviewWords,
+);
 
 /// Labels written into the stored concept text. The concept stays a single
 /// string on the project (so the AI prompts and Firestore are unchanged) — the
 /// form just composes it from, and parses it back into, these labelled lines.
 const kConceptLabels = <String, String>{
+  'overview': 'Overview',
   'characters': 'Characters',
   'newCharacters': 'New characters',
+  'places': 'Places',
+  'newPlaces': 'New places',
   'idea': 'Idea',
   'mood': 'Mood & music',
   'premise': 'Premise',
@@ -36,7 +54,12 @@ const kConceptLabels = <String, String>{
 List<ConceptSectionSpec> conceptSpecsFor(ProjectType type) {
   switch (type) {
     case ProjectType.rhyme:
-      return const [
+      return [
+        _overview(
+          'Song',
+          'Tell the whole rhyme in your own words: who is in it, what happens '
+              'verse by verse, the feeling and the ending.',
+        ),
         ConceptSectionSpec(
           'idea',
           'What is the rhyme about?',
@@ -55,7 +78,12 @@ List<ConceptSectionSpec> conceptSpecsFor(ProjectType type) {
         ),
       ];
     case ProjectType.rhymeShort:
-      return const [
+      return [
+        _overview(
+          'Song',
+          'Tell the whole short rhyme in your own words: the hook, what '
+              'happens, the feeling and the ending.',
+        ),
         ConceptSectionSpec(
           'hook',
           'Opening hook (first 3 seconds)',
@@ -74,7 +102,12 @@ List<ConceptSectionSpec> conceptSpecsFor(ProjectType type) {
         ),
       ];
     case ProjectType.song:
-      return const [
+      return [
+        _overview(
+          'Song',
+          'Tell the whole song in your own words: who sings it, what each '
+              'verse and the chorus are about, the feeling and the ending.',
+        ),
         ConceptSectionSpec(
           'idea',
           'Theme of the song',
@@ -94,7 +127,12 @@ List<ConceptSectionSpec> conceptSpecsFor(ProjectType type) {
       ];
     case ProjectType.shortStory:
     case ProjectType.longStory:
-      return const [
+      return [
+        _overview(
+          'Story',
+          'Tell the whole story in your own words: who is in it, what '
+              'happens from beginning to end, and how it feels.',
+        ),
         ConceptSectionSpec(
           'premise',
           'Premise — what happens?',
@@ -118,7 +156,12 @@ List<ConceptSectionSpec> conceptSpecsFor(ProjectType type) {
         ),
       ];
     case ProjectType.storyShort:
-      return const [
+      return [
+        _overview(
+          'Story',
+          'Tell the whole short story in your own words: the hook, what '
+              'happens and how it ends.',
+        ),
         ConceptSectionSpec(
           'hook',
           'Opening hook (first 3 seconds)',
@@ -145,6 +188,8 @@ class ConceptData {
     this.fields = const {},
     this.tags = const [],
     this.newCharacters = '',
+    this.placeTags = const [],
+    this.newPlaces = '',
     this.unlabeled = '',
   });
 
@@ -156,6 +201,12 @@ class ConceptData {
 
   /// Comma-separated names of characters that don't exist yet (no '@').
   final String newCharacters;
+
+  /// '@Tags' of existing places (locations) the creator picked.
+  final List<String> placeTags;
+
+  /// Comma-separated names of places that don't exist yet (no '@').
+  final String newPlaces;
 
   /// Text found before any label — a legacy free-form concept.
   final String unlabeled;
@@ -172,6 +223,8 @@ class ConceptData {
 
     add('characters', tags.join(', '));
     add('newCharacters', _cleanList(newCharacters));
+    add('places', placeTags.join(', '));
+    add('newPlaces', _cleanList(newPlaces));
     for (final k in keys) {
       add(k, fields[k] ?? '');
     }
@@ -206,12 +259,16 @@ class ConceptData {
     String take(String k) => fields.remove(k)?.toString().trim() ?? '';
     final tags = Tag.extract(take('characters'));
     final newChars = take('newCharacters');
+    final placeTags = Tag.extract(take('places'));
+    final newPlaces = take('newPlaces');
     return ConceptData(
       fields: {
         for (final e in fields.entries) e.key: e.value.toString().trim(),
       },
       tags: tags,
       newCharacters: newChars,
+      placeTags: placeTags,
+      newPlaces: newPlaces,
       unlabeled: unlabeled.toString().trim(),
     );
   }

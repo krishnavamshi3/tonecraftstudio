@@ -129,12 +129,14 @@ from (same character, different outfit/look — e.g. "Mimi – Kitchen" from "Mi
 `suggest_cast` (Bearer ID token) — read the project concept, identify the characters it needs and match them
 against the creator's Global Characters. Nothing is saved: the client shows the result and the creator adds,
 edits or removes characters afterwards.
-- request `{ agentModel?, projectId?, project: { title, concept, targetAge, visualStyle }, candidates: [{ id, name, tag?, styleDna? }] }`
+- request `{ agentModel?, projectId?, project: { title, concept, targetAge, visualStyle, scriptText? }, candidates: [{ id, name, tag?, styleDna? }], existingCast?: [{ name }], places?: [{ name, tag?, description? }] }`
+  (`scriptText` = saved script/lyrics when there is one — the song flow casts after lyrics; `existingCast` names are never suggested again; a script alone is enough when the concept is empty)
   (`candidates` = the creator's global characters not already in the cast; ≤ 60 are used)
-- response `{ matches: [{ characterId, role, reason }], newCharacters: [{ name, role, description }], modelUsed, creditsUsed }`
+- response `{ matches: [{ characterId, role, reason }], newCharacters: [{ name, kind, role, description }] (people/creatures and props together, props have `kind:'prop'`), newPlaces: [{ name, description }], modelUsed, creditsUsed }`
+  (`places` = the creator's place library — Global + this project's; `newPlaces` are recurring settings the story needs that the library lacks, ≤ 4, never a name/tag already in `places`)
 - `matches[].characterId` is always one of the request's `candidates` (unknown ids are dropped);
   `role` ∈ the app's cast roles {Lead Character, Action Performer, Lead Singer, Co-Star, Narrator, Sidekick} (unknown → Co-Star);
-  `newCharacters` are story characters no candidate fits (≤ 6). Bills the agent model's batch credits (flash-lite = 1).
+  `newCharacters` are story characters no candidate fits **and recurring props** that must look identical in every scene (a red toy, a basket): `kind` ∈ {`character`, `prop`}; a prop has an empty `role` (≤ 4 props, ≤ 8 total). Bills the agent model's batch credits (flash-lite = 1).
 
 ## Audio: probe + generation (Phase 2)
 
@@ -297,7 +299,8 @@ Phase 3).
   `locations?: [{ name, tag?, description, referenceImages: [url] }]`; characters accept `tag`. Scenes accept `locationTag`.
   The server also resolves any `@Tag` written in a scene's `visualPrompt`: tagged characters are added to the scene's
   roster (frames) and the tagged location's description (+ first reference image for frames) joins the prompt.
-- `characters_generate` also accepts `kind: 'location'` (location prompt template, 16:9) and **edit mode**:
+- `characters_generate` also accepts `kind: 'location'` (location prompt template, 16:9), `kind: 'prop'` (single-object reference, 1:1 — used for recurring props like a red toy) and **edit mode**:
+- `characters_generate` also accepts `referenceImageUrls: string[]` (≤ 3, **our Firebase Storage URLs only** — anything else is a 400): uploaded images the result should resemble (look/colours/outfit). Guidance only; they are never saved as the asset's image. Works with create and edit mode. A model reply with no image now returns a 502 whose message gives the reason (e.g. safety filter) instead of a generic one.
   `baseImageUrl` + `editInstruction` attach the current image and apply only the requested change (`prompt` may be blank).
   Ledger action reads "Edited …" in edit mode.
 - **Scene `locationTag`** (optional `'@Tag'` string on `/projects/{id}/scenes/{sceneId}`, rules-validated, null ok): the
