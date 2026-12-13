@@ -67,6 +67,16 @@ class CreditEstimate {
   double get totalUsd => usdForCredits(totalCredits);
 }
 
+/// Credits for ONE rendered clip of [scene], mirroring the server's
+/// `clamp_video_duration` (3..15 s fresh, 3..10 s when it extends the previous
+/// scene) × the per-second rate for [resolution].
+int clipCredits(Scene scene, String resolution) {
+  final rounded = scene.durationSec > 0 ? scene.durationSec.round() : 8;
+  final ceiling = scene.extendPreviousScene && scene.index > 0 ? 10 : 15;
+  final secs = rounded < 3 ? 3 : (rounded > ceiling ? ceiling : rounded);
+  return secs * videoCreditsPerSec(resolution);
+}
+
 int _sceneSeconds(Scene s) =>
     s.durationSec > 3 ? s.durationSec.round() : 3; // max(3, round(dur))
 

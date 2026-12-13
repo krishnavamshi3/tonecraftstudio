@@ -599,13 +599,17 @@ class _ScenesSection extends ConsumerWidget {
     WidgetRef ref,
     List<Scene> scenes,
   ) async {
-    final d = project.deliverables;
-    final ratios = [if (d.generate16x9) '16:9', if (d.generate9x16) '9:16'];
-    final count = [
-      for (final s in scenes)
-        for (final r in ratios)
-          if (!(r == '9:16' ? s.hasClip9x16 : s.hasClip16x9)) 1,
-    ].length;
+    final ratios = directAllRatios(project);
+    final resolution = project.deliverables.resolution.wire;
+    var count = 0;
+    var credits = 0;
+    for (final s in scenes) {
+      for (final r in ratios) {
+        if (r == '9:16' ? s.hasClip9x16 : s.hasClip16x9) continue;
+        count++;
+        credits += clipCredits(s, resolution);
+      }
+    }
     if (count == 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Every scene already has its clip(s).')),
@@ -619,8 +623,9 @@ class _ScenesSection extends ConsumerWidget {
           'Creates the video for each scene, one after another, from its '
           'approved starting frame (plus the previous scene\'s ending frame '
           'when it extends), the animation prompt and director notes. '
-          'Scenes that already have a clip are skipped. Each clip uses '
-          'credits — see the Credits tab for the estimate.',
+          'Scenes that already have a clip are skipped.\n\n'
+          'Estimated cost: $credits credits (~\$${usdForCredits(credits).toStringAsFixed(2)}) '
+          'for ${ratios.join(' + ')} at $resolution.',
       confirmLabel: 'Generate videos',
       destructive: false,
     );

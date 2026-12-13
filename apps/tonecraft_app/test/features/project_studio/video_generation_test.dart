@@ -27,6 +27,8 @@ Scene _scene({
   int index = 0,
   String? finalFrameUrl = 'https://fake.store/scene_1_final.png',
   String? videoInteractionId16x9,
+  int durationSec = 8,
+  bool extendPreviousScene = false,
 }) => Scene(
   id: id,
   projectId: 'proj_abc123',
@@ -35,7 +37,8 @@ Scene _scene({
   title: 'Scene ${index + 1}',
   startSec: index * 8,
   endSec: index * 8 + 8,
-  durationSec: 8,
+  durationSec: durationSec,
+  extendPreviousScene: extendPreviousScene,
   lyrics: 'la',
   sectionType: 'Verse',
   characterIds: const ['char_luna'],
@@ -84,6 +87,32 @@ void main() {
   });
 
   test(
+    'Direct all is 16:9 only, even if 9:16 is enabled (Shorts are 9:16)',
+    () {
+      final both = _project(
+        deliverables: const Deliverables(
+          generate16x9: true,
+          generate9x16: true,
+        ),
+      );
+      expect(directAllRatios(both), ['16:9']);
+      expect(
+        directAllRatios(both.copyWith(projectType: ProjectType.rhymeShort)),
+        ['9:16'],
+      );
+    },
+  );
+
+  test('clipCredits mirrors the server clamp (3..15, extension 3..10)', () {
+    Scene s({int d = 8, bool ext = false, int i = 0}) =>
+        _scene(index: i, durationSec: d, extendPreviousScene: ext);
+    expect(clipCredits(s(), '720p'), 32);
+    expect(clipCredits(s(d: 1), '720p'), 12); // floor 3 s
+    expect(clipCredits(s(d: 30), '720p'), 60); // fresh cap 15 s
+    expect(clipCredits(s(d: 30, ext: true, i: 1), '720p'), 40); // ext cap 10 s
+  });
+
+  test(
     'generateAllClips renders scenes in order, chaining each from the last',
     () async {
       final scenes = FakeSceneRepository();
@@ -95,12 +124,7 @@ void main() {
       final out = await container
           .read(projectStudioControllerProvider.notifier)
           .generateAllClips(
-            project: _project(
-              deliverables: const Deliverables(
-                generate16x9: true,
-                generate9x16: false,
-              ),
-            ),
+            project: _project(),
             scenes: [
               _scene(id: 'scene_1', index: 0),
               _scene(id: 'scene_2', index: 1, finalFrameUrl: null), // skipped

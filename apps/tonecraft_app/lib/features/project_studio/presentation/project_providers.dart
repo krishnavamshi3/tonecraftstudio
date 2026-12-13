@@ -1260,10 +1260,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     required List<Character> allCharacters,
     void Function(int done, int total)? onProgress,
   }) {
-    final ratios = [
-      if (project.deliverables.generate16x9) '16:9',
-      if (project.deliverables.generate9x16) '9:16',
-    ];
+    final ratios = directAllRatios(project);
     return _withState(() async {
       bool needs(Scene s, String r) =>
           s.hasFinalFrame && !(r == '9:16' ? s.hasClip9x16 : s.hasClip16x9);
@@ -1693,6 +1690,12 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     }
   }
 }
+
+/// Aspect ratios "Direct all" renders. Regular projects are 16:9 only — vertical
+/// 9:16 is for YouTube Shorts (its own flow, locked to 9:16 frames), never a
+/// by-product of Direct all.
+List<String> directAllRatios(Project project) =>
+    (project.projectType?.isShort ?? false) ? const ['9:16'] : const ['16:9'];
 
 enum FrameRunStatus { queued, running, done, failed }
 
