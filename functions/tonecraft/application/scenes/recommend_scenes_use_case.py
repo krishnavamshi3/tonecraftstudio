@@ -25,6 +25,7 @@ from ...domain.entities.scene import (
 )
 from ...domain.failures import ProviderFailure, ValidationFailure
 from ...domain.locations import LocationRef, locations_block, resolve_location_tag
+from ...domain.narration import NarrationMode, parse_narration_mode
 from ...domain.ports import (
     LedgerPort,
     MediaFetchPort,
@@ -54,6 +55,7 @@ class RecommendScenesRequest:
     visual_style: str = _DEFAULT_STYLE
     target_age: str = "Toddlers 2–5 yrs"
     vocal_mode: str = "mixed"
+    narration_mode: str = "mixed"
     cast: tuple[CastMember, ...] = ()
     locations: tuple[LocationRef, ...] = ()
     title: str = "ToneCraft Video"
@@ -115,6 +117,7 @@ def normalize_scenes(
     is_story: bool,
     vocal_mode: str,
     locations: tuple[LocationRef, ...] = (),
+    narration_mode: NarrationMode = NarrationMode.MIXED,
 ) -> list[ScenePlan]:
     valid_cast_ids = {c.id for c in active_cast}
     first_cast_id = active_cast[0].id if active_cast else None
@@ -154,6 +157,11 @@ def normalize_scenes(
             final_cast = [singing_character_id, *final_cast]
 
         lip = _normalize_lip(item.lip_sync_intensity, singing_character_id, section)
+        if is_story and not narration_mode.characters_speak_on_camera:
+            # Narrator-only / music-only story: no character talks on camera.
+            singing_character_id = None
+            if lip is not LipSyncIntensity.REACTION_ONLY:
+                lip = LipSyncIntensity.ACTION_RESPONSE
 
         reuse_idx = 0 if is_story else item.reuse_source_scene_index
         reuse_source_scene_id = (
@@ -212,15 +220,33 @@ def build_cast_summary(active_cast: list[CastMember]) -> str:
     )
 
 
-def build_flow_prompt(is_story: bool, vocal_mode: str) -> str:
+def build_flow_prompt(
+    is_story: bool, vocal_mode: str, narration_mode: str = "mixed"
+) -> str:
     if is_story:
+        mode = parse_narration_mode(narration_mode)
+        if mode is NarrationMode.MUSIC_ONLY:
+            extra = (
+                "\n- NARRATION MODE music only: there is NO spoken audio. Time scenes "
+                "from the script's scene durations and the background music; every "
+                "scene is lipSyncIntensity = \"action_response\" with singingCharacterId = \"\"."
+            )
+        elif mode is NarrationMode.NARRATOR_ONLY:
+            extra = (
+                "\n- NARRATION MODE narrator only: characters never speak on camera. "
+                "Every scene is lipSyncIntensity = \"action_response\" with singingCharacterId = \"\"."
+            )
+        elif mode is NarrationMode.CHARACTERS_SPEAK:
+            extra = "\n- NARRATION MODE characters speak: there is no narrator; every spoken line is an on-screen character."
+        else:
+            extra = ""
         return """PRODUCTION FLOW: STORY SCRIPT & VOICE-OVER
 - This is a narrated animated story synced to a generated voice-over track (NOT a song).
 - Match each spoken narration or character dialogue line from the Story Script to the exact timestamps heard in the voice-over audio.
 - For scenes spoken by "Narrator" (off-screen), set singingCharacterId = "" and lipSyncIntensity = "action_response".
 - For scenes spoken by a specific on-screen character (e.g. "Speaker: Luna"), set singingCharacterId to that character's id and lipSyncIntensity = "full_singing" (used for on-screen talking lip-sync).
 - Always set reuseSourceSceneIndex = 0 (stories do not repeat choruses).
-- Use sectionType values: Intro (opening scene), Verse (story beat), Bridge (turning point), Outro (ending)."""
+- Use sectionType values: Intro (opening scene), Verse (story beat), Bridge (turning point), Outro (ending).""" + extra
     return f"""PRODUCTION FLOW: SONG & LYRICS
 - This is a musical nursery rhyme video synced to song audio.
 - Match each sung lyric phrase (from the Lyrics script and/or timestamped Song Transcription) to exact timestamps in the song audio.
@@ -234,7 +260,9 @@ def build_flow_prompt(is_story: bool, vocal_mode: str) -> str:
 def build_director_prompt(request: RecommendScenesRequest, total_duration: int) -> str:
     is_story = request.production_flow == _STORY_FLOW
     cast_summary = build_cast_summary(list(request.cast))
-    flow_prompt = build_flow_prompt(is_story, request.vocal_mode)
+    flow_prompt = build_flow_prompt(
+        is_story, request.vocal_mode, request.narration_mode
+    )
     suggested = suggested_scene_count(total_duration)
     transcript = request.transcript_text.strip()
     transcript_block = (
@@ -378,6 +406,7 @@ class RecommendScenesUseCase:
             is_story,
             request.vocal_mode,
             request.locations,
+            parse_narration_mode(request.narration_mode),
         )
         memory = build_project_memory(raw, scenes, request)
 

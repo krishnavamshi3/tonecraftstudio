@@ -317,6 +317,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     EntryMethod? entryMethod,
     ProductionFlow? productionFlow,
     ProjectType? projectType,
+    NarrationMode? narrationMode,
     Deliverables deliverables = const Deliverables(),
     double? creditBudget,
     List<String> castCharacterIds = const [],
@@ -336,6 +337,11 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       entryMethod: entryMethod,
       productionFlow: productionFlow ?? projectType?.flow,
       projectType: projectType,
+      // Only stories have a narration mode (songs use the vocal mode).
+      narrationMode:
+          (productionFlow ?? projectType?.flow) == ProductionFlow.storyVoiceover
+          ? (narrationMode ?? NarrationMode.mixed)
+          : null,
       creditBudget: creditBudget,
       castCharacterIds: castCharacterIds,
       deliverables: deliverables,
@@ -367,6 +373,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         visualStyle: project.visualStyle,
         targetAge: project.targetAge,
         vocalMode: project.vocalMode?.wire ?? 'mixed',
+        narrationMode: project.effectiveNarrationMode.wire,
         userNotes: userNotes,
         projectId: project.id,
         cast: cast,
@@ -615,6 +622,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         visualStyle: project.visualStyle,
         targetAge: project.targetAge,
         vocalMode: project.vocalMode?.wire ?? 'mixed',
+        narrationMode: project.effectiveNarrationMode.wire,
         userNotes: userNotes,
         currentScript: current,
         projectId: project.id,
@@ -840,6 +848,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         visualStyle: project.visualStyle,
         targetAge: project.targetAge,
         vocalMode: project.vocalMode?.wire ?? 'mixed',
+        narrationMode: project.effectiveNarrationMode.wire,
         title: project.title,
         castCharacterIds: project.castCharacterIds,
       );
@@ -1423,6 +1432,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       resolution: ref.read(clipDraftModeProvider)
           ? VideoResolution.p360.wire
           : project.deliverables.resolution.wire,
+      narrationMode: project.effectiveNarrationMode.wire,
       force: force,
     );
     if (res case Err<GeneratedSceneVideo>(:final failure)) {
@@ -2110,6 +2120,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       sceneDurationSec: scene.durationSec,
       mood: sceneMood(scene),
       title: project.title,
+      narrationMode: project.effectiveNarrationMode.wire,
       force: force,
     );
     _setVoiceRun(scene.id, switch (res) {
@@ -2327,7 +2338,11 @@ Map<String, String> voicesForScene(
 
 /// Voice-overs are part of the Shorts flow for now (voiceover + music under the
 /// clips); regular long-form projects keep their existing audio path.
-bool voiceoverEnabled(Project project) => primaryRatio(project) == '9:16';
+///
+/// A music-only story has no spoken words at all, so it has no voice-over step.
+bool voiceoverEnabled(Project project) =>
+    primaryRatio(project) == '9:16' &&
+    project.effectiveNarrationMode.hasSpeech;
 
 /// Scenes whose voice-over still has to be generated: a valid saved script and
 /// either no audio yet or a script edited since it was voiced. Scenes with no

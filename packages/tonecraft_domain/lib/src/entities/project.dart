@@ -23,6 +23,61 @@ enum VocalMode {
   }
 }
 
+/// Who tells a story project's tale. Only meaningful for the story flow; the
+/// song flow uses [VocalMode]. Wire strings mirror firestore.rules
+/// `narrationMode` and the server's `narration_mode`.
+enum NarrationMode {
+  /// An off-screen narrator tells the story; characters never speak on camera.
+  narratorOnly(
+    'narrator_only',
+    'Narrator only',
+    'A narrator tells the story; characters act but never speak.',
+  ),
+
+  /// Characters speak on camera (lip-synced); no narrator.
+  charactersSpeak(
+    'characters_speak',
+    'Characters speak',
+    'Characters talk on camera, lip-synced. No narrator.',
+  ),
+
+  /// A narrator plus characters who speak on camera.
+  mixed(
+    'mixed',
+    'Narrator + characters',
+    'A narrator frames the story and characters also speak on camera.',
+  ),
+
+  /// No spoken words at all: the story is told visually over background music.
+  musicOnly(
+    'music_only',
+    'Music only (no voice-over)',
+    'No spoken words. The story is told through action and background music.',
+  );
+
+  const NarrationMode(this.wire, this.label, this.description);
+  final String wire;
+  final String label;
+  final String description;
+
+  /// Whether the project has any generated voice-over/speech at all.
+  bool get hasSpeech => this != musicOnly;
+
+  /// Whether an off-screen narrator voice is part of the story.
+  bool get hasNarrator => this == narratorOnly || this == mixed;
+
+  /// Whether characters speak on camera (lip-synced).
+  bool get charactersSpeakOnCamera => this == charactersSpeak || this == mixed;
+
+  static NarrationMode? fromWire(String? value) {
+    if (value == null) return null;
+    for (final m in NarrationMode.values) {
+      if (m.wire == value) return m;
+    }
+    return null;
+  }
+}
+
 /// What kind of piece the creator is making. Drives the production flow
 /// (rhyme/song → lyrics pipeline, stories → voiceover pipeline) and the
 /// target running time. Wire strings mirror firestore.rules `projectType`.
@@ -175,6 +230,7 @@ class Project extends Equatable {
     required this.createdAt,
     required this.updatedAt,
     this.vocalMode,
+    this.narrationMode,
     this.productionFlow,
     this.projectType,
     this.entryMethod,
@@ -194,6 +250,10 @@ class Project extends Equatable {
   final String visualStyle;
   final String targetAge;
   final VocalMode? vocalMode;
+
+  /// Who tells a story (narrator / speaking characters / both / music only).
+  /// Null on projects made before this existed: they behave as `mixed`.
+  final NarrationMode? narrationMode;
   final ProductionFlow? productionFlow;
   final ProjectType? projectType;
   final EntryMethod? entryMethod;
@@ -222,12 +282,18 @@ class Project extends Equatable {
 
   bool get hasAudio => audio != null;
 
+  /// The narration mode in force: the stored one, else `mixed` (what every
+  /// story did before the setting existed).
+  NarrationMode get effectiveNarrationMode =>
+      narrationMode ?? NarrationMode.mixed;
+
   Project copyWith({
     String? title,
     String? concept,
     String? visualStyle,
     String? targetAge,
     VocalMode? vocalMode,
+    NarrationMode? narrationMode,
     ProductionFlow? productionFlow,
     ProjectType? projectType,
     EntryMethod? entryMethod,
@@ -254,6 +320,7 @@ class Project extends Equatable {
       visualStyle: visualStyle ?? this.visualStyle,
       targetAge: targetAge ?? this.targetAge,
       vocalMode: vocalMode ?? this.vocalMode,
+      narrationMode: narrationMode ?? this.narrationMode,
       productionFlow: productionFlow ?? this.productionFlow,
       projectType: projectType ?? this.projectType,
       entryMethod: entryMethod ?? this.entryMethod,
@@ -285,6 +352,7 @@ class Project extends Equatable {
     visualStyle,
     targetAge,
     vocalMode,
+    narrationMode,
     productionFlow,
     projectType,
     entryMethod,

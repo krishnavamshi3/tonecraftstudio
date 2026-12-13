@@ -132,6 +132,7 @@ class FakeScriptGenerationRepository implements ScriptGenerationRepository {
     required String visualStyle,
     required String targetAge,
     String vocalMode = 'mixed',
+    String narrationMode = 'mixed',
     String? agentModel,
     String? userNotes,
     String? currentScript,
@@ -417,6 +418,7 @@ class FakeSceneRecommendationRepository
     String visualStyle = '3D Stop-Motion Felt Storybook',
     String targetAge = 'Toddlers 2–5 yrs',
     String vocalMode = 'mixed',
+    String narrationMode = 'mixed',
     String title = 'ToneCraft Video',
     List<String> castCharacterIds = const [],
     String? agentModel,
@@ -554,6 +556,7 @@ class FakeVideoGenerationRepository implements VideoGenerationRepository {
   Scene? lastPreviousScene;
   String lastWorldBible = '';
   String? lastResolution;
+  String? lastNarrationMode;
   String? lastVideoModel;
   int lastCharacterCount = 0;
 
@@ -570,8 +573,10 @@ class FakeVideoGenerationRepository implements VideoGenerationRepository {
     Map<String, CastRole> castRoles = const {},
     String? videoModel,
     String? resolution,
+    String narrationMode = 'mixed',
     bool force = false,
   }) async {
+    lastNarrationMode = narrationMode;
     lastForce = force;
     aspectRatios.add(aspectRatio);
     lastPreviousScene = previousScene;
@@ -911,6 +916,7 @@ class FakeSceneVoiceoverGeneration
     int sceneDurationSec = 0,
     String? mood,
     String? title,
+    String narrationMode = 'mixed',
     bool force = false,
   }) async {
     requests.add({

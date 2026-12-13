@@ -35,6 +35,7 @@ from ...domain.failures import (
 )
 from ...domain.locations import LocationRef
 from ...domain.motion import ANIMATION_RULES, camera_or_default
+from ...domain.narration import NarrationMode, parse_narration_mode
 from ...domain.ports import (
     LedgerPort,
     MediaFetchPort,
@@ -85,6 +86,7 @@ class GenerateSceneRequest:
     animation_prompt: str = ""
     ideation_notes: str = ""
     lip_sync_intensity: str = "action_response"
+    narration_mode: str = "mixed"
     character_ids: tuple[str, ...] = ()
     singing_character_id: str | None = None
     extend_previous_scene: bool = False
@@ -158,6 +160,21 @@ def performance_instruction(
         f"{c.name}: {c.lip_sync_style}" for c in chars if c.lip_sync_style
     )
     lip = request.lip_sync_intensity
+    mode = parse_narration_mode(request.narration_mode)
+    if lip == "speaking" and not mode.characters_speak_on_camera:
+        if mode is NarrationMode.MUSIC_ONLY:
+            return (
+                f"SILENT SCENE — NO ONE SPEAKS and there is no dialogue. {names} tell "
+                "the story purely through expressive physical acting, gestures, "
+                "facial expressions and reactions; do NOT move any character's mouth "
+                f"as if talking. {notes}"
+            ).strip()
+        return (
+            "NARRATED SCENE — NO CHARACTER SPEAKS ON CAMERA. A narrator's voice-over "
+            f"is added later, so do NOT move any character's mouth as if talking. "
+            f"{names} act out the moment with expressive gestures, faces and "
+            f"reactions. {notes}"
+        ).strip()
     if lip == "speaking":
         return _speaking_instruction(request, names, notes, duration)
     if lip == "reaction_only":

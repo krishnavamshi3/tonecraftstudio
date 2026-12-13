@@ -47,6 +47,7 @@ abstract interface class VideoGenerationRepository {
     Map<String, CastRole> castRoles = const {},
     String? videoModel,
     String? resolution,
+    String narrationMode = 'mixed',
 
     /// Re-render even if a ready clip exists (replaces it; costs credits).
     bool force = false,

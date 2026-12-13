@@ -109,7 +109,7 @@ response `{ referenceImageUrl, modelUsed, styleDna }`. The client then persists 
 **CRUD is Firestore-direct** (client ↔ `/projects/{id}`, enforced by `isValidProject`), not Functions.
 Create must send the full `hasAll` shape: `id, ownerId, title, concept, visualStyle, targetAge,
 castCharacterIds, audio (null ok), deliverables, approvedForGeneration, approvedAt (null ok), outputs ({}),
-sceneCount, createdAt, updatedAt` (`concept` ≤ 20000 chars ≈ 2000 words; "audio only" = both `deliverables.generate*` false); optional `vocalMode / productionFlow / projectType (rhyme|song|short_story|long_story|rhyme_short|story_short — the `_short` types are YouTube Shorts: 9:16 only, 20–60 s) / entryMethod / creditBudget /
+sceneCount, createdAt, updatedAt` (`concept` ≤ 20000 chars ≈ 2000 words; "audio only" = both `deliverables.generate*` false); optional `vocalMode / narrationMode (narrator_only|characters_speak|mixed|music_only — story flow only; absent = mixed; `music_only` = no voice-over at all, told through action + background music) / productionFlow / projectType (rhyme|song|short_story|long_story|rhyme_short|story_short — the `_short` types are YouTube Shorts: 9:16 only, 20–60 s) / entryMethod / creditBudget /
 scriptText / transcriptText` only when set (a null would fail the enum rules). Scenes live in the
 `/projects/{id}/scenes` subcollection (Phase 3), not on the project doc. `local-media` (legacy #13) is
 superseded — it recovered assets from the local filesystem, irrelevant with GCS + Firestore.
@@ -118,7 +118,7 @@ superseded — it recovered assets from the local filesystem, irrelevant with GC
 
 `generate_script` (Bearer ID token):
 - request `{ docType: 'lyric'|'storyscript', agentModel?, userNotes?, currentScript?, projectId?,
-  project: { title, concept, visualStyle, targetAge, vocalMode }, characters: [{ name, role, styleDna }] }`
+  project: { title, concept, visualStyle, targetAge, vocalMode, narrationMode? }, characters: [{ name, role, styleDna }] }`
 - response `{ scriptText, docType, modelUsed, creditsUsed }`
 - `currentScript` (re-ideation, `lyric` and `storyscript`): the model **revises** that text applying `userNotes` as the
   requested changes, returning the full revised script. Cast + concept always come from the project.
@@ -412,3 +412,10 @@ Phase 3).
   tags that exist in the library (case-insensitive, canonical casing returned); an unknown/hallucinated tag is dropped, and
   a missing one falls back to the first known `@Tag` in the scene's `visualPrompt`. `direct_scenes` never clears a scene's
   existing location (omitted/unknown ⇒ keep) and receives each scene's `currentLocationTag`.
+
+### `narrationMode` (story flow) — consumed by
+`generate_script` (`project.narrationMode`: script prompt rules — narrator-only has no character dialogue, characters-speak has no
+Narrator, music-only has no Dialogue block), `recommend_scenes` and `direct_scenes` (`narrationMode`: narrator-only/music-only scenes
+are never on-camera speech — `lipSyncIntensity` forced to `action_response`, no singer), `generate_scene` (`narrationMode`: a
+`speaking` scene renders as silent acting), `generate_scene_voiceover` (`narrationMode`: 400 `validation` — music-only has no
+voice-over; narrator-only refuses character lines; characters-speak refuses Narrator lines). Omitted/unknown = `mixed`.

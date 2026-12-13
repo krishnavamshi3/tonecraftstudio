@@ -248,6 +248,7 @@ class _CreateProjectSheetState extends ConsumerState<_CreateProjectSheet> {
   final _concept = ConceptFormController();
   final _budget = TextEditingController();
   ProjectType _type = ProjectType.rhyme;
+  NarrationMode _narration = NarrationMode.narratorOnly;
   String _visualStyle = kVisualStyles.first;
   String _targetAge = kTargetAges[1];
   FrameTarget _frames = FrameTarget.both;
@@ -288,6 +289,7 @@ class _CreateProjectSheetState extends ConsumerState<_CreateProjectSheet> {
           visualStyle: _visualStyle,
           targetAge: _targetAge,
           projectType: _type,
+          narrationMode: _narration,
           deliverables: _frames.applyTo(const Deliverables()),
           creditBudget: budget,
         );
@@ -333,6 +335,13 @@ class _CreateProjectSheetState extends ConsumerState<_CreateProjectSheet> {
               if (v.isShort) _frames = FrameTarget.short;
             }),
           ),
+          if (_type.flow == ProductionFlow.storyVoiceover) ...[
+            const SizedBox(height: 12),
+            NarrationModeDropdown(
+              value: _narration,
+              onChanged: (v) => setState(() => _narration = v),
+            ),
+          ],
           const SizedBox(height: 12),
           OptionDropdown(
             label: 'Audience (target age)',

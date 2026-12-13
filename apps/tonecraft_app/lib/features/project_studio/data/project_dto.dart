@@ -20,6 +20,7 @@ class ProjectDto {
       visualStyle: data['visualStyle'] as String? ?? '',
       targetAge: data['targetAge'] as String? ?? '',
       vocalMode: VocalMode.fromWire(data['vocalMode'] as String?),
+      narrationMode: NarrationMode.fromWire(data['narrationMode'] as String?),
       productionFlow: ProductionFlow.fromWire(
         data['productionFlow'] as String?,
       ),
@@ -105,6 +106,7 @@ class ProjectDto {
 
   static void _putOptional(Map<String, dynamic> map, Project p) {
     if (p.vocalMode != null) map['vocalMode'] = p.vocalMode!.wire;
+    if (p.narrationMode != null) map['narrationMode'] = p.narrationMode!.wire;
     if (p.productionFlow != null) {
       map['productionFlow'] = p.productionFlow!.wire;
     }

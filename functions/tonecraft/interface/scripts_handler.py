@@ -34,6 +34,7 @@ def handle_generate_script(
         visual_style=str(project.get("visualStyle") or ""),
         target_age=str(project.get("targetAge") or ""),
         vocal_mode=str(project.get("vocalMode") or "mixed"),
+        narration_mode=str(project.get("narrationMode") or "mixed"),
         agent_model=_opt_str(body.get("agentModel")),
         user_notes=_opt_str(body.get("userNotes")),
         current_script=_opt_str(body.get("currentScript")),

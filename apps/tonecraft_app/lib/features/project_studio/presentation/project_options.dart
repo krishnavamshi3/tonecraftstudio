@@ -178,6 +178,47 @@ class ProjectTypeDropdown extends StatelessWidget {
   }
 }
 
+/// Who tells the story: narrator, speaking characters, both, or music only.
+/// Shown for story project types only.
+class NarrationModeDropdown extends StatelessWidget {
+  const NarrationModeDropdown({
+    super.key,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final NarrationMode value;
+  final ValueChanged<NarrationMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<NarrationMode>(
+          initialValue: value,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Who tells the story'),
+          items: [
+            for (final m in NarrationMode.values)
+              DropdownMenuItem(value: m, child: Text(m.label)),
+          ],
+          onChanged: (v) {
+            if (v != null) onChanged(v);
+          },
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 4, left: 12),
+          child: Text(
+            value.description,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// Frame-target picker (16:9, 9:16, both, audio only).
 class FrameTargetDropdown extends StatelessWidget {
   const FrameTargetDropdown({

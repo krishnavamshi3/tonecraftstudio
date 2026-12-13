@@ -2865,6 +2865,7 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
   late String _visualStyle;
   late String _targetAge;
   late ProjectType _type;
+  late NarrationMode _narration;
   late FrameTarget _frames;
   late String _imageModel;
   late String _videoModel;
@@ -2881,6 +2882,7 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
     _visualStyle = p.visualStyle;
     _targetAge = p.targetAge;
     _type = p.projectType ?? ProjectType.rhyme;
+    _narration = p.effectiveNarrationMode;
     _frames = FrameTarget.fromDeliverables(p.deliverables);
     _imageModel = p.deliverables.imageModel;
     _videoModel = p.deliverables.videoModel;
@@ -2925,6 +2927,9 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
       visualStyle: _visualStyle,
       targetAge: _targetAge,
       projectType: _type,
+      narrationMode: _type.flow == ProductionFlow.storyVoiceover
+          ? _narration
+          : null,
       deliverables: _frames
           .applyTo(widget.project.deliverables)
           .copyWith(imageModel: _imageModel, videoModel: _videoModel),
@@ -3004,6 +3009,13 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
                   if (v.isShort) _frames = FrameTarget.short;
                 }),
               ),
+              if (_type.flow == ProductionFlow.storyVoiceover) ...[
+                const SizedBox(height: 12),
+                NarrationModeDropdown(
+                  value: _narration,
+                  onChanged: (v) => setState(() => _narration = v),
+                ),
+              ],
               const SizedBox(height: 12),
               OptionDropdown(
                 label: 'Audience (target age)',

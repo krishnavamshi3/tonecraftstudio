@@ -602,6 +602,19 @@ test('project accepts a valid projectType and rejects an unknown one', async () 
   await assertFails(setDoc(doc(db, 'projects', 'proj_t2'), bad));
 });
 
+test('project accepts a valid narrationMode and rejects an unknown one; owner can change it', async () => {
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  for (const [i, m] of ['narrator_only', 'characters_speak', 'mixed', 'music_only'].entries()) {
+    const ok = { ...validProject('creatorUid', `proj_nm${i}`), projectType: 'short_story', narrationMode: m };
+    await assertSucceeds(setDoc(doc(db, 'projects', `proj_nm${i}`), ok));
+  }
+  const bad = { ...validProject('creatorUid', 'proj_nm_bad'), narrationMode: 'shouting' };
+  await assertFails(setDoc(doc(db, 'projects', 'proj_nm_bad'), bad));
+  const ref = doc(db, 'projects', 'proj_nm0');
+  await assertSucceeds(updateDoc(ref, { narrationMode: 'music_only', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { narrationMode: 'nope', updatedAt: serverTimestamp() }));
+});
+
 // Cast: adding vault characters to a project (castCharacterIds + castRoles) is
 // a normal owner update and must pass — mirrors the app's ProjectDto.toUpdateMap.
 test('owner can add characters + roles to a created project (app update shape)', async () => {

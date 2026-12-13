@@ -17,6 +17,7 @@ from ...domain.entities.script import ScriptDocType, ScriptResult
 from ...domain.failures import ProviderFailure
 from ...domain.formats.script_format import parse_script
 from ...domain.formats.script_tagging import tag_cast_mentions
+from ...domain.narration import parse_narration_mode, script_rules
 from ...domain.ports import LedgerPort, TextGenerationPort
 from ...domain.result import Err, Ok, Result
 from ...domain.tags import make_tag
@@ -66,6 +67,7 @@ class GenerateScriptRequest:
     visual_style: str
     target_age: str
     vocal_mode: str = "mixed"
+    narration_mode: str = "mixed"
     agent_model: str | None = None
     user_notes: str | None = None
     # When set (story re-ideation), the model revises this script instead of
@@ -166,7 +168,8 @@ Rules:
 - TAGGING (required): refer to every cast member ONLY by their exact @Tag from "Cast Characters" above - in the Cast header, every Characters line, the speaker of every Dialogue line, the subject of every Action line, and whenever you mention them inside Setting or Action text. Never use a bare name for a cast member. Do NOT put "@" inside the spoken words of a Dialogue line (spoken words are plain text). "Narrator" is not a tag.
 - Only use characters from the Cast. Every Dialogue speaker must be in that scene's Characters line, or be "Narrator".
 - Action lines name a character from that scene's Characters; the optional [start-end] range is in seconds from scene start and must fit inside Duration.
-- Keep dialogue concise and natural for voice-over and lip sync."""
+- Keep dialogue concise and natural for voice-over and lip sync.
+{script_rules(parse_narration_mode(request.narration_mode))}"""
 
     return f"""You are a children's nursery rhyme lyricist for ToneCraft.
 Write catchy, rhythmic, duration-free Song Lyrics in the EXACT format shown below. Do NOT include any timestamps or second durations.

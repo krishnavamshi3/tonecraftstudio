@@ -31,6 +31,7 @@ from ...domain.failures import (
     PermissionFailure,
     ValidationFailure,
 )
+from ...domain.narration import parse_narration_mode, speaker_problem
 from ...domain.ports import ScenePersistencePort
 from ...domain.result import Err, Ok, Result
 from .generate_voiceover_use_case import (
@@ -56,6 +57,7 @@ class SceneVoiceoverRequest:
     mood: str | None = None  # default delivery when a line has no [style]
     project_title: str | None = None
     force: bool = False
+    narration_mode: str = "mixed"
 
 
 @dataclass(frozen=True)
@@ -114,6 +116,12 @@ class GenerateSceneVoiceoverUseCase:
             voices = assign_voices(speakers, dict(request.voices))
         except VoiceoverScriptError as exc:
             return Err(ValidationFailure(str(exc)))
+
+        problem = speaker_problem(
+            parse_narration_mode(request.narration_mode), speakers
+        )
+        if problem:
+            return Err(ValidationFailure(problem))
 
         script = canonical_script(lines)
         claim = self._scenes.claim_voiceover(

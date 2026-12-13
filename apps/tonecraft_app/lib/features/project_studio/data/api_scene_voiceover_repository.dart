@@ -22,6 +22,7 @@ class ApiSceneVoiceoverRepository
     int sceneDurationSec = 0,
     String? mood,
     String? title,
+    String narrationMode = 'mixed',
     bool force = false,
   }) async {
     final res = await _api.postJson(
@@ -35,6 +36,7 @@ class ApiSceneVoiceoverRepository
         'sceneDurationSec': sceneDurationSec,
         if (mood != null && mood.isNotEmpty) 'mood': mood,
         if (title != null && title.isNotEmpty) 'title': title,
+        'narrationMode': narrationMode,
         if (force) 'force': true,
       },
       receiveTimeout: const Duration(minutes: 3),

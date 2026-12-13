@@ -65,6 +65,7 @@ abstract interface class SceneVoiceoverGenerationRepository {
     int sceneDurationSec = 0,
     String? mood,
     String? title,
+    String narrationMode = 'mixed',
 
     /// Re-render even if this script already has audio (costs credits).
     bool force = false,

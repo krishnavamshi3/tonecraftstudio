@@ -50,6 +50,7 @@ def handle_recommend_scenes(
         visual_style=str(body.get("visualStyle") or "3D Stop-Motion Felt Storybook"),
         target_age=str(body.get("targetAge") or "Toddlers 2–5 yrs"),
         vocal_mode=str(body.get("vocalMode") or "mixed"),
+        narration_mode=str(body.get("narrationMode") or "mixed"),
         cast=tuple(active_cast),
         locations=locations_from(body.get("locations")),
         title=str(body.get("title") or "ToneCraft Video"),
