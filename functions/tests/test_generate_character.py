@@ -242,3 +242,23 @@ def test_edit_without_base_image_or_fetch_fails_validation():
         USER,
     )
     assert isinstance(no_fetch.failure, ValidationFailure)
+
+
+def test_group_kind_sends_every_member_reference_and_group_prompt():
+    use_case, image, _ = _build_with_media()
+    result = use_case.execute(
+        GenerateCharacterRequest(
+            name="Mimi & Mum",
+            prompt="Mimi and Mum together",
+            kind="group",
+            reference_image_urls=(STORAGE,) * 6,
+        ),
+        USER,
+    )
+    assert isinstance(result, Ok)
+    sent = image.last_request
+    assert sent is not None
+    assert len(sent.reference_images) == 5  # group cap, not the 3 of a normal look
+    assert "GROUP character reference" in sent.prompt
+    assert "Mimi and Mum together" in sent.prompt
+    assert sent.aspect_ratio == "1:1"

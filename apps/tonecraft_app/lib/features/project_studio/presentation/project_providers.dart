@@ -1293,6 +1293,46 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     );
   }
 
+  /// Remove a scene's generated output: [frames] (draft + final), [clips]
+  /// (16:9 + 9:16), or both. The scene plan itself is kept, and an approved
+  /// scene loses its approval when its frames go.
+  Future<Result<Scene>> clearSceneContent(
+    Scene scene, {
+    bool frames = false,
+    bool clips = false,
+  }) {
+    return _withState(
+      () => _scenes.updateScene(_cleared(scene, frames, clips)),
+    );
+  }
+
+  /// [clearSceneContent] for every scene in [scenes]; returns how many changed.
+  Future<Result<int>> clearAllGeneratedContent(
+    List<Scene> scenes, {
+    bool frames = true,
+    bool clips = true,
+  }) {
+    return _withState(() async {
+      var changed = 0;
+      for (final s in scenes) {
+        final next = _cleared(s, frames, clips);
+        if (next == s) continue;
+        final res = await _scenes.updateScene(next);
+        if (res case Err<Scene>(:final failure)) return Result.err(failure);
+        changed++;
+      }
+      return Result.ok(changed);
+    });
+  }
+
+  Scene _cleared(Scene s, bool frames, bool clips) => s.copyWith(
+    clearDraftFrame: frames,
+    clearFinalFrame: frames,
+    clearClip16x9: clips,
+    clearClip9x16: clips,
+    sceneApproved: frames ? false : null,
+  );
+
   Future<Result<void>> delete(String id) {
     return _withState(() => _repo.deleteProject(id));
   }
@@ -1358,18 +1398,40 @@ List<Character> sceneCastFor(
   Project project,
   List<Character> all,
 ) {
-  // The scene's own cast plus anyone '@tagged' in its prompt, so a mentioned
-  // character's image is always sent even if they were never added to the cast.
-  final ids = scene.characterIds.toSet();
-  final mentioned = {
-    for (final t in Tag.extract(scene.visualPrompt)) Tag.key(t),
-  };
-  final onScene = all
-      .where((c) => ids.contains(c.id) || mentioned.contains(Tag.key(c.handle)))
-      .toList();
-  if (onScene.isNotEmpty) return onScene;
+  // Only characters this project may use: Global ones and its own.
+  final usable = [
+    for (final c in all)
+      if (c.isGlobal || c.projectId == project.id) c,
+  ];
   final cast = project.castCharacterIds.toSet();
-  return all.where((c) => cast.contains(c.id)).toList();
+  final byId = {for (final c in usable) c.id: c};
+  final out = <Character>[];
+  void add(Character? c) {
+    if (c != null && !out.any((o) => o.id == c.id)) out.add(c);
+  }
+
+  // The scene's own cast first (by id — unambiguous).
+  for (final id in scene.characterIds) {
+    add(byId[id]);
+  }
+  // Then anyone '@tagged' in its prompt. Several characters can share a handle
+  // (a Global one and a project copy, or a look of the same name), so pick the
+  // one already in the scene/cast, then the project's own, then the first —
+  // never "whichever the stream listed first".
+  for (final t in Tag.extract(scene.visualPrompt)) {
+    final key = Tag.key(t);
+    final matches = usable.where((c) => Tag.key(c.handle) == key).toList();
+    if (matches.isEmpty || matches.any((m) => out.any((o) => o.id == m.id))) {
+      continue;
+    }
+    add(
+      matches.where((c) => cast.contains(c.id)).firstOrNull ??
+          matches.where((c) => c.projectId == project.id).firstOrNull ??
+          matches.first,
+    );
+  }
+  if (out.isNotEmpty) return out;
+  return usable.where((c) => cast.contains(c.id)).toList();
 }
 
 final projectStudioControllerProvider =

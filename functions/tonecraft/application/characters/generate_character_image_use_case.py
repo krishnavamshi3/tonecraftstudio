@@ -43,11 +43,20 @@ _PROP_TEMPLATE = (
     "with consistent shape, colours and materials for multi-scene video continuity, "
     "no characters, no text, no watermark: {prompt}"
 )
+_GROUP_TEMPLATE = (
+    "Children's animation production GROUP character reference: every character "
+    "from the attached reference images appears together in ONE image, standing side "
+    "by side, full body, facing the camera, on a clean neutral light-gray studio "
+    "backdrop. Keep each character's identity, face, colours, outfit and art style "
+    "exactly as in its own reference image; do not merge, add or drop characters; "
+    "no text, no watermark: {prompt}"
+)
 _REFERENCE_SUFFIX = (
     " Use the attached reference image(s) only as visual guidance for the look "
     "(shape, colours, outfit, materials, style); do not copy their background or any text."
 )
 MAX_REFERENCE_IMAGES = 3
+MAX_GROUP_MEMBERS = 5
 _STORAGE_HOSTS = ("firebasestorage.googleapis.com", "storage.googleapis.com")
 _log = logging.getLogger(__name__)
 
@@ -75,7 +84,7 @@ class GenerateCharacterRequest:
     quality: str | None = None
     project_id: str | None = None
     project_title: str | None = None
-    kind: str = "character"  # 'character' | 'location' | 'prop'
+    kind: str = "character"  # 'character' | 'location' | 'prop' | 'group'
     # Edit mode (Flow-style "What do you want to change?"): the current image +
     # the requested change; `prompt` may then be blank.
     base_image_url: str | None = None
@@ -110,6 +119,7 @@ class GenerateCharacterImageUseCase:
         instruction = (request.edit_instruction or "").strip()
         is_location = request.kind == "location"
         is_prop = request.kind == "prop"
+        is_group = request.kind == "group"
         noun = "Location" if is_location else "Prop" if is_prop else "Character"
         editing = bool(instruction)
         if editing and not request.base_image_url:
@@ -123,7 +133,8 @@ class GenerateCharacterImageUseCase:
                 return Err(ValidationFailure("Could not load the current image to edit."))
             base_refs = (fetched,)
 
-        ref_urls = tuple(u for u in request.reference_image_urls if u)[:MAX_REFERENCE_IMAGES]
+        max_refs = MAX_GROUP_MEMBERS if is_group else MAX_REFERENCE_IMAGES
+        ref_urls = tuple(u for u in request.reference_image_urls if u)[:max_refs]
         extra_refs: list[FetchedMedia] = []
         for ref_url in ref_urls:
             if not _is_storage_url(ref_url):
@@ -156,7 +167,7 @@ class GenerateCharacterImageUseCase:
             if denied is not None:
                 return Err(denied)
 
-        suffix = _REFERENCE_SUFFIX if extra_refs else ""
+        suffix = _REFERENCE_SUFFIX if extra_refs and not is_group else ""
         try:
             image = self._image.generate(
                 ImageGenerationRequest(
@@ -168,6 +179,8 @@ class GenerateCharacterImageUseCase:
                             if is_location
                             else _PROP_TEMPLATE
                             if is_prop
+                            else _GROUP_TEMPLATE
+                            if is_group
                             else _PROMPT_TEMPLATE
                         ).format(prompt=prompt)
                         + suffix

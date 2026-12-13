@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
+import '../../../design_system/media/media_viewer.dart';
 import '../../../design_system/video/inline_video_player.dart';
 import '../../character_vault/presentation/character_providers.dart';
 import '../data/clip_downloader.dart';
@@ -20,6 +21,7 @@ import 'project_options.dart';
 import 'project_overview.dart';
 import 'project_providers.dart';
 import 'project_steps.dart';
+import 'scene_references.dart';
 import 'song_steps.dart';
 import 'story_steps.dart';
 
@@ -591,6 +593,36 @@ class _ScenesSection extends ConsumerWidget {
     }
   }
 
+  Future<void> _deleteAll(
+    BuildContext context,
+    WidgetRef ref,
+    List<Scene> scenes,
+  ) async {
+    final ok = await confirmAction(
+      context,
+      title: 'Delete all generated content?',
+      message:
+          'Removes every scene\'s draft/final frames and video clips. Your '
+          'scene plan, characters and locations are kept. Regenerating uses '
+          'credits.',
+      confirmLabel: 'Delete all',
+    );
+    if (!ok || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .clearAllGeneratedContent(scenes);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(switch (res) {
+          Ok<int>(:final value) =>
+            'Cleared generated content from $value scene(s).',
+          Err<int>(:final failure) => failure.message,
+        }),
+      ),
+    );
+  }
+
   Future<void> _approveAll(
     BuildContext context,
     WidgetRef ref,
@@ -719,6 +751,28 @@ class _ScenesSection extends ConsumerWidget {
                         ),
                   icon: const Icon(Icons.done_all_rounded),
                   label: const Text('Approve all'),
+                ),
+              ),
+            if (hasScenes &&
+                (scenesAsync.valueOrNull ?? const []).any(
+                  (s) =>
+                      s.hasDraftFrame ||
+                      s.hasFinalFrame ||
+                      s.hasClip16x9 ||
+                      s.hasClip9x16,
+                ))
+              Tooltip(
+                message: 'Delete every generated frame and clip',
+                child: OutlinedButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () => _deleteAll(
+                          context,
+                          ref,
+                          scenesAsync.valueOrNull ?? const [],
+                        ),
+                  icon: const Icon(Icons.delete_sweep_outlined),
+                  label: const Text('Delete all generated'),
                 ),
               ),
             if (hasScenes)
@@ -944,6 +998,32 @@ class _SceneTile extends ConsumerWidget {
                     icon: const Icon(Icons.download_rounded, size: 20),
                     onPressed: () => _downloadClips(context, ref),
                   ),
+                if (scene.hasDraftFrame ||
+                    scene.hasFinalFrame ||
+                    scene.hasClip16x9 ||
+                    scene.hasClip9x16)
+                  PopupMenuButton<String>(
+                    tooltip: 'Delete generated content',
+                    icon: const Icon(Icons.delete_outline, size: 20),
+                    enabled: !busy,
+                    onSelected: (v) => _delete(context, ref, v),
+                    itemBuilder: (_) => [
+                      if (scene.hasDraftFrame || scene.hasFinalFrame)
+                        const PopupMenuItem(
+                          value: 'frames',
+                          child: Text('Delete frames'),
+                        ),
+                      if (scene.hasClip16x9 || scene.hasClip9x16)
+                        const PopupMenuItem(
+                          value: 'clips',
+                          child: Text('Delete clips'),
+                        ),
+                      const PopupMenuItem(
+                        value: 'all',
+                        child: Text('Delete frames and clips'),
+                      ),
+                    ],
+                  ),
                 if (scene.sceneApproved)
                   Icon(
                     Icons.check_circle,
@@ -972,6 +1052,7 @@ class _SceneTile extends ConsumerWidget {
             ),
             const SizedBox(height: 6),
             _SceneLocationPicker(project: project, scene: scene),
+            SceneReferences(scene: scene, project: project),
             _FrameRunBanner(
               sceneId: scene.id,
               onRetry: busy ? null : (tier) => _frame(context, ref, tier),
@@ -987,19 +1068,17 @@ class _SceneTile extends ConsumerWidget {
             ],
             if (hasFrame) ...[
               const SizedBox(height: 10),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: Image.network(
-                    frameUrl,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => Container(
-                      color: theme.colorScheme.surfaceContainerHighest,
-                      alignment: Alignment.center,
-                      child: const Icon(Icons.broken_image_outlined),
-                    ),
-                  ),
+              MediaTile(
+                imageUrl: frameUrl,
+                aspectRatio: 16 / 9,
+                label: scene.finalFrameUrl?.isNotEmpty == true
+                    ? 'Final'
+                    : 'Draft',
+                onOpen: () => showImageViewer(
+                  context,
+                  url: frameUrl,
+                  title:
+                      'Scene ${scene.index} · ${scene.title.isEmpty ? 'Untitled' : scene.title}',
                 ),
               ),
             ],
@@ -1051,6 +1130,37 @@ class _SceneTile extends ConsumerWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Future<void> _delete(BuildContext context, WidgetRef ref, String what) async {
+    final frames = what != 'clips';
+    final clips = what != 'frames';
+    final ok = await confirmAction(
+      context,
+      title: 'Delete generated content?',
+      message:
+          'Removes scene ${scene.index}\'s '
+          '${frames && clips
+              ? 'frames and clips'
+              : frames
+              ? 'frames'
+              : 'clips'}'
+          '. The scene plan is kept; regenerating uses credits.',
+      confirmLabel: 'Delete',
+    );
+    if (!ok || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .clearSceneContent(scene, frames: frames, clips: clips);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(switch (res) {
+          Ok<Scene>() => 'Deleted.',
+          Err<Scene>(:final failure) => failure.message,
+        }),
       ),
     );
   }
@@ -1290,7 +1400,6 @@ class _ClipControls extends StatelessWidget {
             keyframeUrl: keyframe,
             aspectRatio: 9 / 16,
             label: '9:16 clip ready',
-            compact: true,
           ),
         ],
       ],
@@ -1341,85 +1450,44 @@ class _ClipButton extends StatelessWidget {
   }
 }
 
-/// A rendered scene clip: an inline [InlineVideoPlayer] when the clip URL is
-/// playable (poster = the approved keyframe), else a static keyframe still with
-/// a ready badge (the clip exists but has no servable URL yet).
+/// A rendered scene clip as a small tile (poster = the keyframe); tap to play
+/// it full screen.
 class _ClipPreview extends StatelessWidget {
   const _ClipPreview({
     required this.clipUrl,
     required this.keyframeUrl,
     required this.aspectRatio,
     required this.label,
-    this.compact = false,
   });
 
   final String? clipUrl;
   final String? keyframeUrl;
   final double aspectRatio;
   final String label;
-  final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final Widget preview;
-    if (isPlayableVideoUrl(clipUrl)) {
-      preview = InlineVideoPlayer(
-        url: clipUrl!,
-        aspectRatio: aspectRatio,
-        posterUrl: keyframeUrl,
-      );
-    } else {
-      preview = ClipRRect(
-        borderRadius: BorderRadius.circular(8),
-        child: AspectRatio(
+    final playable = isPlayableVideoUrl(clipUrl);
+    return MediaTile(
+      imageUrl: keyframeUrl,
+      aspectRatio: aspectRatio,
+      isVideo: true,
+      label: playable ? label : '$label · not playable yet',
+      onOpen: () {
+        if (!playable) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('This clip has no playable URL yet.')),
+          );
+          return;
+        }
+        showVideoViewer(
+          context,
+          url: clipUrl!,
           aspectRatio: aspectRatio,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (keyframeUrl != null)
-                Image.network(
-                  keyframeUrl!,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => Container(
-                    color: theme.colorScheme.surfaceContainerHighest,
-                  ),
-                )
-              else
-                Container(color: theme.colorScheme.surfaceContainerHighest),
-              Container(color: Colors.black26),
-              Positioned(
-                left: 6,
-                bottom: 6,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black54,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    label,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    // Keep a 9:16 preview from dominating the card width.
-    return compact
-        ? Align(
-            alignment: Alignment.centerLeft,
-            child: SizedBox(width: 160, child: preview),
-          )
-        : preview;
+          title: label,
+        );
+      },
+    );
   }
 }
 

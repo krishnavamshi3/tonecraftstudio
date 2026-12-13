@@ -55,6 +55,7 @@ class AssetEditorView extends StatelessWidget {
     required this.busy,
     this.errorText,
     this.onNameChanged,
+    this.extraSection,
   });
 
   final String kindLabel; // 'Character' | 'Location'
@@ -90,6 +91,9 @@ class AssetEditorView extends StatelessWidget {
   final bool busy;
   final String? errorText;
   final ValueChanged<String>? onNameChanged;
+
+  /// Optional block under the tag line (e.g. the character group picker).
+  final Widget? extraSection;
 
   @override
   Widget build(BuildContext context) {
@@ -163,6 +167,10 @@ class _InfoPane extends StatelessWidget {
             ),
           ],
         ),
+        if (view.extraSection != null) ...[
+          const SizedBox(height: 12),
+          view.extraSection!,
+        ],
         const SizedBox(height: 16),
         TextField(
           controller: view.info,

@@ -204,4 +204,51 @@ void sceneCastTests() {
     final cast = sceneCastFor(scene, project, [mimi, mother]);
     expect(cast.map((c) => c.id), containsAll(['char_mimi', 'char_mum']));
   });
+
+  test('sceneCastFor resolves a shared @handle to the cast/project one', () {
+    final global = _char('char_global', 'Mimi'); // projectId null
+    final other = _char('char_other', 'Mimi', projectId: 'someone_else');
+    final mine = _char('char_mine', 'Mimi', projectId: 'p');
+    final scene = _scene().copyWith(
+      characterIds: const [],
+      visualPrompt: '@Mimi waves.',
+    );
+    final project = Project(
+      id: 'p',
+      ownerId: 'uid-1',
+      title: 't',
+      concept: '',
+      visualStyle: '',
+      targetAge: '',
+      castCharacterIds: const ['char_mine'],
+      deliverables: const Deliverables(),
+      approvedForGeneration: false,
+      sceneCount: 1,
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
+    final cast = sceneCastFor(scene, project, [other, global, mine]);
+    expect(cast.map((c) => c.id), ['char_mine']);
+  });
+
+  test('copyWith clear flags drop frames and clips and reset status', () {
+    final s = _scene().copyWith(
+      draftFrameUrl: 'd',
+      draftFrameStatus: 'ready',
+      finalFrameUrl: 'f',
+      finalFrameStatus: 'ready',
+      clip16x9Url: 'c',
+      status16x9: 'ready',
+    );
+    final cleared = s.copyWith(
+      clearDraftFrame: true,
+      clearFinalFrame: true,
+      clearClip16x9: true,
+    );
+    expect(cleared.draftFrameUrl, isNull);
+    expect(cleared.finalFrameUrl, isNull);
+    expect(cleared.clip16x9Url, isNull);
+    expect(cleared.draftFrameStatus, 'idle');
+    expect(cleared.status16x9, 'pending');
+  });
 }

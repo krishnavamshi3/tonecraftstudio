@@ -299,7 +299,7 @@ Phase 3).
   `locations?: [{ name, tag?, description, referenceImages: [url] }]`; characters accept `tag`. Scenes accept `locationTag`.
   The server also resolves any `@Tag` written in a scene's `visualPrompt`: tagged characters are added to the scene's
   roster (frames) and the tagged location's description (+ first reference image for frames) joins the prompt.
-- `characters_generate` also accepts `kind: 'location'` (location prompt template, 16:9), `kind: 'prop'` (single-object reference, 1:1 — used for recurring props like a red toy) and **edit mode**:
+- `characters_generate` also accepts `kind: 'location'` (location prompt template, 16:9), `kind: 'group'` (several existing characters drawn together as one new character; `referenceImageUrls` = the members' main images, up to 5, 1:1), `kind: 'prop'` (single-object reference, 1:1 — used for recurring props like a red toy) and **edit mode**:
 - `characters_generate` also accepts `referenceImageUrls: string[]` (≤ 3, **our Firebase Storage URLs only** — anything else is a 400): uploaded images the result should resemble (look/colours/outfit). Guidance only; they are never saved as the asset's image. Works with create and edit mode. A model reply with no image now returns a 502 whose message gives the reason (e.g. safety filter) instead of a generic one.
   `baseImageUrl` + `editInstruction` attach the current image and apply only the requested change (`prompt` may be blank).
   Ledger action reads "Edited …" in edit mode.
