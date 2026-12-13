@@ -8,6 +8,7 @@ import '../../features/auth/presentation/access_denied_page.dart';
 import '../../features/auth/presentation/auth_providers.dart';
 import '../../features/auth/presentation/sign_in_page.dart';
 import '../../features/character_vault/presentation/character_vault_page.dart';
+import '../../features/profile/presentation/profile_page.dart';
 import '../../features/project_studio/presentation/project_detail_page.dart';
 import '../../features/project_studio/presentation/project_studio_page.dart';
 import '../../features/status/presentation/pages/status_page.dart';
@@ -56,6 +57,17 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         name: ProjectDetailPage.routeName,
         builder: (context, state) =>
             ProjectDetailPage(projectId: state.pathParameters['id'] ?? ''),
+        routes: [
+          // script | cast | scenes | export | details | credits
+          GoRoute(
+            path: ':step',
+            name: 'project-step',
+            builder: (context, state) => ProjectStepPage(
+              projectId: state.pathParameters['id'] ?? '',
+              slug: state.pathParameters['step'] ?? '',
+            ),
+          ),
+        ],
       ),
       GoRoute(
         path: CharacterVaultPage.routePath,
@@ -69,6 +81,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         redirect: (context, state) =>
             ref.read(isAdminProvider) ? null : ProjectStudioPage.routePath,
         builder: (context, state) => const AdminAllowlistPage(),
+      ),
+      GoRoute(
+        path: ProfilePage.routePath,
+        name: ProfilePage.routeName,
+        builder: (context, state) => const ProfilePage(),
       ),
       GoRoute(
         path: StatusPage.routePath,

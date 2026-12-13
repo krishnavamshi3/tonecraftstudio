@@ -41,5 +41,7 @@ abstract interface class AssemblyRepository {
     bool upscale1080p = false,
     bool allowAnimaticFallback = false,
     String shortsMode = 'reframe_highlights',
+    // Story flow: keep each clip's generated speech; no master track needed.
+    bool useClipAudio = false,
   });
 }

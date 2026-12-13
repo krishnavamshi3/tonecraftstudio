@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ...domain.character_images import usable_reference
 from ...domain.entities.authenticated_user import AuthenticatedUser
 from ...domain.entities.ledger import LedgerEntry
 from ...domain.entities.media import FetchedMedia
@@ -233,10 +234,14 @@ class GenerateFrameUseCase:
         images: list[FetchedMedia] = []
         notes: list[str] = []
 
-        def add(url: str, note: str) -> None:
+        def add(url: str, note: str, *, character: bool = False) -> None:
             if not url or len(images) >= _MAX_PARTS - 1:
                 return
             media = self._fetch(url)
+            if character and media is not None:
+                # Skip unsupported/oversized character art instead of failing
+                # the whole generation (see domain/character_images.py).
+                media = usable_reference(media)
             if media is None:
                 return
             images.append(media)
@@ -256,6 +261,7 @@ class GenerateFrameUseCase:
             add(
                 ch.reference_image_url,
                 f"is character {ch.name} ({ch.role}): {ch.style_dna[:160]}",
+                character=True,
             )
 
         prev = request.prev_final_frame_url or request.prev_draft_frame_url or ""

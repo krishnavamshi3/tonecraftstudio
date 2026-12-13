@@ -135,7 +135,14 @@ def merge_scenes(
 
         next_section = _coerce_section(patch.section_type, sc.section_type)
         next_lip = _coerce_lip(patch.lip_sync_intensity, sc.lip_sync_intensity)
-        if vocal_mode == "offscreen_singer" and next_lip != LipSyncIntensity.REACTION_ONLY:
+        if sc.lip_sync_intensity is LipSyncIntensity.SPEAKING:
+            # Story dialogue scenes stay on-camera speech; the director may
+            # refine visuals/cast but never turns them into singing.
+            next_lip = LipSyncIntensity.SPEAKING
+        elif (
+            vocal_mode == "offscreen_singer"
+            and next_lip != LipSyncIntensity.REACTION_ONLY
+        ):
             next_lip = LipSyncIntensity.ACTION_RESPONSE
 
         next_singer: str | None = None
@@ -299,7 +306,7 @@ TIMELINE SCENES (with user's optional ideationNotes):
 
 DIRECTION RULES:
 1. Respect each scene's userIdeation, lyrics, and character assignments whenever the user supplied them.
-2. Decide who appears (characterIds from Cast Roster), who sings on-screen (singingCharacterId or "" if off-screen singer / instrumental), and lipSyncIntensity ("action_response", "full_singing", "gentle_hum", "reaction_only").
+2. Decide who appears (characterIds from Cast Roster), who sings on-screen (singingCharacterId or "" if off-screen singer / instrumental), and lipSyncIntensity ("action_response", "full_singing", "gentle_hum", "reaction_only"; keep "speaking" unchanged for spoken-dialogue story scenes).
 3. CONTINUOUS SCENE EXTENSION: Scene 1 MUST have extendPreviousScene=false. Keep an existing true; you may suggest true when a scene naturally continues the same setting from the previous scene and is <= 10s.
 4. Write a vivid, production-ready "visualPrompt" (45-95 words) for BOTH the starting keyframe image AND the video clip: foreground characters, poses, expressions, props, lighting, environment, and continuity with the World Bible.
 5. Update the compact Project Memory File fields (worldBible, characterContinuity, storyArcSummary, sceneContinuityLog) concisely so future single-scene edits stay cheap and visually locked."""

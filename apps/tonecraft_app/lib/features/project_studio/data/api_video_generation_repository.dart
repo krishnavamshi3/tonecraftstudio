@@ -22,6 +22,7 @@ class ApiVideoGenerationRepository implements VideoGenerationRepository {
     Scene? previousScene,
     String worldBible = '',
     List<Character> characters = const [],
+    Map<String, CastRole> castRoles = const {},
     String? videoModel,
     String? resolution,
   }) async {
@@ -35,7 +36,9 @@ class ApiVideoGenerationRepository implements VideoGenerationRepository {
         'projectTitle': projectTitle,
         'projectId': projectId,
         'agentMemory': {'worldBible': worldBible},
-        'characters': [for (final c in characters) _characterBody(c)],
+        'characters': [
+          for (final c in characters) _characterBody(c, castRoles),
+        ],
         if (videoModel != null) 'videoModel': videoModel,
         if (resolution != null) 'resolution': resolution,
       },
@@ -88,10 +91,13 @@ class ApiVideoGenerationRepository implements VideoGenerationRepository {
     'clip9x16Url': s.clip9x16Url,
   };
 
-  Map<String, dynamic> _characterBody(Character c) => {
+  Map<String, dynamic> _characterBody(
+    Character c,
+    Map<String, CastRole> castRoles,
+  ) => {
     'id': c.id,
     'name': c.name,
-    'role': c.role.wire,
+    'role': castRoles[c.id]?.wire ?? '',
     'styleDna': c.styleDna,
     'referenceImages': c.referenceImages,
   };

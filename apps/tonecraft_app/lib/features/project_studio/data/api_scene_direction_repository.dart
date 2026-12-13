@@ -43,7 +43,9 @@ class ApiSceneDirectionRepository implements SceneDirectionRepository {
           if (project.agentMemory != null)
             'agentMemory': _memoryBody(project.agentMemory!),
         },
-        'characters': characters.map(_characterBody).toList(growable: false),
+        'characters': [
+          for (final c in characters) _characterBody(c, project.castRoles),
+        ],
       },
     );
 
@@ -101,10 +103,13 @@ class ApiSceneDirectionRepository implements SceneDirectionRepository {
     'reuseSourceSceneId': s.reuseSourceSceneId,
   };
 
-  Map<String, dynamic> _characterBody(Character c) => {
+  Map<String, dynamic> _characterBody(
+    Character c,
+    Map<String, CastRole> castRoles,
+  ) => {
     'id': c.id,
     'name': c.name,
-    'role': c.role.wire,
+    'role': castRoles[c.id]?.wire ?? '',
     'styleDna': c.styleDna,
   };
 

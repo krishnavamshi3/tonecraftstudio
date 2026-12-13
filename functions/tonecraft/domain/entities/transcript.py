@@ -58,10 +58,12 @@ class TranscriptResult:
     raw_transcript: str
     model_used: str
     credits_used: int
+    tct_text: str = ""
 
     def to_contract(self) -> dict[str, object]:
         return {
             "transcriptText": self.transcript_text,
+            "tctText": self.tct_text,
             "segments": [s.to_contract() for s in self.segments],
             "rawTranscript": self.raw_transcript,
             "modelUsed": self.model_used,

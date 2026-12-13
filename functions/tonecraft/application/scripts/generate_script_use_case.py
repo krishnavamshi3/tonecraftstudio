@@ -15,6 +15,7 @@ from ...domain.entities.authenticated_user import AuthenticatedUser
 from ...domain.entities.ledger import LedgerEntry
 from ...domain.entities.script import ScriptDocType, ScriptResult
 from ...domain.failures import ProviderFailure
+from ...domain.formats.script_format import parse_script
 from ...domain.ports import LedgerPort, TextGenerationPort
 from ...domain.result import Err, Ok, Result
 from ...infrastructure.ai.models import (
@@ -54,9 +55,7 @@ class GenerateScriptRequest:
 def build_cast_list_text(cast: list[CastMember]) -> str:
     if not cast:
         return _DEFAULT_CAST
-    return "\n- ".join(
-        f"{c.name} ({c.role}: {c.style_dna[:120]})" for c in cast
-    )
+    return "\n- ".join(f"{c.name} ({c.role}: {c.style_dna[:120]})" for c in cast)
 
 
 def clean_script_text(raw: str) -> str:
@@ -68,6 +67,7 @@ def clean_script_text(raw: str) -> str:
 
 def build_script_prompt(request: GenerateScriptRequest) -> str:
     cast_list = build_cast_list_text(request.cast)
+    cast_names = ", ".join(c.name for c in request.cast) if request.cast else "Luna, Milo"
     notes = (
         f"- Creator Notes / Theme: {request.user_notes.strip()}"
         if request.user_notes and request.user_notes.strip()
@@ -76,52 +76,63 @@ def build_script_prompt(request: GenerateScriptRequest) -> str:
 
     if request.doc_type is ScriptDocType.storyscript:
         return f"""You are a children's storybook writer for ToneCraft.
-Write a warm, engaging, duration-free Story Script in the EXACT format shown below. Do NOT include any timestamps or second durations.
+Write a warm, engaging Story Script in the EXACT ToneCraft Script Format (TCS v1) shown below.
 
 PROJECT DETAILS:
-- Title: {request.title or 'Untitled Story'}
-- Visual Style: {request.visual_style or '3D Stop-Motion Felt Storybook'}
-- Target Age: {request.target_age or 'Toddlers 2-5 yrs'}
-- Story Concept: {request.concept or 'Cozy animated storybook adventure'}
+- Title: {request.title or "Untitled Story"}
+- Visual Style: {request.visual_style or "3D Stop-Motion Felt Storybook"}
+- Target Age: {request.target_age or "Toddlers 2-5 yrs"}
+- Story Concept: {request.concept or "Cozy animated storybook adventure"}
 - Cast Characters:
 - {cast_list}
 {notes}
 
-REQUIRED OUTPUT FORMAT (plain text only - NO markdown code fences, NO durations/timestamps):
+REQUIRED OUTPUT FORMAT (plain text only - NO markdown code fences):
 Type: storyscript
-Title: {request.title or 'Cozy Story'}
+Version: 1
+Title: {request.title or "Cozy Story"}
+Language: en
 Style: Warm cozy storybook narration, expressive friendly pacing
+Cast: {cast_names}
 
 [Scene 1: Short Scene Title]
+Duration: 10
+Mood: calm, wondering
+Setting: Where and when the scene takes place
 Characters: Name1, Name2
-Speaker: Narrator
+Camera: slow push-in, eye level
+Audio: soft ukulele, crickets
 Dialogue:
-1 to 2 short, vivid spoken narration or character dialogue sentences.
-Action: Concrete visual staging of what happens on screen.
+Narrator: One or two short narration sentences.
+Name1: "A short line of spoken dialogue."
+Action:
+Name1: concrete visual action [0-4]
+Name2: concrete visual action [4-10]
 
 Rules:
-- Start with "Type: storyscript" on line 1.
-- Write 4 to 6 sequential story scenes.
-- Do NOT include timestamps or durations anywhere.
-- Always list Characters present and Speaker (Narrator or a specific character name from the cast).
-- Keep Dialogue concise, natural for voice-over narration, and toddler-friendly."""
+- Start with "Type: storyscript" then "Version: 1" on the first lines.
+- Write 4 to 8 sequential scenes numbered Scene 1, Scene 2, ... with no gaps.
+- Every scene MUST have Duration (whole seconds, 4 to 12), Mood, Characters, Camera and at least one Dialogue or Action line.
+- Only use characters from the Cast. Every Dialogue speaker must be in that scene's Characters line, or be "Narrator".
+- Action lines name a character from that scene's Characters; the optional [start-end] range is in seconds from scene start and must fit inside Duration.
+- Keep dialogue concise and natural for voice-over and lip sync."""
 
     return f"""You are a children's nursery rhyme lyricist for ToneCraft.
 Write catchy, rhythmic, duration-free Song Lyrics in the EXACT format shown below. Do NOT include any timestamps or second durations.
 
 PROJECT DETAILS:
-- Title: {request.title or 'Untitled Nursery Rhyme'}
-- Visual Style: {request.visual_style or '3D Stop-Motion Felt Storybook'}
-- Target Age: {request.target_age or 'Toddlers 2-5 yrs'}
+- Title: {request.title or "Untitled Nursery Rhyme"}
+- Visual Style: {request.visual_style or "3D Stop-Motion Felt Storybook"}
+- Target Age: {request.target_age or "Toddlers 2-5 yrs"}
 - Vocal Mode: {request.vocal_mode} (if offscreen_singer, set "Singer: Off-Screen" on every section)
-- Story Concept: {request.concept or 'Cozy musical nursery rhyme adventure'}
+- Story Concept: {request.concept or "Cozy musical nursery rhyme adventure"}
 - Cast Characters:
 - {cast_list}
 {notes}
 
 REQUIRED OUTPUT FORMAT (plain text only - NO markdown code fences, NO durations/timestamps):
 Type: lyric
-Title: {request.title or 'Nursery Rhyme'}
+Title: {request.title or "Nursery Rhyme"}
 Style: Cheerful toddler nursery rhyme, warm acoustic xylophone, soft ukulele & gentle rhythm
 
 [Opening Music]
@@ -173,9 +184,7 @@ class GenerateScriptUseCase:
                 return Err(denied)
 
         if self._rate_limiter is not None:
-            denied = self._rate_limiter.check_and_reserve(
-                owner_id=user.uid, model=model
-            )
+            denied = self._rate_limiter.check_and_reserve(owner_id=user.uid, model=model)
             if denied is not None:
                 return Err(denied)
 
@@ -189,6 +198,12 @@ class GenerateScriptUseCase:
             return Err(ProviderFailure("The AI model returned an empty script."))
 
         is_story = request.doc_type is ScriptDocType.storyscript
+        # Generated stories must satisfy TCS v1; surface (don't hide) any
+        # problems so the creator can fix them in the editor before scenes.
+        issues: list[str] = []
+        if is_story:
+            known = tuple(c.name for c in request.cast) or None
+            issues = [str(i) for i in parse_script(script_text, known).issues]
         self._ledger.append(
             LedgerEntry(
                 owner_id=user.uid,
@@ -207,5 +222,6 @@ class GenerateScriptUseCase:
                 doc_type=request.doc_type,
                 model_used=model,
                 credits_used=credits,
+                issues=issues,
             )
         )

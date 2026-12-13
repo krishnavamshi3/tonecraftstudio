@@ -9,8 +9,10 @@ enum ShortsMode {
   const ShortsMode(this.wire);
   final String wire;
 
-  static ShortsMode fromWire(String? value) => ShortsMode.values
-      .firstWhere((m) => m.wire == value, orElse: () => ShortsMode.reframeHighlights);
+  static ShortsMode fromWire(String? value) => ShortsMode.values.firstWhere(
+    (m) => m.wire == value,
+    orElse: () => ShortsMode.reframeHighlights,
+  );
 }
 
 /// Target render resolution (mirrors firestore.rules `resolution`).
@@ -84,15 +86,15 @@ class Deliverables extends Equatable {
 
   @override
   List<Object?> get props => [
-        generate16x9,
-        generate9x16,
-        shortsMode,
-        resolution,
-        upscaleTo1080pWithFfmpeg,
-        burnSubtitles,
-        enableChorusReuse,
-        imageModel,
-        imageSize,
-        videoModel,
-      ];
+    generate16x9,
+    generate9x16,
+    shortsMode,
+    resolution,
+    upscaleTo1080pWithFfmpeg,
+    burnSubtitles,
+    enableChorusReuse,
+    imageModel,
+    imageSize,
+    videoModel,
+  ];
 }

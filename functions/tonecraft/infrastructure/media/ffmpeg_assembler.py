@@ -30,7 +30,8 @@ class FfmpegMediaAssembler(MediaAssemblyPort):  # pragma: no cover - needs ffmpe
         with tempfile.TemporaryDirectory(prefix="tonecraft_assemble_") as work:
             root = Path(work)
             audio_path = root / "master_audio.bin"
-            audio_path.write_bytes(spec.audio.data)
+            if spec.audio is not None:
+                audio_path.write_bytes(spec.audio.data)
 
             video_segments: list[Path] = []
             audio_segments: list[Path] = []
@@ -40,6 +41,9 @@ class FfmpegMediaAssembler(MediaAssemblyPort):  # pragma: no cover - needs ffmpe
                 f"crop={spec.target_width}:{spec.target_height},"
                 f"fps={spec.fps},format=yuv420p"
             )
+
+            if spec.audio is None:
+                return self._assemble_clip_audio(spec, root, vf)
 
             for seg in spec.segments:
                 seg_video = self._prepare_video(root, seg, vf)
@@ -55,6 +59,75 @@ class FfmpegMediaAssembler(MediaAssemblyPort):  # pragma: no cover - needs ffmpe
             return GeneratedVideo(
                 data=out_path.read_bytes(), mime_type="video/mp4", model=_MODEL
             )
+
+    def _assemble_clip_audio(
+        self, spec: AssemblySpec, root: Path, vf: str
+    ) -> GeneratedVideo:
+        """Story flow: keep each clip's own generated speech/sound. Every
+        segment is normalized to video + 44.1k stereo AAC (silence is padded in
+        when a clip is short or has no audio track) so the concat is seamless."""
+        parts: list[Path] = []
+        for seg in spec.segments:
+            src = root / f"src_{seg.index}.bin"
+            src.write_bytes(seg.media.data)
+            out = root / f"seg_av_{seg.index}.mp4"
+            loop = ["-loop", "1"] if seg.is_still else ["-stream_loop", "-1"]
+            has_audio = (not seg.is_still) and self._has_audio(src)
+            args = ["ffmpeg", "-y", *loop, "-i", str(src)]
+            if has_audio:
+                args += ["-af", "apad", "-map", "0:v:0", "-map", "0:a:0"]
+            else:
+                args += [
+                    "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+                    "-map", "0:v:0", "-map", "1:a:0",
+                ]
+            args += [
+                "-t", str(seg.duration_sec), "-vf", vf,
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
+                str(out),
+            ]
+            self._run(args)
+            parts.append(out)
+
+        joined = self._concat(root, "video", parts)
+        out_path = root / "final_master.mp4"
+        args = ["ffmpeg", "-y", "-i", str(joined)]
+        if spec.srt:
+            srt_path = root / "subtitles.srt"
+            srt_path.write_text(spec.srt, encoding="utf-8")
+            escaped = str(srt_path).replace("\\", "/").replace(":", "\\:")
+            style = (
+                "FontName=DejaVu Sans,"
+                f"FontSize={spec.subtitle_font_size},"
+                "PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
+                f"BorderStyle=1,Outline=2,Shadow=1,Alignment=2,"
+                f"MarginV={spec.subtitle_margin_v}"
+            )
+            args += [
+                "-vf", f"subtitles='{escaped}':force_style='{style}'",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            ]
+        else:
+            args += ["-c:v", "copy"]
+        args += ["-c:a", "copy", "-movflags", "+faststart", str(out_path)]
+        self._run(args)
+        return GeneratedVideo(
+            data=out_path.read_bytes(), mime_type="video/mp4", model=_MODEL
+        )
+
+    @staticmethod
+    def _has_audio(path: Path) -> bool:
+        probe = subprocess.run(  # noqa: S603, S607 - fixed arg vector, no shell
+            [
+                "ffprobe", "-v", "error", "-select_streams", "a",
+                "-show_entries", "stream=index", "-of", "csv=p=0", str(path),
+            ],
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        return bool(probe.stdout.strip())
 
     def _prepare_video(
         self, root: Path, seg: AssemblySegment, vf: str

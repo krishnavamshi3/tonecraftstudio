@@ -70,6 +70,9 @@ class AssembleRequest:
     allow_animatic_fallback: bool = False
     shorts_mode: str = "reframe_highlights"
     project_title: str = "Nursery Rhyme Project"
+    # Story flow: each clip already carries its generated speech, so there is no
+    # master track — keep the clips' own audio instead.
+    use_clip_audio: bool = False
 
 
 @dataclass(frozen=True)
@@ -177,7 +180,7 @@ class AssembleVideoUseCase:
     def execute(
         self, request: AssembleRequest, user: AuthenticatedUser
     ) -> Result[AssemblyResult]:
-        if not request.audio_url.strip():
+        if not request.use_clip_audio and not request.audio_url.strip():
             return Err(
                 ValidationFailure("Project audio file is required for assembly.")
             )
@@ -261,9 +264,18 @@ class AssembleVideoUseCase:
                 )
             )
 
-        audio = self._fetch(request.audio_url)
-        if audio is None:
-            return Err(ValidationFailure("Master audio file could not be read."))
+        audio: FetchedMedia | None = None
+        if not request.use_clip_audio:
+            audio = self._fetch(request.audio_url)
+            if audio is None:
+                return Err(ValidationFailure("Master audio file could not be read."))
+        if request.use_clip_audio and is_animatic:
+            return Err(
+                ValidationFailure(
+                    "Animatic stills have no speech audio — generate every scene's "
+                    "video clip first."
+                )
+            )
 
         width, height = target_dimensions(request)
         srt = build_srt(target_scenes) if request.burn_subtitles else None

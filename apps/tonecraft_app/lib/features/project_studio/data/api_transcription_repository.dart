@@ -45,6 +45,7 @@ class ApiTranscriptionRepository implements TranscriptionRepository {
           transcriptText: text,
           modelUsed: json['modelUsed'] as String? ?? 'unknown',
           creditsUsed: (json['creditsUsed'] as num?)?.toInt() ?? 0,
+          tctText: json['tctText'] as String? ?? '',
         ),
       );
     });

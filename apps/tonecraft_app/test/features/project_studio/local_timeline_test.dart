@@ -7,7 +7,11 @@ import 'package:tonecraft_app/features/project_studio/presentation/project_provi
 
 import '../../support/fakes.dart';
 
-Project _project({AudioAsset? audio, List<String> cast = const []}) => Project(
+Project _project({
+  AudioAsset? audio,
+  List<String> cast = const [],
+  Map<String, CastRole> roles = const {},
+}) => Project(
   id: 'proj_abc123',
   ownerId: 'uid-1',
   title: 'Twinkle',
@@ -15,6 +19,7 @@ Project _project({AudioAsset? audio, List<String> cast = const []}) => Project(
   visualStyle: '3D Stop-Motion Felt Storybook',
   targetAge: 'Toddlers 2–5 yrs',
   castCharacterIds: cast,
+  castRoles: roles,
   deliverables: const Deliverables(),
   approvedForGeneration: false,
   sceneCount: 0,
@@ -32,16 +37,15 @@ Project _project({AudioAsset? audio, List<String> cast = const []}) => Project(
   updatedAt: DateTime(2026),
 );
 
-Character _char(String id, CharacterRole role) => Character(
+Character _char(String id) => Character(
   id: id,
   ownerId: 'uid-1',
   name: id,
-  role: role,
   source: CharacterSource.uploaded,
   styleDna: '',
   lipSyncStyle: '',
   accentColor: '#2563EB',
-  referenceImages: const [],
+  images: const [],
   usedInProjects: 0,
   createdAt: DateTime(2026),
   updatedAt: DateTime(2026),
@@ -93,11 +97,11 @@ void main() {
     await container
         .read(projectStudioControllerProvider.notifier)
         .buildLocalTimeline(
-          project: _project(cast: const ['char_luna']),
-          characters: [
-            _char('char_milo', CharacterRole.actionPerformer),
-            _char('char_luna', CharacterRole.leadSinger),
-          ],
+          project: _project(
+            cast: const ['char_luna'],
+            roles: const {'char_luna': CastRole.leadSinger},
+          ),
+          characters: [_char('char_milo'), _char('char_luna')],
         );
 
     final first = scenes.replaced.single.first;

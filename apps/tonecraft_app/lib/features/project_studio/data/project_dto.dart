@@ -23,12 +23,16 @@ class ProjectDto {
       productionFlow: ProductionFlow.fromWire(
         data['productionFlow'] as String?,
       ),
+      projectType: ProjectType.fromWire(data['projectType'] as String?),
       entryMethod: EntryMethod.fromWire(data['entryMethod'] as String?),
       castCharacterIds:
           (data['castCharacterIds'] as List?)?.whereType<String>().toList(
             growable: false,
           ) ??
           const [],
+      castRoles: _castRolesFromMap(
+        (data['castRoles'] as Map?)?.cast<String, dynamic>(),
+      ),
       creditBudget: (data['creditBudget'] as num?)?.toDouble(),
       scriptText: data['scriptText'] as String?,
       transcriptText: data['transcriptText'] as String?,
@@ -100,13 +104,30 @@ class ProjectDto {
     if (p.productionFlow != null) {
       map['productionFlow'] = p.productionFlow!.wire;
     }
+    if (p.projectType != null) map['projectType'] = p.projectType!.wire;
     if (p.entryMethod != null) map['entryMethod'] = p.entryMethod!.wire;
+    // Written only when non-empty: the rules validate it as an optional map.
+    if (p.castRoles.isNotEmpty) {
+      map['castRoles'] = {
+        for (final e in p.castRoles.entries) e.key: e.value.wire,
+      };
+    }
     if (p.creditBudget != null) map['creditBudget'] = p.creditBudget;
     if (p.scriptText != null) map['scriptText'] = p.scriptText;
     if (p.transcriptText != null) map['transcriptText'] = p.transcriptText;
     if (p.agentMemory != null) {
       map['agentMemory'] = _memoryToMap(p.agentMemory!);
     }
+  }
+
+  static Map<String, CastRole> _castRolesFromMap(Map<String, dynamic>? m) {
+    if (m == null) return const {};
+    final out = <String, CastRole>{};
+    m.forEach((id, v) {
+      final role = CastRole.fromWire(v as String?);
+      if (role != null) out[id] = role;
+    });
+    return out;
   }
 
   /// Director memory map for the project doc. Includes every key

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../design_system/confirm_dialog.dart';
 import 'auth_providers.dart';
 
 /// Shown when a signed-in Google account is not on the allowlist (or is paused).
@@ -41,8 +42,19 @@ class AccessDeniedPage extends ConsumerWidget {
                 ),
                 const SizedBox(height: 24),
                 OutlinedButton.icon(
-                  onPressed: () =>
-                      ref.read(signInControllerProvider.notifier).signOut(),
+                  onPressed: () async {
+                    final ok = await confirmAction(
+                      context,
+                      title: 'Sign out?',
+                      message: 'You will need to sign in with Google again.',
+                      confirmLabel: 'Sign out',
+                    );
+                    if (ok) {
+                      await ref
+                          .read(signInControllerProvider.notifier)
+                          .signOut();
+                    }
+                  },
                   icon: const Icon(Icons.logout),
                   label: const Text('Sign out'),
                 ),

@@ -67,10 +67,27 @@ Response:
 ## Characters (Phase 1)
 
 **CRUD is Firestore-direct** (client ↔ `/characters/{id}`, enforced by `firestore.rules`), not Functions —
-mirrors the legacy client. Shape per `isValidCharacter`: `id, ownerId, projectId?, name, role, source,
-styleDna, lipSyncStyle, accentColor, referenceImages[], usedInProjects, createdAt, updatedAt`. Create/update
-use server timestamps; update may only change `projectId,name,role,styleDna,lipSyncStyle,accentColor,
-referenceImages,usedInProjects,updatedAt`.
+mirrors the legacy client. Shape per `isValidCharacter`: `id, ownerId, projectId?, name, source,
+styleDna, lipSyncStyle, accentColor, referenceImages[], referenceImageViews[]?, usedInProjects, createdAt,
+updatedAt`. Create/update use server timestamps; update may only change `projectId,name,role,styleDna,
+lipSyncStyle,accentColor,referenceImages,referenceImageViews,usedInProjects,updatedAt`.
+
+- **A character has no role.** Role is per project: `projects.castRoles` = `{ characterId: role }`
+  (role ∈ Action Performer | Lead Character | Lead Singer | Co-Star | Narrator | Sidekick). `role` remains
+  an *optional, legacy* key on character docs only so old documents stay updatable (the client deletes it
+  on next save). Function request bodies still carry `characters[].role`; the client fills it from the
+  project's `castRoles` (empty when unassigned).
+- **Image gallery:** `referenceImages` = URLs (max 5, **main first**); `referenceImageViews` = parallel
+  tags (`main|back|left|right|front`), same length. Docs without views: first image is main. Client uploads
+  go to Storage `characters/{uid}/{characterId}/**` (owner-only).
+- **Image rules** (same on client `CharacterImagePolicy`, `storage.rules`, and Functions
+  `domain/character_images.py`; the bytes go to the image/video models verbatim):
+  formats **PNG, JPEG, WebP only** (GIF/HEIC/AVIF/SVG rejected), detected from magic bytes — never the file
+  extension; ≤ **5 MB**; short side ≥ **512 px**; long side ≤ **2048 px** (the client downscales/re-encodes
+  larger images, files > 25 MB are refused); **main** image width÷height between **0.70 and 1.10**
+  (square → 3:4 portrait), other views unrestricted. Every client rejection names the rule and the actual
+  value. Functions skip (never fail on) a character reference that is unsupported/oversized, and correct a
+  wrong stored content type from the bytes.
 
 **AI generation is a Function** (needs the Gemini key):
 `POST characters_generate` (Bearer ID token) →
@@ -82,7 +99,7 @@ response `{ referenceImageUrl, modelUsed, styleDna }`. The client then persists 
 **CRUD is Firestore-direct** (client ↔ `/projects/{id}`, enforced by `isValidProject`), not Functions.
 Create must send the full `hasAll` shape: `id, ownerId, title, concept, visualStyle, targetAge,
 castCharacterIds, audio (null ok), deliverables, approvedForGeneration, approvedAt (null ok), outputs ({}),
-sceneCount, createdAt, updatedAt`; optional `vocalMode / productionFlow / entryMethod / creditBudget /
+sceneCount, createdAt, updatedAt` (`concept` ≤ 20000 chars ≈ 2000 words; "audio only" = both `deliverables.generate*` false); optional `vocalMode / productionFlow / projectType (rhyme|song|short_story|long_story) / entryMethod / creditBudget /
 scriptText / transcriptText` only when set (a null would fail the enum rules). Scenes live in the
 `/projects/{id}/scenes` subcollection (Phase 3), not on the project doc. `local-media` (legacy #13) is
 superseded — it recovered assets from the local filesystem, irrelevant with GCS + Firestore.
@@ -228,3 +245,21 @@ Phase 3).
 - `DELETE { email }` → `{ removed: email }` (the admin email cannot be removed).
 
 (Remaining contracts are filled in as each capability is ported — Definition of Done step 1.)
+
+## validate_format  *(Flows slice 2)*
+`POST validate_format` — body `{ kind: 'script'|'transcript', text, characters?: [names] }` →
+`{ kind, valid, issues: [{line, message}], summary }`. Free (no model call, no credits). Formats: [FORMATS.md](./FORMATS.md).
+- `transcribe_song` response gains `tctText` (ToneCraft Transcript Format) alongside the legacy `transcriptText`.
+- `generate_script` with `docType: 'storyscript'` now emits TCS v1 (durations, mood, camera, actions) and the
+  response gains `issues: string[]` (line-numbered validation problems; empty when valid).
+
+## Story flow additions  *(Flows slice 4)*
+- `validate_format` (kind `script`) returns, for a **valid** script, `summary.scenes[]`:
+  `{number, title, durationSec, mood, setting, characters[], camera, audio, dialogue[{speaker,text}], actions[{character,action,startSec?,endSec?}]}`
+  (empty when invalid). The client builds the timeline from it (free, no AI).
+- Scene `lipSyncIntensity` gains `speaking` (spoken on-camera dialogue; Narrator lines are off-screen
+  voice-over). `generate_scene` then asks the video model for synced speech + lip sync; the Director
+  never rewrites `speaking` to singing. Rules updated + tested.
+- `assemble_video` body gains `useClipAudio: true` (story flow): no `audio.url` needed; each clip's own
+  generated speech is kept (silence padded for short/silent clips). Animatic stills are refused in this mode.
+- TCS scene `Duration` is 1–15 s (one video clip).

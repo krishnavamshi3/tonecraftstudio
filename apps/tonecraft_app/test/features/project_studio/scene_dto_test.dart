@@ -65,11 +65,14 @@ void main() {
     expect(map['updatedAt'], isA<FieldValue>());
   });
 
-  test('absent singer is written as null (not omitted), as the rules allow', () {
-    final map = SceneDto.toCreateMap(_scene(), 'uid-1', 'proj_1');
-    expect(map.containsKey('singingCharacterId'), isTrue);
-    expect(map['singingCharacterId'], isNull);
-  });
+  test(
+    'absent singer is written as null (not omitted), as the rules allow',
+    () {
+      final map = SceneDto.toCreateMap(_scene(), 'uid-1', 'proj_1');
+      expect(map.containsKey('singingCharacterId'), isTrue);
+      expect(map['singingCharacterId'], isNull);
+    },
+  );
 
   test('fromPlan + fromFirestore round-trip the planning fields', () {
     final plan = {

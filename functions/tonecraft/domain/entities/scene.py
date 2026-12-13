@@ -28,6 +28,7 @@ class LipSyncIntensity(StrEnum):
     FULL_SINGING = "full_singing"
     GENTLE_HUM = "gentle_hum"
     REACTION_ONLY = "reaction_only"
+    SPEAKING = "speaking"  # story flow: on-camera dialogue with lip sync
 
 
 @dataclass(frozen=True)

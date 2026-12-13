@@ -1,16 +1,15 @@
 import 'package:test/test.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
-Character _char(String id, CharacterRole role) => Character(
+Character _char(String id) => Character(
   id: id,
   ownerId: 'uid-1',
   name: id,
-  role: role,
   source: CharacterSource.uploaded,
   styleDna: '',
   lipSyncStyle: '',
   accentColor: '#2563EB',
-  referenceImages: const [],
+  images: const [],
   usedInProjects: 0,
   createdAt: DateTime(2026, 1, 1),
   updatedAt: DateTime(2026, 1, 1),
@@ -20,6 +19,7 @@ List<Scene> _grid({
   num duration = 32,
   String concept = 'A cozy bedtime scene',
   List<Character> cast = const [],
+  Map<String, CastRole> castRoles = const {},
   String vocalMode = 'mixed',
 }) => buildLocalBeatGrid(
   projectId: 'proj_abc123',
@@ -27,6 +27,7 @@ List<Scene> _grid({
   durationSec: duration,
   concept: concept,
   cast: cast,
+  castRoles: castRoles,
   vocalMode: vocalMode,
 );
 
@@ -92,19 +93,18 @@ void main() {
     test('offscreen singer => no singer, action lip-sync', () {
       final scenes = _grid(
         vocalMode: 'offscreen_singer',
-        cast: [_char('char_luna', CharacterRole.leadSinger)],
+        cast: [_char('char_luna')],
+        castRoles: const {'char_luna': CastRole.leadSinger},
       );
       expect(scenes.first.singingCharacterId, isNull);
       expect(scenes.first.lipSyncIntensity, 'action_response');
       expect(scenes.first.visualPrompt, contains('off-screen'));
     });
 
-    test('a Lead Singer in the cast sings on-screen', () {
+    test('a Lead Singer (project role) in the cast sings on-screen', () {
       final scenes = _grid(
-        cast: [
-          _char('char_milo', CharacterRole.actionPerformer),
-          _char('char_luna', CharacterRole.leadSinger),
-        ],
+        cast: [_char('char_milo'), _char('char_luna')],
+        castRoles: const {'char_luna': CastRole.leadSinger},
       );
       expect(scenes.first.singingCharacterId, 'char_luna');
       expect(scenes.first.lipSyncIntensity, 'full_singing');
@@ -112,9 +112,7 @@ void main() {
     });
 
     test('mixed with no lead singer falls back to off-screen action', () {
-      final scenes = _grid(
-        cast: [_char('char_milo', CharacterRole.actionPerformer)],
-      );
+      final scenes = _grid(cast: [_char('char_milo')]);
       expect(scenes.first.singingCharacterId, isNull);
       expect(scenes.first.lipSyncIntensity, 'action_response');
     });
@@ -122,12 +120,7 @@ void main() {
 
   group('cast assignment', () {
     test('even scenes feature lead + co-star, odd scenes up to three', () {
-      final cast = [
-        _char('a', CharacterRole.leadSinger),
-        _char('b', CharacterRole.actionPerformer),
-        _char('c', CharacterRole.actionPerformer),
-        _char('d', CharacterRole.actionPerformer),
-      ];
+      final cast = [_char('a'), _char('b'), _char('c'), _char('d')];
       final scenes = _grid(duration: 40, cast: cast); // 5 scenes
       expect(scenes[0].characterIds, ['a', 'b']); // even -> lead + co-star
       expect(scenes[1].characterIds, ['a', 'b', 'c']); // odd -> first 3

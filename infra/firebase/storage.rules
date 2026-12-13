@@ -25,10 +25,26 @@ service firebase.storage {
         && request.resource.contentType.matches('audio/.*');
     }
 
+    // A character reference image: PNG/JPEG/WebP only (the formats the image and
+    // video models accept) and at most 5 MB. Keep in sync with
+    // CharacterImagePolicy (Dart) and domain/character_images.py (Python).
+    function isImageUpload() {
+      return request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType in ['image/png', 'image/jpeg', 'image/webp'];
+    }
+
     // Client audio uploads, namespaced per owner: audio/{uid}/{projectId}/{file}.
     match /audio/{ownerId}/{allPaths=**} {
       allow read: if isOwner(ownerId);
       allow create, update: if isOwner(ownerId) && isAudioUpload();
+      allow delete: if isOwner(ownerId);
+    }
+
+    // Character gallery images (main + back/side views), per owner:
+    // characters/{uid}/{characterId}/{file}. Served to the app by download URL.
+    match /characters/{ownerId}/{allPaths=**} {
+      allow read: if isOwner(ownerId);
+      allow create, update: if isOwner(ownerId) && isImageUpload();
       allow delete: if isOwner(ownerId);
     }
 

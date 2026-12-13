@@ -32,10 +32,7 @@ abstract interface class AudioUploader {
 /// Server-side probe of an uploaded audio URL (ffprobe metadata). Runs in a
 /// Function; the client just passes the URL.
 abstract interface class AudioProbeRepository {
-  Future<Result<AudioMetadata>> probe({
-    required String url,
-    String? mimeType,
-  });
+  Future<Result<AudioMetadata>> probe({required String url, String? mimeType});
 }
 
 /// A generated-and-stored audio asset (song or voiceover) from a Function.

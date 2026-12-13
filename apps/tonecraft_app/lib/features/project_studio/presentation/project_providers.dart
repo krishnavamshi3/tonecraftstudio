@@ -10,9 +10,12 @@ import 'package:tonecraft_domain/tonecraft_domain.dart';
 
 import '../../../core/di/core_providers.dart';
 import '../../auth/presentation/auth_providers.dart';
+import 'project_steps.dart' show isStoryFlow;
 import '../data/api_assembly_repository.dart';
 import '../data/api_audio_generation_repository.dart';
 import '../data/api_audio_probe_repository.dart';
+import '../data/api_format_validation_repository.dart';
+import '../data/clip_downloader.dart';
 import '../data/api_frame_generation_repository.dart';
 import '../data/api_scene_direction_repository.dart';
 import '../data/api_scene_recommendation_repository.dart';
@@ -49,6 +52,16 @@ final transcriptionRepositoryProvider = Provider<TranscriptionRepository>((
   ref,
 ) {
   return ApiTranscriptionRepository(ref.watch(apiClientProvider));
+});
+
+final formatValidationRepositoryProvider = Provider<FormatValidationRepository>(
+  (ref) {
+    return ApiFormatValidationRepository(ref.watch(apiClientProvider));
+  },
+);
+
+final clipDownloaderProvider = Provider<ClipDownloader>((ref) {
+  return ShareClipDownloader();
 });
 
 final audioGenerationRepositoryProvider = Provider<AudioGenerationRepository>((
@@ -191,6 +204,9 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     String? targetAge,
     EntryMethod? entryMethod,
     ProductionFlow? productionFlow,
+    ProjectType? projectType,
+    Deliverables deliverables = const Deliverables(),
+    double? creditBudget,
   }) async {
     final uid = ref.read(authStateProvider).valueOrNull?.uid;
     if (uid == null) {
@@ -205,9 +221,11 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       visualStyle: (visualStyle ?? _kDefaultVisualStyle).trim(),
       targetAge: (targetAge ?? _kDefaultTargetAge).trim(),
       entryMethod: entryMethod,
-      productionFlow: productionFlow,
+      productionFlow: productionFlow ?? projectType?.flow,
+      projectType: projectType,
+      creditBudget: creditBudget,
       castCharacterIds: const [],
-      deliverables: const Deliverables(),
+      deliverables: deliverables,
       approvedForGeneration: false,
       sceneCount: 0,
       createdAt: now,
@@ -329,11 +347,148 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       );
       return switch (result) {
         Ok<GeneratedTranscript>(:final value) => await _repo.updateProject(
-          project.copyWith(transcriptText: value.transcriptText),
+          // Prefer the timed ToneCraft Transcript Format; fall back to the
+          // legacy text when the server predates it.
+          project.copyWith(
+            transcriptText: value.tctText.isNotEmpty
+                ? value.tctText
+                : value.transcriptText,
+          ),
         ),
         Err<GeneratedTranscript>(:final failure) => Result.err(failure),
       };
     });
+  }
+
+  /// Persist hand-edited or uploaded lyrics.
+  Future<Result<Project>> saveLyrics(Project project, String text) {
+    return _withState(
+      () => _repo.updateProject(project.copyWith(scriptText: text.trim())),
+    );
+  }
+
+  /// Check a story script against the ToneCraft Script Format and the project's
+  /// cast (free, no model call). Nothing is saved.
+  Future<Result<FormatReport>> checkScript(String text, List<Character> cast) {
+    return ref
+        .read(formatValidationRepositoryProvider)
+        .validate(
+          kind: FormatKind.script,
+          text: text,
+          characters: [for (final c in cast) c.name],
+        );
+  }
+
+  /// Validate, then save the script only when it is valid. Returns the report so
+  /// the UI can show line-numbered problems.
+  Future<Result<FormatReport>> saveScript(
+    Project project,
+    String text,
+    List<Character> cast,
+  ) async {
+    final report = await checkScript(text, cast);
+    if (report case Ok<FormatReport>(:final value) when value.valid) {
+      final saved = await _withState(
+        () => _repo.updateProject(project.copyWith(scriptText: text.trim())),
+      );
+      if (saved case Err<Project>(:final failure)) {
+        return Result.err(failure);
+      }
+    }
+    return report;
+  }
+
+  /// Ask the AI to ideate a story script in the ToneCraft format from the
+  /// project's concept and cast. Not saved: the creator reviews/edits it, and
+  /// it is validated on save.
+  Future<Result<GeneratedScript>> ideateStoryScript({
+    required Project project,
+    required List<ScriptCastMember> cast,
+    String? userNotes,
+  }) {
+    return _withState(
+      () => _scriptGen.generate(
+        docType: 'storyscript',
+        title: project.title,
+        concept: project.concept,
+        visualStyle: project.visualStyle,
+        targetAge: project.targetAge,
+        vocalMode: project.vocalMode?.wire ?? 'mixed',
+        userNotes: userNotes,
+        projectId: project.id,
+        cast: cast,
+      ),
+    );
+  }
+
+  /// Build the scene timeline from the project's validated script — free and
+  /// deterministic (no AI): each script scene becomes a timeline scene with its
+  /// duration, characters, visual prompt (who does what, when), spoken lines,
+  /// audio direction and camera. Overwrites the timeline.
+  Future<Result<List<Scene>>> buildScenesFromScript({
+    required Project project,
+    required List<Character> cast,
+  }) async {
+    final uid = ref.read(authStateProvider).valueOrNull?.uid;
+    if (uid == null) {
+      return const Result.err(AuthFailure('You must be signed in.'));
+    }
+    final script = project.scriptText ?? '';
+    if (!isTcsText(script)) {
+      return const Result.err(
+        ValidationFailure('Save a valid script before building scenes.'),
+      );
+    }
+    return _withState(() async {
+      final res = await checkScript(script, cast);
+      if (res case Err<FormatReport>(:final failure)) {
+        return Result.err(failure);
+      }
+      final report = (res as Ok<FormatReport>).value;
+      if (!report.valid || report.scenes.isEmpty) {
+        return Result.err(
+          ValidationFailure(
+            report.issues.isEmpty
+                ? 'The script has no scenes.'
+                : 'The script no longer validates: ${report.issues.first}',
+          ),
+        );
+      }
+      final scenes = scenesFromScript(
+        projectId: project.id,
+        ownerId: uid,
+        scenes: report.scenes,
+        characterIdsByName: {
+          for (final c in cast) c.name.trim().toLowerCase(): c.id,
+        },
+      );
+      final saved = await _scenes.replaceScenes(project.id, uid, scenes);
+      if (saved case Err<void>(:final failure)) {
+        return Result.err(failure);
+      }
+      await _repo.updateProject(project.copyWith(sceneCount: scenes.length));
+      return Result.ok(scenes);
+    });
+  }
+
+  /// Validate an edited transcript with the server and save it only when it is
+  /// valid. Returns the report so the UI can show line-numbered issues.
+  Future<Result<FormatReport>> saveTranscript(
+    Project project,
+    String text,
+  ) async {
+    final report = await ref
+        .read(formatValidationRepositoryProvider)
+        .validate(kind: FormatKind.transcript, text: text);
+    if (report case Ok<FormatReport>(:final value) when value.valid) {
+      final saved = await _withState(
+        () => _repo.updateProject(project.copyWith(transcriptText: text)),
+      );
+      if (saved case Err<Project>(:final failure)) {
+        return Result.err(failure);
+      }
+    }
+    return report;
   }
 
   /// Generate a song from the project's lyrics (scriptText) and attach it.
@@ -490,6 +645,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         durationSec: audio.durationSec,
         concept: project.concept,
         cast: _resolveCast(project, characters),
+        castRoles: project.castRoles,
         vocalMode: project.vocalMode?.wire ?? 'mixed',
       );
       final saved = await _scenes.replaceScenes(project.id, uid, scenes);
@@ -591,6 +747,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         worldBible: project.agentMemory?.worldBible ?? '',
         previousScene: previousScene,
         characters: characters,
+        castRoles: project.castRoles,
         imageModel: project.deliverables.imageModel,
         imageSize: project.deliverables.imageSize,
         repromptInstruction: repromptInstruction,
@@ -641,6 +798,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         worldBible: project.agentMemory?.worldBible ?? '',
         previousScene: previousScene,
         characters: characters,
+        castRoles: project.castRoles,
         videoModel: project.deliverables.videoModel,
         resolution: project.deliverables.resolution.wire,
       );
@@ -676,7 +834,8 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     bool allowAnimaticFallback = false,
   }) async {
     final audio = project.audio;
-    if (audio == null || audio.url.isEmpty) {
+    final clipAudio = isStoryFlow(project);
+    if (!clipAudio && (audio == null || audio.url.isEmpty)) {
       return const Result.err(
         ValidationFailure('Add audio before assembling a video.'),
       );
@@ -690,7 +849,8 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       final res = await _assembly.assemble(
         projectId: project.id,
         projectTitle: project.title,
-        audioUrl: audio.url,
+        audioUrl: audio?.url ?? '',
+        useClipAudio: clipAudio,
         aspectRatio: aspectRatio,
         scenes: scenes,
         characters: characters,
@@ -733,13 +893,20 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
   }
 
   Future<Result<T>> _withState<T>(Future<Result<T>> Function() action) async {
-    state = const AsyncLoading();
-    final result = await action();
-    state = result.fold(
-      (f) => AsyncError(f, StackTrace.current),
-      (_) => const AsyncData(null),
-    );
-    return result;
+    // Auto-dispose notifiers are only `read` by sheets/buttons, so nothing
+    // listens during the await; hold the provider alive until state is written.
+    final link = ref.keepAlive();
+    try {
+      state = const AsyncLoading();
+      final result = await action();
+      state = result.fold(
+        (f) => AsyncError(f, StackTrace.current),
+        (_) => const AsyncData(null),
+      );
+      return result;
+    } finally {
+      link.close();
+    }
   }
 }
 

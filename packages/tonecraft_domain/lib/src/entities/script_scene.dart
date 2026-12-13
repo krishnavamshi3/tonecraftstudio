@@ -1,0 +1,146 @@
+import 'scene.dart';
+
+/// One spoken line of a ToneCraft script scene (`Name: "text"`).
+class ScriptDialogue {
+  const ScriptDialogue({required this.speaker, required this.text});
+
+  final String speaker;
+  final String text;
+
+  bool get isNarrator => speaker.toLowerCase() == 'narrator';
+}
+
+/// What a character does, optionally within [startSec]–[endSec] of the scene.
+class ScriptAction {
+  const ScriptAction({
+    required this.character,
+    required this.action,
+    this.startSec,
+    this.endSec,
+  });
+
+  final String character;
+  final String action;
+  final double? startSec;
+  final double? endSec;
+}
+
+/// A validated scene from a ToneCraft Script (TCS v1, docs/FORMATS.md), as
+/// returned by the server's `validate_format`.
+class ScriptScene {
+  const ScriptScene({
+    required this.number,
+    required this.title,
+    required this.durationSec,
+    required this.mood,
+    required this.characters,
+    required this.camera,
+    this.setting = '',
+    this.audio = '',
+    this.dialogue = const [],
+    this.actions = const [],
+  });
+
+  final int number;
+  final String title;
+  final double durationSec;
+  final String mood;
+  final String setting;
+  final List<String> characters;
+  final String camera;
+  final String audio;
+  final List<ScriptDialogue> dialogue;
+  final List<ScriptAction> actions;
+}
+
+String _clip(String s, int max) => s.length <= max ? s : s.substring(0, max);
+
+String _t(double v) => v == v.roundToDouble() ? '${v.round()}' : '$v';
+
+/// Turns validated script scenes into timeline [Scene]s — deterministic, no AI,
+/// 0 credits. Each scene carries everything the video model needs for video +
+/// speech with lip sync: a visual prompt (setting, mood, who does what and
+/// when), the spoken lines (`lyrics`), audio direction (`ideationNotes`), the
+/// camera direction and the characters involved.
+///
+/// [characterIdsByName] maps lower-cased character names to vault ids; names
+/// without an id (e.g. the Narrator) are simply not cast on camera.
+List<Scene> scenesFromScript({
+  required String projectId,
+  required String ownerId,
+  required List<ScriptScene> scenes,
+  required Map<String, String> characterIdsByName,
+}) {
+  String? idOf(String name) => characterIdsByName[name.trim().toLowerCase()];
+
+  final out = <Scene>[];
+  var cursor = 0;
+  for (final (i, s) in scenes.indexed) {
+    final dur = s.durationSec.ceil().clamp(1, 600);
+    final ids = <String>[
+      for (final n in s.characters)
+        if (idOf(n) != null) idOf(n)!,
+    ];
+    final onCamera = s.dialogue.where((d) => !d.isNarrator).toList();
+    final speaker = onCamera.isEmpty ? null : idOf(onCamera.first.speaker);
+
+    final visual = StringBuffer();
+    if (s.setting.isNotEmpty) visual.write('${s.setting}. ');
+    visual.write('Mood: ${s.mood}. ');
+    for (final a in s.actions) {
+      final when = a.startSec == null
+          ? ''
+          : ' (${_t(a.startSec!)}–${_t(a.endSec ?? s.durationSec)}s)';
+      visual.write('${a.character} ${a.action}$when. ');
+    }
+    if (s.actions.isEmpty && s.characters.isNotEmpty) {
+      visual.write('Featuring ${s.characters.join(', ')}.');
+    }
+
+    final notes = [
+      if (s.audio.isNotEmpty) 'Audio: ${s.audio}',
+      'Mood: ${s.mood}',
+    ].join('. ');
+
+    out.add(
+      Scene(
+        id: 'scene_${i + 1}',
+        projectId: projectId,
+        ownerId: ownerId,
+        index: i + 1,
+        title: _clip(s.title, 200),
+        startSec: cursor,
+        endSec: cursor + dur,
+        durationSec: dur,
+        lyrics: _clip(
+          [for (final d in s.dialogue) '${d.speaker}: ${d.text}'].join('\n'),
+          2000,
+        ),
+        ideationNotes: _clip(notes, 1500),
+        sectionType: scenes.length > 1 && i == 0
+            ? 'Intro'
+            : scenes.length > 1 && i == scenes.length - 1
+            ? 'Outro'
+            : 'Verse',
+        characterIds: ids.take(10).toList(),
+        singingCharacterId: speaker,
+        lipSyncIntensity: onCamera.isEmpty ? 'action_response' : 'speaking',
+        visualPrompt: _clip(visual.toString().trim(), 2000),
+        cameraMotion: _clip(s.camera, 400),
+        isRecommendedShort: i == 0,
+        shortReason: i == 0
+            ? 'Opening scene — strong hook for 9:16 Shorts'
+            : '',
+        includeInShort: i == 0,
+      ),
+    );
+    cursor += dur;
+  }
+  return out;
+}
+
+/// True when [text] is in the ToneCraft Script Format v1 (vs legacy story text
+/// or lyrics). Only validated scripts are stored, so this marks "script ready".
+bool isTcsText(String text) =>
+    text.trimLeft().startsWith('Type: storyscript') &&
+    RegExp(r'^Version:\s*1\s*$', multiLine: true).hasMatch(text);

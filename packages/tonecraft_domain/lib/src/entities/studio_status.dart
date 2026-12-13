@@ -46,6 +46,12 @@ class StudioModels extends Equatable {
   final String video;
 
   @override
-  List<Object?> get props =>
-      [agent, transcription, planner, draftImage, image, video];
+  List<Object?> get props => [
+    agent,
+    transcription,
+    planner,
+    draftImage,
+    image,
+    video,
+  ];
 }
