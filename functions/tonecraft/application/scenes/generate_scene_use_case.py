@@ -19,17 +19,25 @@ direction. Ported from legacy POST /api/projects/:id/generate-scene.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 from ...domain.entities.authenticated_user import AuthenticatedUser
 from ...domain.entities.ledger import LedgerEntry
 from ...domain.entities.media import FetchedMedia
-from ...domain.failures import ProviderFailure, ValidationFailure
+from ...domain.entities.scene_media import ClaimOutcome, safe_slug
+from ...domain.failures import (
+    ConflictFailure,
+    PermissionFailure,
+    ProviderFailure,
+    ValidationFailure,
+)
 from ...domain.locations import LocationRef
 from ...domain.motion import ANIMATION_RULES, camera_or_default
 from ...domain.ports import (
     LedgerPort,
     MediaFetchPort,
+    ScenePersistencePort,
     VideoFrameExtractorPort,
     VideoGenerationPort,
     VideoGenerationRequest,
@@ -48,6 +56,7 @@ from ..credits.budget_guard import BudgetGuard
 from ..ratelimit.rate_limit_guard import RateLimitGuard
 
 _DEFAULT_STYLE = "3D Stop-Motion Felt Storybook"
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -98,6 +107,8 @@ class GenerateSceneRequest:
     project_id: str | None = None
     locations: tuple[LocationRef, ...] = ()
     location_tag: str | None = None
+    # Explicit re-render: replace an existing ready clip (costs credits again).
+    force: bool = False
 
 
 @dataclass(frozen=True)
@@ -109,6 +120,7 @@ class SceneVideoResult:
     duration_sec: int
     model_used: str
     resolution_used: str
+    already_ready: bool = False
 
     def to_contract(self) -> dict[str, object]:
         return {
@@ -119,6 +131,7 @@ class SceneVideoResult:
             "durationSec": self.duration_sec,
             "modelUsed": self.model_used,
             "resolutionUsed": self.resolution_used,
+            "alreadyReady": self.already_ready,
         }
 
 
@@ -261,6 +274,12 @@ def build_scene_prompt(
     return "\n\n".join(lines)
 
 
+class _Claim:
+    """Whether this request holds the scene's generation claim."""
+
+    claimed: bool = False
+
+
 class GenerateSceneUseCase:
     def __init__(
         self,
@@ -272,7 +291,9 @@ class GenerateSceneUseCase:
         rate_limiter: RateLimitGuard | None = None,
         *,
         frame_extractor: VideoFrameExtractorPort | None = None,
+        scenes: ScenePersistencePort | None = None,
     ) -> None:
+        self._scenes = scenes
         self._video = video
         self._storage = storage
         self._media = media_fetch
@@ -283,6 +304,53 @@ class GenerateSceneUseCase:
 
     def execute(
         self, request: GenerateSceneRequest, user: AuthenticatedUser
+    ) -> Result[SceneVideoResult]:
+        """Run the generation and persist the outcome onto the scene server-side
+        (so it survives the client going away), releasing the claim on failure."""
+        ctx = _Claim()
+        try:
+            result = self._run(request, user, ctx)
+        except BaseException:
+            self._release(request, user, ctx, "Clip generation failed.")
+            raise
+        if isinstance(result, Err):
+            self._release(request, user, ctx, result.failure.message)
+        elif ctx.claimed and self._scenes is not None and request.project_id:
+            try:
+                self._scenes.save_clip(
+                    user.uid,
+                    request.project_id,
+                    request.scene_id,
+                    request.aspect_ratio,
+                    clip_url=result.value.clip_url,
+                    interaction_id=result.value.interaction_id,
+                )
+            except Exception:  # noqa: BLE001 - the client write + job doc still carry it
+                _log.exception("could not persist clip onto scene %s", request.scene_id)
+        return result
+
+    def _release(
+        self,
+        request: GenerateSceneRequest,
+        user: AuthenticatedUser,
+        ctx: _Claim,
+        message: str,
+    ) -> None:
+        if not (ctx.claimed and self._scenes is not None and request.project_id):
+            return
+        try:
+            self._scenes.fail_clip(
+                user.uid,
+                request.project_id,
+                request.scene_id,
+                request.aspect_ratio,
+                message=message,
+            )
+        except Exception:  # noqa: BLE001 - best effort; a stale claim expires on its own
+            _log.exception("could not release clip claim on scene %s", request.scene_id)
+
+    def _run(
+        self, request: GenerateSceneRequest, user: AuthenticatedUser, ctx: _Claim
     ) -> Result[SceneVideoResult]:
         if not request.scene_id.strip():
             return Err(
@@ -295,6 +363,26 @@ class GenerateSceneUseCase:
         duration = clamp_video_duration(
             request.duration_sec, is_extension=is_extension
         )
+
+        persist = self._scenes is not None and bool(request.project_id)
+        if persist and not request.force:
+            assert self._scenes is not None and request.project_id
+            existing = self._scenes.get_ready_clip(
+                user.uid, request.project_id, request.scene_id, request.aspect_ratio
+            )
+            if existing is not None:
+                return Ok(
+                    SceneVideoResult(
+                        clip_url=existing.clip_url,
+                        interaction_id=existing.interaction_id,
+                        extended_from_previous=is_extension,
+                        credits_used=0,
+                        duration_sec=duration,
+                        model_used=model,
+                        resolution_used=resolution,
+                        already_ready=True,
+                    )
+                )
 
         # Hard rule: no approved starting frame, no generation.
         start_frame = self._start_frame(request)
@@ -324,6 +412,39 @@ class GenerateSceneUseCase:
                         "off Extend Previous Scene."
                     )
                 )
+
+        if persist:
+            assert self._scenes is not None and request.project_id
+            claim = self._scenes.claim_clip(
+                user.uid,
+                request.project_id,
+                request.scene_id,
+                request.aspect_ratio,
+                force=request.force,
+            )
+            if claim.outcome is ClaimOutcome.FORBIDDEN:
+                return Err(PermissionFailure("This scene belongs to another account."))
+            if claim.outcome is ClaimOutcome.IN_PROGRESS:
+                return Err(
+                    ConflictFailure(
+                        f"Scene {request.scene_index} is already being generated — "
+                        "wait for it to finish."
+                    )
+                )
+            if claim.outcome is ClaimOutcome.ALREADY_READY and claim.existing:
+                return Ok(
+                    SceneVideoResult(
+                        clip_url=claim.existing.clip_url,
+                        interaction_id=claim.existing.interaction_id,
+                        extended_from_previous=is_extension,
+                        credits_used=0,
+                        duration_sec=duration,
+                        model_used=model,
+                        resolution_used=resolution,
+                        already_ready=True,
+                    )
+                )
+            ctx.claimed = claim.outcome is ClaimOutcome.CLAIMED
 
         credits = video_credits(resolution, duration)
         if self._budget is not None:
@@ -386,7 +507,9 @@ class GenerateSceneUseCase:
 
         ratio_slug = "9x16" if request.aspect_ratio == "9:16" else "16x9"
         url = self._storage.save_video(
-            video.data, video.mime_type, prefix=f"scene_{ratio_slug}"
+            video.data,
+            video.mime_type,
+            prefix=f"scene_{safe_slug(request.scene_id)}_{ratio_slug}",
         )
 
         ext_label = " (Extended from prev)" if is_extension else ""

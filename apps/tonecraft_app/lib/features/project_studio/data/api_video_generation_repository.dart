@@ -28,6 +28,7 @@ class ApiVideoGenerationRepository implements VideoGenerationRepository {
     Map<String, CastRole> castRoles = const {},
     String? videoModel,
     String? resolution,
+    bool force = false,
   }) async {
     final res = await _api.postJson(
       'generate_scene',
@@ -45,6 +46,7 @@ class ApiVideoGenerationRepository implements VideoGenerationRepository {
         ],
         if (videoModel != null) 'videoModel': videoModel,
         if (resolution != null) 'resolution': resolution,
+        if (force) 'force': true,
       },
       receiveTimeout: const Duration(minutes: 9),
     );
@@ -61,6 +63,7 @@ class ApiVideoGenerationRepository implements VideoGenerationRepository {
           clipUrl: url,
           interactionId: json['interactionId'] as String?,
           extendedFromPrevious: json['extendedFromPrevious'] as bool? ?? false,
+          alreadyReady: json['alreadyReady'] as bool? ?? false,
           creditsUsed: (json['creditsUsed'] as num?)?.toInt() ?? 0,
           durationSec: (json['durationSec'] as num?)?.toInt() ?? 0,
           modelUsed: json['modelUsed'] as String? ?? 'unknown',

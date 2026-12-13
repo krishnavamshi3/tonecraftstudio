@@ -95,6 +95,7 @@ from .infrastructure.persistence.firestore_ledger_read import FirestoreLedgerRea
 from .infrastructure.persistence.firestore_project_budget import (
     FirestoreProjectBudget,
 )
+from .infrastructure.persistence.firestore_scene_media import FirestoreScenePersistence
 from .infrastructure.ratelimit.firestore_usage_counter import FirestoreUsageCounter
 from .infrastructure.storage.gcs_audio_storage import GcsAudioStorage
 from .infrastructure.storage.gcs_image_storage import GcsImageStorage
@@ -163,6 +164,7 @@ class Container:
         self._rate_limiter = RateLimitGuard(FirestoreUsageCounter(), rate_limit_config_from_env())
         # Async job lifecycle store for long jobs (frames/scenes/assembly).
         self._jobs = FirestoreJobStore()
+        self._scene_media = FirestoreScenePersistence()
 
     def _register_gemini(self) -> None:
         self._registry.register("image", "gemini", lambda cfg: GeminiImageAdapter(self._gemini))
@@ -299,6 +301,7 @@ class Container:
             self._budget,
             self._rate_limiter,
             frame_extractor=self._frame_extractor,
+            scenes=self._scene_media,
         )
 
     def generate_frame_use_case(self) -> GenerateFrameUseCase:
@@ -310,6 +313,7 @@ class Container:
             self._ledger,
             self._budget,
             self._rate_limiter,
+            scenes=self._scene_media,
         )
 
     def assemble_video_use_case(self) -> AssembleVideoUseCase:

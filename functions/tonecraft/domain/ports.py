@@ -18,6 +18,7 @@ from .entities.job import Job
 from .entities.ledger import LedgerEntry
 from .entities.media import FetchedMedia, GeneratedImage, GeneratedVideo
 from .entities.scene import RawDirectorResult, RawSceneRecommendation
+from .entities.scene_media import ClipClaim, ClipSnapshot
 from .entities.studio_status import StudioModels
 from .entities.transcript import RawTranscription
 
@@ -132,6 +133,83 @@ class JobStorePort(ABC):
 
     @abstractmethod
     def mark_error(self, job_id: str, owner_id: str, message: str) -> None: ...
+
+
+class ScenePersistencePort(ABC):
+    """Writes generated media onto the scene document (server-side), so a clip or
+    frame is attached even if the client that asked for it has gone away. Every
+    call is owner-scoped; a missing scene doc is a no-op (`NOT_FOUND`) so callers
+    degrade to the client write."""
+
+    @abstractmethod
+    def get_ready_clip(
+        self, owner_id: str, project_id: str, scene_id: str, aspect_ratio: str
+    ) -> ClipSnapshot | None: ...
+
+    @abstractmethod
+    def claim_clip(
+        self,
+        owner_id: str,
+        project_id: str,
+        scene_id: str,
+        aspect_ratio: str,
+        *,
+        force: bool,
+    ) -> ClipClaim:
+        """Atomically decide + mark the clip `generating` when CLAIMED."""
+
+    @abstractmethod
+    def save_clip(
+        self,
+        owner_id: str,
+        project_id: str,
+        scene_id: str,
+        aspect_ratio: str,
+        *,
+        clip_url: str,
+        interaction_id: str | None,
+    ) -> None: ...
+
+    @abstractmethod
+    def fail_clip(
+        self,
+        owner_id: str,
+        project_id: str,
+        scene_id: str,
+        aspect_ratio: str,
+        *,
+        message: str,
+    ) -> None:
+        """Release a claim: back to `ready` if a clip already exists, else `error`."""
+
+    @abstractmethod
+    def begin_frame(
+        self, owner_id: str, project_id: str, scene_id: str, tier: str
+    ) -> None: ...
+
+    @abstractmethod
+    def save_frame(
+        self,
+        owner_id: str,
+        project_id: str,
+        scene_id: str,
+        tier: str,
+        *,
+        frame_url: str,
+        image_size: str,
+        reprompted: bool,
+    ) -> None: ...
+
+    @abstractmethod
+    def fail_frame(
+        self,
+        owner_id: str,
+        project_id: str,
+        scene_id: str,
+        tier: str,
+        *,
+        message: str,
+    ) -> None: ...
 
 
 # --- AI capabilities ----------------------------------------------------------

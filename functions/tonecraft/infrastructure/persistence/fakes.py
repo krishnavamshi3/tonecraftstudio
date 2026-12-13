@@ -3,15 +3,26 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import Any
 
 from ...domain.entities.job import Job, JobStatus
 from ...domain.entities.ledger import LedgerEntry
+from ...domain.entities.scene_media import (
+    ClaimOutcome,
+    ClipClaim,
+    ClipSnapshot,
+    clip_keys,
+    decide_clip_claim,
+    frame_keys,
+    ready_snapshot,
+)
 from ...domain.ports import (
     JobStorePort,
     LedgerPort,
     LedgerReadPort,
     ProjectBudgetPort,
     ReserveResult,
+    ScenePersistencePort,
     UsageCounterPort,
 )
 
@@ -97,3 +108,139 @@ class InMemoryJobStore(JobStorePort):
         self.jobs[job_id] = replace(
             self.jobs[job_id], status=JobStatus.ERROR, error=message
         )
+
+
+class InMemoryScenePersistence(ScenePersistencePort):
+    """Dict-backed scene docs with the same claim/ownership semantics as the
+    Firestore adapter (shared `decide_clip_claim`). `now` is injectable."""
+
+    def __init__(self, *, now: float = 1000.0) -> None:
+        self.docs: dict[tuple[str, str], dict[str, Any]] = {}
+        self.now = now
+        self.fail_saves = False
+
+    def add_scene(
+        self, project_id: str, scene_id: str, *, owner_id: str, **fields: Any
+    ) -> None:
+        self.docs[(project_id, scene_id)] = {
+            "ownerId": owner_id,
+            "updatedAt": self.now,
+            **fields,
+        }
+
+    def _doc(self, owner_id: str, project_id: str, scene_id: str) -> dict[str, Any] | None:
+        doc = self.docs.get((project_id, scene_id))
+        return doc if doc is not None and doc.get("ownerId") == owner_id else None
+
+    def get_ready_clip(
+        self, owner_id: str, project_id: str, scene_id: str, aspect_ratio: str
+    ) -> ClipSnapshot | None:
+        return ready_snapshot(self._doc(owner_id, project_id, scene_id), aspect_ratio)
+
+    def claim_clip(
+        self,
+        owner_id: str,
+        project_id: str,
+        scene_id: str,
+        aspect_ratio: str,
+        *,
+        force: bool,
+    ) -> ClipClaim:
+        doc = self.docs.get((project_id, scene_id))
+        claim = decide_clip_claim(
+            doc,
+            owner_id=owner_id,
+            aspect_ratio=aspect_ratio,
+            force=force,
+            now=self.now,
+            updated_at=(doc or {}).get("updatedAt"),
+        )
+        if claim.outcome is ClaimOutcome.CLAIMED and doc is not None:
+            doc[clip_keys(aspect_ratio)[2]] = "generating"
+            doc["updatedAt"] = self.now
+        return claim
+
+    def save_clip(
+        self,
+        owner_id: str,
+        project_id: str,
+        scene_id: str,
+        aspect_ratio: str,
+        *,
+        clip_url: str,
+        interaction_id: str | None,
+    ) -> None:
+        if self.fail_saves:
+            raise RuntimeError("firestore down")
+        doc = self._doc(owner_id, project_id, scene_id)
+        if doc is None:
+            return
+        url_key, id_key, status_key = clip_keys(aspect_ratio)
+        doc[url_key] = clip_url
+        doc[status_key] = "ready"
+        if interaction_id:
+            doc[id_key] = interaction_id
+        doc["updatedAt"] = self.now
+
+    def fail_clip(
+        self,
+        owner_id: str,
+        project_id: str,
+        scene_id: str,
+        aspect_ratio: str,
+        *,
+        message: str,
+    ) -> None:
+        doc = self._doc(owner_id, project_id, scene_id)
+        if doc is None:
+            return
+        url_key, _, status_key = clip_keys(aspect_ratio)
+        doc[status_key] = "ready" if doc.get(url_key) else "error"
+        doc["errorMessage"] = message
+
+    def begin_frame(
+        self, owner_id: str, project_id: str, scene_id: str, tier: str
+    ) -> None:
+        doc = self._doc(owner_id, project_id, scene_id)
+        if doc is not None:
+            doc[frame_keys(tier)[1]] = "generating"
+
+    def save_frame(
+        self,
+        owner_id: str,
+        project_id: str,
+        scene_id: str,
+        tier: str,
+        *,
+        frame_url: str,
+        image_size: str,
+        reprompted: bool,
+    ) -> None:
+        if self.fail_saves:
+            raise RuntimeError("firestore down")
+        doc = self._doc(owner_id, project_id, scene_id)
+        if doc is None:
+            return
+        url_key, status_key = frame_keys(tier)
+        doc[url_key] = frame_url
+        doc[status_key] = "ready"
+        if tier == "final":
+            doc["finalFrameSize"] = image_size
+        if reprompted:
+            doc["repromptHistoryCount"] = int(doc.get("repromptHistoryCount", 0)) + 1
+
+    def fail_frame(
+        self,
+        owner_id: str,
+        project_id: str,
+        scene_id: str,
+        tier: str,
+        *,
+        message: str,
+    ) -> None:
+        doc = self._doc(owner_id, project_id, scene_id)
+        if doc is None:
+            return
+        url_key, status_key = frame_keys(tier)
+        doc[status_key] = "ready" if doc.get(url_key) else "error"
+        doc["errorMessage"] = message

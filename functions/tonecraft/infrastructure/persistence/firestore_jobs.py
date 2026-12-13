@@ -32,6 +32,7 @@ class FirestoreJobStore(JobStorePort):
                 "ownerId": job.owner_id,
                 "projectId": job.project_id,
                 "type": job.type.value,
+                "sceneId": job.scene_id,
                 "status": job.status.value,
                 "result": None,
                 "error": None,

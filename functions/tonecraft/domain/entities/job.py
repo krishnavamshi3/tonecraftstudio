@@ -38,6 +38,7 @@ class Job:
     status: JobStatus = JobStatus.GENERATING
     result: dict[str, object] | None = None
     error: str | None = None
+    scene_id: str | None = None  # lets an orphaned result be re-attached
 
     def to_contract(self) -> dict[str, object]:
         # Keys match the client-watched `jobs/{jobId}` doc (camelCase on the wire).

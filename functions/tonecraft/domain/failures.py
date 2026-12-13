@@ -41,6 +41,15 @@ class NotFoundFailure(Failure):
 
 
 @dataclass(frozen=True)
+class ConflictFailure(Failure):
+    """The target is busy / already has the requested state (e.g. a clip for this
+    scene is already being generated)."""
+
+    code: str = "in_progress"
+    http_status: int = 409
+
+
+@dataclass(frozen=True)
 class BudgetFailure(Failure):
     code: str = "budget_exceeded"
     http_status: int = 402

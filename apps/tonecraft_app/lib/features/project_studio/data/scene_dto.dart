@@ -54,8 +54,12 @@ class SceneDto {
       videoInteractionId9x16: data['videoInteractionId9x16'] as String?,
       status16x9: data['status16x9'] as String? ?? 'pending',
       status9x16: data['status9x16'] as String? ?? 'pending',
+      updatedAt: _ts(data['updatedAt']),
     );
   }
+
+  static DateTime? _ts(Object? v) =>
+      v is Timestamp ? v.toDate() : (v is DateTime ? v : null);
 
   /// Parse a scene-plan map from the director Function (no ownerId/projectId/
   /// timestamps — the caller fills those in before persisting).

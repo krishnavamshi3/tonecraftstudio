@@ -17,6 +17,10 @@ abstract interface class SceneRepository {
   );
 
   Future<Result<Scene>> updateScene(Scene scene);
+
+  /// The scene's current stored state (server truth), or null when it does not
+  /// exist. Used to pick up what the server persisted for a generation.
+  Future<Result<Scene?>> getScene(String projectId, String sceneId);
 }
 
 /// A scene recommendation returned by the AI director (Function).

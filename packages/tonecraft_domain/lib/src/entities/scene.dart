@@ -1,5 +1,9 @@
 import 'package:equatable/equatable.dart';
 
+/// A `generating` media status older than this is treated as a crashed run
+/// (the server's claim window is the same).
+const Duration kStaleGenerating = Duration(minutes: 10);
+
 /// A planned scene in a project's timeline. Mirrors firestore.rules
 /// `isValidScene`. Lives in the `/projects/{id}/scenes/{sceneId}` subcollection.
 class Scene extends Equatable {
@@ -40,6 +44,7 @@ class Scene extends Equatable {
     this.videoInteractionId9x16,
     this.status16x9 = 'pending',
     this.status9x16 = 'pending',
+    this.updatedAt,
   });
 
   final String id;
@@ -84,6 +89,26 @@ class Scene extends Equatable {
   final String status16x9;
   final String status9x16;
 
+  /// Last write to the scene doc (server timestamp). A `generating` status older
+  /// than [kStaleGenerating] is a crashed run, not work in progress.
+  final DateTime? updatedAt;
+
+  /// A clip render for [aspectRatio] is in flight on the server right now.
+  bool isClipGenerating(String aspectRatio, {DateTime? now}) =>
+      (aspectRatio == '9:16' ? status9x16 : status16x9) == 'generating' &&
+      _fresh(now);
+
+  /// A frame render ('draft' | 'final') is in flight on the server right now.
+  bool isFrameGenerating(String tier, {DateTime? now}) =>
+      (tier == 'final' ? finalFrameStatus : draftFrameStatus) == 'generating' &&
+      _fresh(now);
+
+  bool _fresh(DateTime? now) {
+    final at = updatedAt;
+    if (at == null) return false; // unknown age: don't block on it
+    return (now ?? DateTime.now()).difference(at) < kStaleGenerating;
+  }
+
   bool get hasDraftFrame => (draftFrameUrl ?? '').isNotEmpty;
   bool get hasFinalFrame => (finalFrameUrl ?? '').isNotEmpty;
   bool get hasClip16x9 => (clip16x9Url ?? '').isNotEmpty;
@@ -117,6 +142,7 @@ class Scene extends Equatable {
     String? videoInteractionId9x16,
     String? status16x9,
     String? status9x16,
+    DateTime? updatedAt,
   }) {
     return Scene(
       id: id,
@@ -169,6 +195,7 @@ class Scene extends Equatable {
           : (videoInteractionId9x16 ?? this.videoInteractionId9x16),
       status16x9: clearClip16x9 ? 'pending' : (status16x9 ?? this.status16x9),
       status9x16: clearClip9x16 ? 'pending' : (status9x16 ?? this.status9x16),
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
@@ -203,6 +230,7 @@ class Scene extends Equatable {
     status16x9,
     status9x16,
     isRecommendedShort,
+    updatedAt,
   ];
 }
 
