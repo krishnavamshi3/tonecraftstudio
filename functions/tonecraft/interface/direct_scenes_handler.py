@@ -96,6 +96,7 @@ def _to_scene_plan(s: dict[str, Any]) -> ScenePlan:
         include_in_short=bool(s.get("includeInShort") or False),
         reuse_source_scene_id=str(reuse) if isinstance(reuse, str) and reuse else None,
         ideation_notes=str(s.get("ideationNotes") or ""),
+        location_tag=str(s.get("locationTag") or "") or None,
     )
 
 

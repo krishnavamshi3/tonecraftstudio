@@ -284,3 +284,8 @@ Phase 3).
   via the scene card's location picker. The client sends it as `scene.locationTag` to `generate_frame` /
   `generate_scene_video` / `direct_scenes`; frames then attach the location's reference image + description.
   An explicit `locationTag` wins over an `@Tag` mentioned in `visualPrompt`.
+- **Director assigns `locationTag`**: `recommend_scenes` and `direct_scenes` take the `locations` library, tell the model
+  to pick one `@Tag` per scene (`locationTag` in its JSON schema), and return it on each `ScenePlan`. The server keeps only
+  tags that exist in the library (case-insensitive, canonical casing returned); an unknown/hallucinated tag is dropped, and
+  a missing one falls back to the first known `@Tag` in the scene's `visualPrompt`. `direct_scenes` never clears a scene's
+  existing location (omitted/unknown ⇒ keep) and receives each scene's `currentLocationTag`.

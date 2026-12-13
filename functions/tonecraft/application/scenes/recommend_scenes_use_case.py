@@ -24,7 +24,7 @@ from ...domain.entities.scene import (
     SectionType,
 )
 from ...domain.failures import ProviderFailure, ValidationFailure
-from ...domain.locations import LocationRef, locations_block
+from ...domain.locations import LocationRef, locations_block, resolve_location_tag
 from ...domain.ports import (
     LedgerPort,
     MediaFetchPort,
@@ -114,6 +114,7 @@ def normalize_scenes(
     active_cast: list[CastMember],
     is_story: bool,
     vocal_mode: str,
+    locations: tuple[LocationRef, ...] = (),
 ) -> list[ScenePlan]:
     valid_cast_ids = {c.id for c in active_cast}
     first_cast_id = active_cast[0].id if active_cast else None
@@ -184,6 +185,9 @@ def normalize_scenes(
                 short_reason=(item.short_reason or "Engaging highlight scene")[:400],
                 include_in_short=item.is_recommended_short,
                 reuse_source_scene_id=reuse_source_scene_id,
+                location_tag=resolve_location_tag(
+                    item.location_tag, locations, item.visual_prompt
+                ),
             )
         )
 
@@ -368,7 +372,12 @@ class RecommendScenesUseCase:
             )
 
         scenes = normalize_scenes(
-            raw.scenes, total_duration, list(request.cast), is_story, request.vocal_mode
+            raw.scenes,
+            total_duration,
+            list(request.cast),
+            is_story,
+            request.vocal_mode,
+            request.locations,
         )
         memory = build_project_memory(raw, scenes, request)
 

@@ -30,8 +30,29 @@ def locations_block(locations: tuple[LocationRef, ...] | list[LocationRef]) -> s
     )
     return (
         "LOCATIONS (reuse these places for consistency; refer to them as @Tag in "
-        "visualPrompt and keep their look identical across scenes):\n" + lines
+        "visualPrompt and keep their look identical across scenes). For each scene "
+        'set "locationTag" to the ONE tag above where it takes place; omit it when '
+        "no listed place fits - never invent a tag:\n" + lines
     )
+
+
+def resolve_location_tag(
+    raw: str | None,
+    locations: tuple[LocationRef, ...] | list[LocationRef],
+    fallback_text: str = "",
+) -> str | None:
+    """Canonical '@Tag' of the library location the model named, else None.
+
+    A hallucinated/unknown tag is dropped (never persisted). When the model gave
+    no usable tag, the first known '@Tag' mentioned in `fallback_text` (the
+    scene's visual prompt) is used; otherwise None.
+    """
+    for candidate in ([raw] if raw and raw.strip() else []) + extract_tags(fallback_text):
+        key = normalize_tag(candidate)
+        for loc in locations:
+            if normalize_tag(loc.handle) == key:
+                return loc.handle
+    return None
 
 
 def find_location(

@@ -66,6 +66,7 @@ class RawScene:
     is_recommended_short: bool = False
     short_reason: str = ""
     reuse_source_scene_index: int = 0
+    location_tag: str = ""
 
 
 @dataclass(frozen=True)
@@ -102,6 +103,7 @@ class ScenePlan:
     include_in_short: bool
     reuse_source_scene_id: str | None
     ideation_notes: str = ""
+    location_tag: str | None = None
     draft_frame_status: str = "idle"
     final_frame_status: str = "idle"
     reprompt_history_count: int = 0
@@ -122,6 +124,7 @@ class ScenePlan:
             "sectionType": self.section_type.value,
             "characterIds": self.character_ids,
             "singingCharacterId": self.singing_character_id,
+            "locationTag": self.location_tag,
             "lipSyncIntensity": self.lip_sync_intensity.value,
             "visualPrompt": self.visual_prompt,
             "cameraMotion": self.camera_motion,
@@ -194,6 +197,7 @@ class RawScenePatch:
     visual_prompt: str | None = None
     camera_motion: str | None = None
     short_reason: str | None = None
+    location_tag: str | None = None
 
 
 @dataclass(frozen=True)
