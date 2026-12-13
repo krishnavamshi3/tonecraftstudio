@@ -32,11 +32,13 @@ service cloud.firestore {
     }
 
     // Private Invite-Only Allowlist Gate
+    // Evaluated on every privileged request, so kept cheap: Firestore rules stop
+    // at 1000 expressions, and scene writes carry ~40 fields to validate. One
+    // allowlist read (a missing doc makes get() error => deny, same as before).
     function isApprovedUser() {
-      return isAdmin() || (
-        hasAuthEmail()
-        && exists(/databases/$(database)/documents/allowedUsers/$(authEmailLower()))
-        && get(/databases/$(database)/documents/allowedUsers/$(authEmailLower())).data.active == true
+      return hasAuthEmail() && (
+        authEmailLower() == 'vamshidude77@gmail.com'
+        || get(/databases/$(database)/documents/allowedUsers/$(authEmailLower())).data.active == true
       );
     }
 
@@ -70,17 +72,18 @@ service cloud.firestore {
     }
 
     function isOptionalString(data, key, maxLen) {
-      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+      let v = data.get(key, null);
+      return v == null || (v is string && v.size() <= maxLen);
     }
 
     function isOptionalBool(data, key) {
-      return !(key in data) || data[key] == null || data[key] is bool;
+      let v = data.get(key, null);
+      return v == null || v is bool;
     }
 
     function isOptionalNumberRange(data, key, minVal, maxVal) {
-      return !(key in data)
-        || data[key] == null
-        || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+      let v = data.get(key, null);
+      return v == null || (v is number && v >= minVal && v <= maxVal);
     }
 
     // --- Entity Validation Blueprints (Anti-Update-Gap) ---
@@ -297,10 +300,8 @@ service cloud.firestore {
           'status16x9', 'status9x16', 'errorMessage', 'createdAt', 'updatedAt'
         ])
         && data.id == sceneId
-        && isValidId(data.id)
         && data.projectId == projectId
-        && isValidId(data.projectId)
-        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.ownerId == request.auth.uid
         && data.index is number && data.index >= 1 && data.index <= 200
         && data.title is string && data.title.size() <= 200
         && data.startSec is number && data.startSec >= 0 && data.startSec <= 7200
@@ -339,6 +340,22 @@ service cloud.firestore {
         && isOptionalString(data, 'errorMessage', 500)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    // Update guard for scenes: the caller owns the stored doc and the immutable
+    // fields are unchanged. isValidScene pins the key set (hasOnly), so this is
+    // equivalent to diff().affectedKeys().hasOnly(<mutable keys>) but evaluates
+    // each map once (Firestore rules stop at 1000 expressions per request).
+    function sceneImmutablesKept() {
+      let n = request.resource.data;
+      let o = resource.data;
+      return isSignedIn()
+        && o.ownerId == request.auth.uid
+        && n.ownerId == o.ownerId
+        && n.projectId == o.projectId
+        && n.id == o.id
+        && n.createdAt == o.createdAt
+        && n.updatedAt == request.time;
     }
 
     function isValidCreditLedgerEntry(data, entryId) {
@@ -517,22 +534,7 @@ service cloud.firestore {
           && isValidId(projectId)
           && isValidId(sceneId)
           && isValidScene(incoming(), projectId, sceneId)
-          && isOwner(existing().ownerId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().projectId == existing().projectId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'index', 'title', 'startSec', 'endSec', 'durationSec',
-            'lyrics', 'ideationNotes', 'sectionType', 'characterIds', 'singingCharacterId', 'locationTag',
-            'lipSyncIntensity', 'visualPrompt', 'cameraMotion', 'extendPreviousScene',
-            'draftFrameUrl', 'draftFrameStatus', 'draftFrameModel',
-            'finalFrameUrl', 'finalFrameStatus', 'finalFrameModel', 'finalFrameSize',
-            'repromptHistoryCount', 'videoInteractionId16x9', 'videoInteractionId9x16',
-            'isRecommendedShort', 'shortReason', 'includeInShort',
-            'reuseSourceSceneId', 'sceneApproved', 'clip16x9Url', 'clip9x16Url',
-            'status16x9', 'status9x16', 'errorMessage', 'updatedAt'
-          ])
+          && sceneImmutablesKept()
           && ownsExistingProject(projectId);
 
         allow delete: if isApprovedUser()
