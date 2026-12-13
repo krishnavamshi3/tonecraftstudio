@@ -25,8 +25,18 @@ enum VideoResolution {
   const VideoResolution(this.wire);
   final String wire;
 
-  static VideoResolution fromWire(String? value) => VideoResolution.values
-      .firstWhere((r) => r.wire == value, orElse: () => VideoResolution.p1080);
+  /// Decodes a stored value. Clips are generated at 720p at most: native 1080p
+  /// costs ~75% more (7 vs 4 credits/s) and FFmpeg upscales to 1080p on export
+  /// for free, so a stored 1080p/4k (older projects) is treated as 720p.
+  static VideoResolution fromWire(String? value) {
+    final parsed = VideoResolution.values.firstWhere(
+      (r) => r.wire == value,
+      orElse: () => VideoResolution.p720,
+    );
+    return parsed == VideoResolution.p1080 || parsed == VideoResolution.k4
+        ? VideoResolution.p720
+        : parsed;
+  }
 }
 
 /// Output/deliverable settings for a project. Mirrors legacy `deliverables` and
@@ -37,7 +47,7 @@ class Deliverables extends Equatable {
     this.generate16x9 = true,
     this.generate9x16 = true,
     this.shortsMode = ShortsMode.reframeHighlights,
-    this.resolution = VideoResolution.p1080,
+    this.resolution = VideoResolution.p720,
     this.upscaleTo1080pWithFfmpeg = true,
     this.burnSubtitles = true,
     this.enableChorusReuse = true,

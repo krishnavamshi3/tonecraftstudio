@@ -198,8 +198,14 @@ def select_video_model(requested_model: str | None) -> str:
     return requested_model if requested_model in _VIDEO_MODELS else DEFAULT_VIDEO_MODEL
 
 
+# Clips are generated at 360p (draft) or 720p (final) only. Native 1080p/4k cost
+# 75%/200% more per second, and FFmpeg upscales the 720p clip to 1080p on export
+# for free — so a request for 1080p/4k is generated (and billed) at 720p.
+_GENERATION_RESOLUTIONS = {"360p", "720p"}
+
+
 def select_video_resolution(requested: str | None) -> str:
-    return requested if requested in _VIDEO_RESOLUTIONS else DEFAULT_VIDEO_RESOLUTION
+    return requested if requested in _GENERATION_RESOLUTIONS else DEFAULT_VIDEO_RESOLUTION
 
 
 def clamp_video_duration(duration_sec: float, *, is_extension: bool) -> int:

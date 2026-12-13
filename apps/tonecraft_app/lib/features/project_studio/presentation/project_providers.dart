@@ -46,6 +46,11 @@ import '../data/firestore_scene_repository.dart';
 const _kDefaultVisualStyle = '3D Stop-Motion Felt Storybook';
 const _kDefaultTargetAge = 'Toddlers 2–5 yrs';
 
+/// Draft mode for clip generation: render cheap 360p test clips (2 credits/s)
+/// instead of the project's final resolution. Session-only on purpose — it is
+/// not stored on the project, so it never touches the Firestore rules.
+final clipDraftModeProvider = StateProvider<bool>((ref) => false);
+
 final projectRepositoryProvider = Provider<ProjectRepository>((ref) {
   return FirestoreProjectRepository(FirebaseFirestore.instance);
 });
@@ -1415,7 +1420,9 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
             kVideoModelOptions,
           ) ??
           project.deliverables.videoModel,
-      resolution: project.deliverables.resolution.wire,
+      resolution: ref.read(clipDraftModeProvider)
+          ? VideoResolution.p360.wire
+          : project.deliverables.resolution.wire,
       force: force,
     );
     if (res case Err<GeneratedSceneVideo>(:final failure)) {
