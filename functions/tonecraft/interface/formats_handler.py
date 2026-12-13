@@ -37,6 +37,10 @@ def handle_validate_format(
         else None
     )
     report = container.validate_format_use_case().execute(
-        FormatKind(kind_raw), text, cast or None, locations
+        FormatKind(kind_raw),
+        text,
+        cast or None,
+        locations,
+        project_type=str(body["projectType"]) if body.get("projectType") else None,
     )
     return 200, report.to_contract()

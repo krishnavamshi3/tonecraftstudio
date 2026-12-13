@@ -238,6 +238,7 @@ class FakeFormatValidationRepository implements FormatValidationRepository {
     required String text,
     List<String>? characters,
     List<String>? locations,
+    ProjectType? projectType,
   }) async {
     lastText = text;
     return Result.ok(report);

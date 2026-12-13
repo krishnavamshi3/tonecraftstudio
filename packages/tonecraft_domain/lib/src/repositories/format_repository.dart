@@ -1,5 +1,6 @@
 import 'package:tonecraft_core/tonecraft_core.dart';
 
+import '../entities/project.dart';
 import '../entities/script_scene.dart';
 
 /// One problem found in a script/transcript file, with its 1-based line
@@ -46,5 +47,6 @@ abstract interface class FormatValidationRepository {
     required String text,
     List<String>? characters,
     List<String>? locations,
+    ProjectType? projectType,
   });
 }

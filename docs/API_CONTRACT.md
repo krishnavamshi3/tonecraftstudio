@@ -99,7 +99,7 @@ response `{ referenceImageUrl, modelUsed, styleDna }`. The client then persists 
 **CRUD is Firestore-direct** (client ↔ `/projects/{id}`, enforced by `isValidProject`), not Functions.
 Create must send the full `hasAll` shape: `id, ownerId, title, concept, visualStyle, targetAge,
 castCharacterIds, audio (null ok), deliverables, approvedForGeneration, approvedAt (null ok), outputs ({}),
-sceneCount, createdAt, updatedAt` (`concept` ≤ 20000 chars ≈ 2000 words; "audio only" = both `deliverables.generate*` false); optional `vocalMode / productionFlow / projectType (rhyme|song|short_story|long_story) / entryMethod / creditBudget /
+sceneCount, createdAt, updatedAt` (`concept` ≤ 20000 chars ≈ 2000 words; "audio only" = both `deliverables.generate*` false); optional `vocalMode / productionFlow / projectType (rhyme|song|short_story|long_story|rhyme_short|story_short — the `_short` types are YouTube Shorts: 9:16 only, 20–60 s) / entryMethod / creditBudget /
 scriptText / transcriptText` only when set (a null would fail the enum rules). Scenes live in the
 `/projects/{id}/scenes` subcollection (Phase 3), not on the project doc. `local-media` (legacy #13) is
 superseded — it recovered assets from the local filesystem, irrelevant with GCS + Firestore.
@@ -249,13 +249,14 @@ Phase 3).
 (Remaining contracts are filled in as each capability is ported — Definition of Done step 1.)
 
 ## validate_format  *(Flows slice 2)*
-`POST validate_format` — body `{ kind: 'script'|'transcript', text, characters?: [names or @tags], locations?: [names or @tags] }` →
+`POST validate_format` — body `{ kind: 'script'|'transcript', text, characters?: [names or @tags], locations?: [names or @tags], projectType?: string }` →
 `{ kind, valid, issues: [{line, message}], summary }`. Free (no model call, no credits). Formats: [FORMATS.md](./FORMATS.md).
 - `transcribe_song` response gains `tctText` (ToneCraft Transcript Format) alongside the legacy `transcriptText`.
 - `generate_script` with `docType: 'storyscript'` now emits TCS v1 (durations, mood, camera, actions) and the
   response gains `issues: string[]` (line-numbered validation problems; empty when valid).
 
 ## Story flow additions  *(Flows slice 4)*
+- `projectType: 'rhyme_short'|'story_short'` (kind `script`): additionally fails with a line-0 issue unless the script's total duration is 20–60 s.
 - `validate_format` (kind `script`) returns, for a **valid** script, `summary.scenes[]`:
   `{number, title, durationSec, mood, setting, characters[], camera, audio, dialogue[{speaker,text}], actions[{character,action,startSec?,endSec?}]}`
   (empty when invalid). The client builds the timeline from it (free, no AI).

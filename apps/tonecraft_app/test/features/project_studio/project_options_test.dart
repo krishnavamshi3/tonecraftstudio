@@ -22,6 +22,19 @@ void main() {
     expect(ProjectType.longStory.flow, ProductionFlow.storyVoiceover);
   });
 
+  test('Shorts project types are 9:16-only with a 20–60 s window', () {
+    expect(ProjectType.fromWire('rhyme_short'), ProjectType.rhymeShort);
+    expect(ProjectType.fromWire('story_short'), ProjectType.storyShort);
+    expect(ProjectType.rhymeShort.flow, ProductionFlow.songLyrics);
+    expect(ProjectType.storyShort.flow, ProductionFlow.storyVoiceover);
+    expect(ProjectType.values.where((t) => t.isShort), [
+      ProjectType.rhymeShort,
+      ProjectType.storyShort,
+    ]);
+    expect(ProjectType.shortMinDurationSec, 20);
+    expect(ProjectType.shortMaxDurationSec, 60);
+  });
+
   test('countWords', () {
     expect(countWords('  '), 0);
     expect(countWords('one two\nthree'), 3);

@@ -404,6 +404,10 @@ test('project accepts a valid projectType and rejects an unknown one', async () 
   const db = verified('creatorUid', 'creator@example.com').firestore();
   const ok = { ...validProject('creatorUid', 'proj_t1'), projectType: 'short_story' };
   await assertSucceeds(setDoc(doc(db, 'projects', 'proj_t1'), ok));
+  for (const [i, t] of ['rhyme_short', 'story_short'].entries()) {
+    const shorts = { ...validProject('creatorUid', `proj_ts${i}`), projectType: t };
+    await assertSucceeds(setDoc(doc(db, 'projects', `proj_ts${i}`), shorts));
+  }
   const bad = { ...validProject('creatorUid', 'proj_t2'), projectType: 'epic_saga' };
   await assertFails(setDoc(doc(db, 'projects', 'proj_t2'), bad));
 });

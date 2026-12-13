@@ -148,7 +148,11 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
     final ctl = ref.read(projectStudioControllerProvider.notifier);
     final res = save
         ? await ctl.saveScript(widget.project, _text.text, _cast)
-        : await ctl.checkScript(_text.text, _cast);
+        : await ctl.checkScript(
+            _text.text,
+            _cast,
+            projectType: widget.project.projectType,
+          );
     if (!mounted) return;
     switch (res) {
       case Ok<FormatReport>(:final value):

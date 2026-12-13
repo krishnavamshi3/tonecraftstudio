@@ -14,6 +14,12 @@ from ...domain.formats.transcript_format import parse_transcript
 
 MAX_FORMAT_CHARS = 60_000
 
+# YouTube Shorts project types (wire values mirror firestore.rules projectType):
+# vertical-only, total running time must land in this window.
+SHORTS_PROJECT_TYPES = frozenset({"rhyme_short", "story_short"})
+SHORTS_MIN_DURATION_SEC = 20
+SHORTS_MAX_DURATION_SEC = 60
+
 
 class FormatKind(StrEnum):
     script = "script"
@@ -60,6 +66,21 @@ def _scene_contract(s: TcsScene) -> dict[str, object]:
     }
 
 
+def _shorts_duration_issues(total_sec: float) -> list[dict[str, object]]:
+    if SHORTS_MIN_DURATION_SEC <= total_sec <= SHORTS_MAX_DURATION_SEC:
+        return []
+    return [
+        {
+            "line": 0,
+            "message": (
+                f"A YouTube Short must run {SHORTS_MIN_DURATION_SEC}-"
+                f"{SHORTS_MAX_DURATION_SEC} seconds; this script totals "
+                f"{total_sec:g}s."
+            ),
+        }
+    ]
+
+
 class ValidateFormatUseCase:
     def execute(
         self,
@@ -67,6 +88,7 @@ class ValidateFormatUseCase:
         text: str,
         known_characters: tuple[str, ...] | None = None,
         known_locations: tuple[str, ...] | None = None,
+        project_type: str | None = None,
     ) -> ValidationReport:
         if len(text) > MAX_FORMAT_CHARS:
             issue = {"line": 0, "message": f"File is too large (max {MAX_FORMAT_CHARS} chars)"}
@@ -74,10 +96,13 @@ class ValidateFormatUseCase:
         if kind is FormatKind.script:
             sres = parse_script(text, known_characters, known_locations)
             sdoc = sres.document
+            issues = [{"line": i.line, "message": i.message} for i in sres.issues]
+            if sdoc and project_type in SHORTS_PROJECT_TYPES:
+                issues += _shorts_duration_issues(sdoc.total_duration_sec)
             return ValidationReport(
                 kind,
-                sres.ok,
-                [{"line": i.line, "message": i.message} for i in sres.issues],
+                not issues,
+                issues,
                 {
                     "title": sdoc.title,
                     "sceneCount": len(sdoc.scenes),

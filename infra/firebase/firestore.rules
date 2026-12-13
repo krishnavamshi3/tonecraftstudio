@@ -256,7 +256,7 @@ service cloud.firestore {
         && data.targetAge is string && data.targetAge.size() <= 80
         && (!('vocalMode' in data) || data.vocalMode in ['offscreen_singer', 'onscreen_characters', 'mixed'])
         && (!('productionFlow' in data) || data.productionFlow in ['song_lyrics', 'story_voiceover'])
-        && (!('projectType' in data) || data.projectType in ['rhyme', 'song', 'short_story', 'long_story'])
+        && (!('projectType' in data) || data.projectType in ['rhyme', 'song', 'short_story', 'long_story', 'rhyme_short', 'story_short'])
         && (!('entryMethod' in data) || data.entryMethod in ['from_script', 'from_song'])
         && isValidStringList(data.castCharacterIds, 20)
         && (!('castRoles' in data) || isValidCastRoles(data.castRoles))

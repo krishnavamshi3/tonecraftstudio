@@ -40,13 +40,41 @@ enum ProjectType {
     'Long story',
     '5–10 min',
     ProductionFlow.storyVoiceover,
+  ),
+  // YouTube Shorts types: vertical 9:16 only, 20–60 s.
+  rhymeShort(
+    'rhyme_short',
+    'NurseryRhyme-Short',
+    '20–60 sec · 9:16',
+    ProductionFlow.songLyrics,
+    isShort: true,
+  ),
+  storyShort(
+    'story_short',
+    'StoryTelling-Short',
+    '20–60 sec · 9:16',
+    ProductionFlow.storyVoiceover,
+    isShort: true,
   );
 
-  const ProjectType(this.wire, this.label, this.durationHint, this.flow);
+  const ProjectType(
+    this.wire,
+    this.label,
+    this.durationHint,
+    this.flow, {
+    this.isShort = false,
+  });
   final String wire;
   final String label;
   final String durationHint;
   final ProductionFlow flow;
+
+  /// YouTube Shorts type: only 9:16 frames, running time within
+  /// [shortMinDurationSec]–[shortMaxDurationSec].
+  final bool isShort;
+
+  static const int shortMinDurationSec = 20;
+  static const int shortMaxDurationSec = 60;
 
   static ProjectType? fromWire(String? value) {
     if (value == null) return null;
