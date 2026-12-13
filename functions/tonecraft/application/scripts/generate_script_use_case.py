@@ -48,6 +48,9 @@ class GenerateScriptRequest:
     vocal_mode: str = "mixed"
     agent_model: str | None = None
     user_notes: str | None = None
+    # When set (story re-ideation), the model revises this script instead of
+    # writing a new one, applying `user_notes` as the requested changes.
+    current_script: str | None = None
     cast: list[CastMember] = field(default_factory=list)
     project_id: str | None = None
 
@@ -71,6 +74,17 @@ def build_script_prompt(request: GenerateScriptRequest) -> str:
     notes = (
         f"- Creator Notes / Theme: {request.user_notes.strip()}"
         if request.user_notes and request.user_notes.strip()
+        else ""
+    )
+
+    current = (request.current_script or "").strip()
+    revision = (
+        "REVISION MODE: Below is the CURRENT script. Revise it - keep what works, "
+        "apply the creator's requested changes"
+        + (" (see Creator Notes above)" if notes else "")
+        + ", and return the COMPLETE revised script in the same format.\n"
+        f"CURRENT SCRIPT:\n{current}\n"
+        if current
         else ""
     )
 
@@ -109,6 +123,7 @@ Action:
 Name1: concrete visual action [0-4]
 Name2: concrete visual action [4-10]
 
+{revision}
 Rules:
 - Start with "Type: storyscript" then "Version: 1" on the first lines.
 - Write 4 to 8 sequential scenes numbered Scene 1, Scene 2, ... with no gaps.

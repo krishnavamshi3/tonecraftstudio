@@ -405,6 +405,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     required Project project,
     required List<ScriptCastMember> cast,
     String? userNotes,
+    String? currentScript,
   }) {
     return _withState(
       () => _scriptGen.generate(
@@ -415,6 +416,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         targetAge: project.targetAge,
         vocalMode: project.vocalMode?.wire ?? 'mixed',
         userNotes: userNotes,
+        currentScript: currentScript,
         projectId: project.id,
         cast: cast,
       ),

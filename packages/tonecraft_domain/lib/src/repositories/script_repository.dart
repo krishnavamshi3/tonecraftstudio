@@ -40,6 +40,9 @@ abstract interface class ScriptGenerationRepository {
     String vocalMode = 'mixed',
     String? agentModel,
     String? userNotes,
+
+    /// Existing script to revise (story re-ideation); [userNotes] are the changes.
+    String? currentScript,
     String? projectId,
     List<ScriptCastMember> cast = const [],
   });

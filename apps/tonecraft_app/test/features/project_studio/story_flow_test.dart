@@ -268,6 +268,60 @@ void main() {
       ),
     );
 
+    testWidgets('re-ideate sends the current script + changes + project cast', (
+      tester,
+    ) async {
+      final gen = FakeScriptGenerationRepository();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            projectRepositoryProvider.overrideWithValue(
+              FakeProjectRepository(),
+            ),
+            formatValidationRepositoryProvider.overrideWithValue(
+              FakeFormatValidationRepository(),
+            ),
+            scriptGenerationRepositoryProvider.overrideWithValue(gen),
+            charactersStreamProvider.overrideWith(
+              (ref) => Stream.value([_char('c1', 'Luna'), _char('c2', 'Milo')]),
+            ),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: StoryScriptStep(project: _p(cast: ['c1']), busy: false),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      // No script yet: no change box / re-ideate button.
+      expect(find.text('Re-ideate with changes'), findsNothing);
+
+      await tester.enterText(find.byType(TextField).first, _script);
+      await tester.pump();
+      OutlinedButton reideate() => tester.widget(
+        find.widgetWithText(OutlinedButton, 'Re-ideate with changes'),
+      );
+      expect(reideate().onPressed, isNull); // needs a change description
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Ask AI to change the script'),
+        'make scene 2 funnier',
+      );
+      await tester.pump();
+      await tester.ensureVisible(find.text('Re-ideate with changes'));
+      await tester.tap(find.text('Re-ideate with changes'));
+      await tester.pumpAndSettle();
+
+      expect(gen.docTypes, ['storyscript']);
+      expect(gen.lastUserNotes, 'make scene 2 funnier');
+      expect(gen.lastCurrentScript, _script.trim());
+      // Cast comes from the characters added to the project (c1 only).
+      expect(gen.lastCast.map((c) => c.name), ['Luna']);
+    });
+
     testWidgets('asks to cast characters first', (tester) async {
       await tester.pumpWidget(host(_p(), const []));
       expect(find.textContaining('Cast your characters first'), findsOneWidget);
@@ -284,6 +338,7 @@ void main() {
       await tester.enterText(find.byType(TextField), _script);
       await tester.pump();
       expect(save().onPressed, isNotNull);
+      await tester.ensureVisible(find.text('Check script'));
       await tester.tap(find.text('Check script'));
       await tester.pumpAndSettle();
       expect(find.textContaining('✓ Valid'), findsOneWidget);

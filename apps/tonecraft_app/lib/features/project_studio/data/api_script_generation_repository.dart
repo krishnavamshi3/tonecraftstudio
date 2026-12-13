@@ -20,6 +20,7 @@ class ApiScriptGenerationRepository implements ScriptGenerationRepository {
     String vocalMode = 'mixed',
     String? agentModel,
     String? userNotes,
+    String? currentScript,
     String? projectId,
     List<ScriptCastMember> cast = const [],
   }) async {
@@ -40,6 +41,7 @@ class ApiScriptGenerationRepository implements ScriptGenerationRepository {
         ],
         if (agentModel != null) 'agentModel': agentModel,
         if (userNotes != null) 'userNotes': userNotes,
+        if (currentScript != null) 'currentScript': currentScript,
         if (projectId != null) 'projectId': projectId,
       },
     );

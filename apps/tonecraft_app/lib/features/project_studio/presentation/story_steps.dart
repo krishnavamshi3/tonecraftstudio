@@ -54,6 +54,7 @@ class StoryScriptStep extends ConsumerStatefulWidget {
 
 class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
   late final TextEditingController _text;
+  final _changes = TextEditingController();
   bool _working = false;
   FormatReport? _report;
 
@@ -76,6 +77,7 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
   @override
   void dispose() {
     _text.dispose();
+    _changes.dispose();
     super.dispose();
   }
 
@@ -99,13 +101,23 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
     await _check(save: false);
   }
 
-  Future<void> _ideate() async {
+  /// First ideation (no script yet) or a re-ideation: when the editor already
+  /// holds a script, the AI revises it applying the typed changes. Cast and
+  /// concept always come from the project's own characters.
+  Future<void> _ideate({bool revise = false}) async {
     final cast = _cast;
+    final changes = _changes.text.trim();
+    if (revise && changes.isEmpty) {
+      _snack('Describe what to change first.');
+      return;
+    }
     setState(() => _working = true);
     final res = await ref
         .read(projectStudioControllerProvider.notifier)
         .ideateStoryScript(
           project: widget.project,
+          userNotes: revise ? changes : null,
+          currentScript: revise ? _text.text.trim() : null,
           cast: [
             for (final c in cast)
               ScriptCastMember(
@@ -121,6 +133,7 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
         setState(() {
           _text.text = value.scriptText;
           _working = false;
+          if (revise) _changes.clear();
         });
         await _check(save: false);
       case Err<GeneratedScript>(:final failure):
@@ -184,9 +197,13 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
           runSpacing: 8,
           children: [
             FilledButton.icon(
-              onPressed: busy ? null : _ideate,
+              onPressed: busy ? null : () => _ideate(),
               icon: const Icon(Icons.auto_awesome_outlined),
-              label: const Text('Ideate with AI'),
+              label: Text(
+                _text.text.trim().isEmpty
+                    ? 'Ideate with AI'
+                    : 'Start over with AI',
+              ),
             ),
             OutlinedButton.icon(
               onPressed: busy ? null : _pickFile,
@@ -224,6 +241,32 @@ class _StoryScriptStepState extends ConsumerState<StoryScriptStep> {
             hintText: 'Type: storyscript\nVersion: 1\n…',
           ),
         ),
+        if (_text.text.trim().isNotEmpty) ...[
+          const SizedBox(height: 12),
+          TextField(
+            controller: _changes,
+            minLines: 2,
+            maxLines: 4,
+            maxLength: 600,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              labelText: 'Ask AI to change the script',
+              hintText:
+                  'e.g. Make scene 3 funnier, give Milo more lines, end with a lullaby…',
+              alignLabelWithHint: true,
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              onPressed: busy || _changes.text.trim().isEmpty
+                  ? null
+                  : () => _ideate(revise: true),
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Re-ideate with changes'),
+            ),
+          ),
+        ],
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,

@@ -118,6 +118,9 @@ class FakeScriptGenerationRepository implements ScriptGenerationRepository {
   Result<GeneratedScript>? result;
   final List<String> docTypes = [];
   String? lastProjectId;
+  String? lastUserNotes;
+  String? lastCurrentScript;
+  List<ScriptCastMember> lastCast = const [];
 
   @override
   Future<Result<GeneratedScript>> generate({
@@ -129,10 +132,14 @@ class FakeScriptGenerationRepository implements ScriptGenerationRepository {
     String vocalMode = 'mixed',
     String? agentModel,
     String? userNotes,
+    String? currentScript,
     String? projectId,
     List<ScriptCastMember> cast = const [],
   }) async {
     docTypes.add(docType);
+    lastUserNotes = userNotes;
+    lastCurrentScript = currentScript;
+    lastCast = cast;
     lastProjectId = projectId;
     return result ??
         Result.ok(

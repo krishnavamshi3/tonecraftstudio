@@ -107,9 +107,11 @@ superseded — it recovered assets from the local filesystem, irrelevant with GC
 ## Script generation (Phase 2)
 
 `generate_script` (Bearer ID token):
-- request `{ docType: 'lyric'|'storyscript', agentModel?, userNotes?, projectId?,
+- request `{ docType: 'lyric'|'storyscript', agentModel?, userNotes?, currentScript?, projectId?,
   project: { title, concept, visualStyle, targetAge, vocalMode }, characters: [{ name, role, styleDna }] }`
 - response `{ scriptText, docType, modelUsed, creditsUsed }`
+- `currentScript` (storyscript re-ideation): the model **revises** that script applying `userNotes` as the
+  requested changes, returning the full revised script. Cast + concept always come from the project.
 
 Builds a doc-type-specific prompt (ported verbatim), runs the selected agent model, strips code fences,
 and bills the agent model's batch credits (flash-lite 1 / hydrogen 2 / neon 4). The client persists

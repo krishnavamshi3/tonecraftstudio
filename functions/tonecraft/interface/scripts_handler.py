@@ -35,6 +35,7 @@ def handle_generate_script(
         vocal_mode=str(project.get("vocalMode") or "mixed"),
         agent_model=_opt_str(body.get("agentModel")),
         user_notes=_opt_str(body.get("userNotes")),
+        current_script=_opt_str(body.get("currentScript")),
         cast=cast,
         project_id=_opt_str(body.get("projectId")),
     )
