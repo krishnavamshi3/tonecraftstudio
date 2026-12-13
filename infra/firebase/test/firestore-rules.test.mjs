@@ -21,6 +21,10 @@ import {
 import {
   doc,
   getDoc,
+  getDocs,
+  query,
+  where,
+  collection,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -471,4 +475,29 @@ test('owner can create a project-only character and promote it to global', async
       updatedAt: serverTimestamp(),
     }),
   );
+});
+
+// Scenes timeline: the client must query `scenes` constrained to its own
+// ownerId (rules check resource.data.ownerId). An unconstrained list is denied
+// even for the owner — that was the "You do not have access to these scenes" bug.
+test('scenes list requires an ownerId-constrained query; others are denied', async () => {
+  await seed(async (db) => {
+    await setDoc(doc(db, 'projects', 'proj_list1'), {
+      ...validProject('creatorUid', 'proj_list1'),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    await setDoc(doc(db, 'projects', 'proj_list1', 'scenes', 'scene_1'), {
+      ...validScene('creatorUid', 'proj_list1', 'scene_1', 'speaking'),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  });
+  const owner = verified('creatorUid', 'creator@example.com').firestore();
+  const scenes = (db) => collection(db, 'projects', 'proj_list1', 'scenes');
+  await assertSucceeds(getDocs(query(scenes(owner), where('ownerId', '==', 'creatorUid'))));
+  await assertFails(getDocs(scenes(owner)));
+  const other = verified('intruderUid', 'intruder@example.com').firestore();
+  await assertFails(getDocs(query(scenes(other), where('ownerId', '==', 'intruderUid'))));
+  await assertFails(getDocs(query(scenes(other), where('ownerId', '==', 'creatorUid'))));
 });
