@@ -8,7 +8,11 @@ import '../entities/character_image_policy.dart';
 /// Port: shrink/re-encode an image so it fits [CharacterImagePolicy] (long side
 /// ≤ maxLongSide, ≤ maxBytes). Implemented in the app with an image codec.
 abstract interface class CharacterImageProcessor {
-  Future<Result<Uint8List>> fit(Uint8List bytes, CharacterImageInfo info);
+  Future<Result<Uint8List>> fit(
+    Uint8List bytes,
+    CharacterImageInfo info, {
+    double? padToRatio,
+  });
 }
 
 /// An image that passed every rule and is ready to upload.
@@ -25,7 +29,8 @@ class PreparedCharacterImage {
 }
 
 /// Validates a picked image against [CharacterImagePolicy] (format from magic
-/// bytes, dimensions, ratio, size), shrinking it when that is all that is wrong.
+/// bytes, dimensions, size), shrinking it and padding a main image's ratio
+/// when that is all that is wrong.
 /// On failure returns a [ValidationFailure] whose message lists every reason.
 class CharacterImagePreparer {
   const CharacterImagePreparer(this._processor);
@@ -49,12 +54,13 @@ class CharacterImagePreparer {
     final info = read.info;
     if (info == null) return Result.err(ValidationFailure(read.error!));
 
+    final pad = CharacterImagePolicy.needsRatioPad(info, view);
     final problems = CharacterImagePolicy.dimensionViolations(info, view);
     if (problems.isNotEmpty) {
       return Result.err(ValidationFailure(problems.join('\n')));
     }
 
-    if (!CharacterImagePolicy.needsShrink(info, bytes.length)) {
+    if (!pad && !CharacterImagePolicy.needsShrink(info, bytes.length)) {
       return Result.ok(
         PreparedCharacterImage(
           bytes: bytes,
@@ -64,7 +70,11 @@ class CharacterImagePreparer {
       );
     }
 
-    final fitted = await _processor.fit(bytes, info);
+    final fitted = await _processor.fit(
+      bytes,
+      info,
+      padToRatio: pad ? CharacterImagePolicy.padTargetRatio(info) : null,
+    );
     if (fitted case Err<Uint8List>(:final failure)) return Result.err(failure);
     final out = (fitted as Ok<Uint8List>).value;
 

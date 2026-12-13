@@ -87,7 +87,17 @@ abstract final class CharacterImagePolicy {
     );
   }
 
-  /// Rules that cannot be fixed by resizing. Empty list = OK.
+  /// True when a main image's ratio is outside the allowed band. The app fixes
+  /// this itself by padding the canvas (never cropping), see [padTargetRatio].
+  static bool needsRatioPad(CharacterImageInfo info, CharacterImageView view) =>
+      view == CharacterImageView.main &&
+      (info.ratio < mainMinRatio || info.ratio > mainMaxRatio);
+
+  /// Ratio to pad to: too wide → square (1.0); too narrow → 3:4 portrait.
+  static double padTargetRatio(CharacterImageInfo info) =>
+      info.ratio > mainMaxRatio ? 1.0 : 0.75;
+
+  /// Rules that cannot be fixed by resizing or padding. Empty list = OK.
   static List<String> dimensionViolations(
     CharacterImageInfo info,
     CharacterImageView view,
@@ -97,16 +107,6 @@ abstract final class CharacterImagePolicy {
       out.add(
         'Image is too small: ${info.width}×${info.height} px. The shorter '
         'side must be at least $minShortSide px.',
-      );
-    }
-    if (view == CharacterImageView.main &&
-        (info.ratio < mainMinRatio || info.ratio > mainMaxRatio)) {
-      final kind = info.ratio > mainMaxRatio ? 'too wide' : 'too narrow';
-      out.add(
-        'The main image is $kind: ${info.width}×${info.height} px '
-        '(width ÷ height = ${info.ratio.toStringAsFixed(2)}). It must be '
-        'square to 3:4 portrait (between ${mainMinRatio.toStringAsFixed(2)} '
-        'and ${mainMaxRatio.toStringAsFixed(2)}).',
       );
     }
     return out;
