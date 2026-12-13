@@ -12,16 +12,12 @@ class CharacterDto {
       ownerId: data['ownerId'] as String? ?? '',
       projectId: data['projectId'] as String?,
       name: data['name'] as String? ?? '',
-      role: CharacterRole.fromWire(data['role'] as String?),
+      tag: data['tag'] as String? ?? '',
       source: CharacterSource.fromWire(data['source'] as String?),
       styleDna: data['styleDna'] as String? ?? '',
       lipSyncStyle: data['lipSyncStyle'] as String? ?? '',
       accentColor: data['accentColor'] as String? ?? '#2563EB',
-      referenceImages:
-          (data['referenceImages'] as List?)?.whereType<String>().toList(
-            growable: false,
-          ) ??
-          const [],
+      images: _imagesFromData(data),
       usedInProjects: (data['usedInProjects'] as num?)?.toInt() ?? 0,
       createdAt: _ts(data['createdAt']),
       updatedAt: _ts(data['updatedAt']),
@@ -36,12 +32,12 @@ class CharacterDto {
       'ownerId': ownerUid,
       'projectId': c.projectId,
       'name': c.name,
-      'role': c.role.wire,
+      'tag': c.handle,
       'source': c.source.wire,
       'styleDna': c.styleDna,
       'lipSyncStyle': c.lipSyncStyle,
       'accentColor': c.accentColor,
-      'referenceImages': c.referenceImages,
+      ..._imagesToMap(c.images),
       'usedInProjects': c.usedInProjects,
       'createdAt': FieldValue.serverTimestamp(),
       'updatedAt': FieldValue.serverTimestamp(),
@@ -53,13 +49,47 @@ class CharacterDto {
     return {
       'projectId': c.projectId,
       'name': c.name,
-      'role': c.role.wire,
+      'tag': c.handle,
+      // Role moved to the project (`castRoles`); drop it from legacy documents.
+      'role': FieldValue.delete(),
       'styleDna': c.styleDna,
       'lipSyncStyle': c.lipSyncStyle,
       'accentColor': c.accentColor,
-      'referenceImages': c.referenceImages,
+      ..._imagesToMap(c.images),
       'usedInProjects': c.usedInProjects,
       'updatedAt': FieldValue.serverTimestamp(),
+    };
+  }
+
+  /// `referenceImages` holds the URLs (main first) and `referenceImageViews`
+  /// the parallel view tags. Legacy docs have no views: first image is main.
+  static List<CharacterImage> _imagesFromData(Map<String, dynamic> data) {
+    final urls =
+        (data['referenceImages'] as List?)?.whereType<String>().toList() ??
+        const <String>[];
+    final views =
+        (data['referenceImageViews'] as List?)?.whereType<String>().toList() ??
+        const <String>[];
+    return [
+      for (var i = 0; i < urls.length; i++)
+        CharacterImage(
+          url: urls[i],
+          view: i < views.length
+              ? CharacterImageView.fromWire(views[i])
+              : (i == 0 ? CharacterImageView.main : CharacterImageView.front),
+        ),
+    ];
+  }
+
+  static Map<String, dynamic> _imagesToMap(List<CharacterImage> images) {
+    // Main image first so consumers that only read `referenceImages[0]` get it.
+    final ordered = [
+      ...images.where((i) => i.view == CharacterImageView.main),
+      ...images.where((i) => i.view != CharacterImageView.main),
+    ];
+    return {
+      'referenceImages': [for (final i in ordered) i.url],
+      'referenceImageViews': [for (final i in ordered) i.view.wire],
     };
   }
 

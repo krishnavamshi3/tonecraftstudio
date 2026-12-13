@@ -27,14 +27,14 @@ class AudioAsset extends Equatable {
 
   @override
   List<Object?> get props => [
-        id,
-        filename,
-        originalName,
-        url,
-        durationSec,
-        mimeType,
-        sampleRate,
-        channels,
-        isSample,
-      ];
+    id,
+    filename,
+    originalName,
+    url,
+    durationSec,
+    mimeType,
+    sampleRate,
+    channels,
+    isSample,
+  ];
 }

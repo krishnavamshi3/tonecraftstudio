@@ -7,7 +7,12 @@ import '../../features/admin/presentation/admin_providers.dart';
 import '../../features/auth/presentation/access_denied_page.dart';
 import '../../features/auth/presentation/auth_providers.dart';
 import '../../features/auth/presentation/sign_in_page.dart';
+import '../../features/character_vault/presentation/character_editor_page.dart';
 import '../../features/character_vault/presentation/character_vault_page.dart';
+import '../../features/character_vault/presentation/move_to_global_page.dart';
+import '../../features/location_vault/presentation/location_editor_page.dart';
+import '../../features/location_vault/presentation/location_vault_page.dart';
+import '../../features/profile/presentation/profile_page.dart';
 import '../../features/project_studio/presentation/project_detail_page.dart';
 import '../../features/project_studio/presentation/project_studio_page.dart';
 import '../../features/status/presentation/pages/status_page.dart';
@@ -56,11 +61,49 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         name: ProjectDetailPage.routeName,
         builder: (context, state) =>
             ProjectDetailPage(projectId: state.pathParameters['id'] ?? ''),
+        routes: [
+          // script | cast | scenes | export | details | credits
+          GoRoute(
+            path: ':step',
+            name: 'project-step',
+            builder: (context, state) => ProjectStepPage(
+              projectId: state.pathParameters['id'] ?? '',
+              slug: state.pathParameters['step'] ?? '',
+            ),
+          ),
+        ],
       ),
       GoRoute(
         path: CharacterVaultPage.routePath,
         name: CharacterVaultPage.routeName,
         builder: (context, state) => const CharacterVaultPage(),
+      ),
+      // Literal 'move' must precede the ':id' editor route.
+      GoRoute(
+        path: MoveToGlobalPage.routePath,
+        name: MoveToGlobalPage.routeName,
+        builder: (context, state) => const MoveToGlobalPage(),
+      ),
+      GoRoute(
+        path: '${CharacterEditorPage.routeBase}/:id',
+        name: 'character-editor',
+        builder: (context, state) => CharacterEditorPage(
+          characterId: state.pathParameters['id'] ?? CharacterEditorPage.newId,
+          projectId: state.uri.queryParameters['project'],
+        ),
+      ),
+      GoRoute(
+        path: LocationVaultPage.routePath,
+        name: LocationVaultPage.routeName,
+        builder: (context, state) => const LocationVaultPage(),
+      ),
+      GoRoute(
+        path: '${LocationEditorPage.routeBase}/:id',
+        name: 'location-editor',
+        builder: (context, state) => LocationEditorPage(
+          locationId: state.pathParameters['id'] ?? LocationEditorPage.newId,
+          projectId: state.uri.queryParameters['project'],
+        ),
       ),
       GoRoute(
         path: AdminAllowlistPage.routePath,
@@ -69,6 +112,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         redirect: (context, state) =>
             ref.read(isAdminProvider) ? null : ProjectStudioPage.routePath,
         builder: (context, state) => const AdminAllowlistPage(),
+      ),
+      GoRoute(
+        path: ProfilePage.routePath,
+        name: ProfilePage.routeName,
+        builder: (context, state) => const ProfilePage(),
       ),
       GoRoute(
         path: StatusPage.routePath,

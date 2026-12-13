@@ -10,9 +10,15 @@ import 'package:tonecraft_domain/tonecraft_domain.dart';
 
 import '../../../core/di/core_providers.dart';
 import '../../auth/presentation/auth_providers.dart';
+import 'project_steps.dart' show isStoryFlow;
+import '../../character_vault/presentation/character_providers.dart'
+    show charactersStreamProvider;
+import '../../location_vault/presentation/location_providers.dart';
 import '../data/api_assembly_repository.dart';
 import '../data/api_audio_generation_repository.dart';
 import '../data/api_audio_probe_repository.dart';
+import '../data/api_format_validation_repository.dart';
+import '../data/clip_downloader.dart';
 import '../data/api_frame_generation_repository.dart';
 import '../data/api_scene_direction_repository.dart';
 import '../data/api_scene_recommendation_repository.dart';
@@ -33,7 +39,10 @@ final projectRepositoryProvider = Provider<ProjectRepository>((ref) {
 
 final scriptGenerationRepositoryProvider = Provider<ScriptGenerationRepository>(
   (ref) {
-    return ApiScriptGenerationRepository(ref.watch(apiClientProvider));
+    return ApiScriptGenerationRepository(
+      ref.watch(apiClientProvider),
+      ref.watch(locationSupplierProvider),
+    );
   },
 );
 
@@ -51,6 +60,16 @@ final transcriptionRepositoryProvider = Provider<TranscriptionRepository>((
   return ApiTranscriptionRepository(ref.watch(apiClientProvider));
 });
 
+final formatValidationRepositoryProvider = Provider<FormatValidationRepository>(
+  (ref) {
+    return ApiFormatValidationRepository(ref.watch(apiClientProvider));
+  },
+);
+
+final clipDownloaderProvider = Provider<ClipDownloader>((ref) {
+  return ShareClipDownloader();
+});
+
 final audioGenerationRepositoryProvider = Provider<AudioGenerationRepository>((
   ref,
 ) {
@@ -63,25 +82,37 @@ final sceneRepositoryProvider = Provider<SceneRepository>((ref) {
 
 final sceneRecommendationRepositoryProvider =
     Provider<SceneRecommendationRepository>((ref) {
-      return ApiSceneRecommendationRepository(ref.watch(apiClientProvider));
+      return ApiSceneRecommendationRepository(
+        ref.watch(apiClientProvider),
+        ref.watch(locationSupplierProvider),
+      );
     });
 
 final sceneDirectionRepositoryProvider = Provider<SceneDirectionRepository>((
   ref,
 ) {
-  return ApiSceneDirectionRepository(ref.watch(apiClientProvider));
+  return ApiSceneDirectionRepository(
+    ref.watch(apiClientProvider),
+    ref.watch(locationSupplierProvider),
+  );
 });
 
 final frameGenerationRepositoryProvider = Provider<FrameGenerationRepository>((
   ref,
 ) {
-  return ApiFrameGenerationRepository(ref.watch(apiClientProvider));
+  return ApiFrameGenerationRepository(
+    ref.watch(apiClientProvider),
+    ref.watch(locationSupplierProvider),
+  );
 });
 
 final videoGenerationRepositoryProvider = Provider<VideoGenerationRepository>((
   ref,
 ) {
-  return ApiVideoGenerationRepository(ref.watch(apiClientProvider));
+  return ApiVideoGenerationRepository(
+    ref.watch(apiClientProvider),
+    ref.watch(locationSupplierProvider),
+  );
 });
 
 final assemblyRepositoryProvider = Provider<AssemblyRepository>((ref) {
@@ -191,6 +222,9 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     String? targetAge,
     EntryMethod? entryMethod,
     ProductionFlow? productionFlow,
+    ProjectType? projectType,
+    Deliverables deliverables = const Deliverables(),
+    double? creditBudget,
   }) async {
     final uid = ref.read(authStateProvider).valueOrNull?.uid;
     if (uid == null) {
@@ -205,9 +239,11 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       visualStyle: (visualStyle ?? _kDefaultVisualStyle).trim(),
       targetAge: (targetAge ?? _kDefaultTargetAge).trim(),
       entryMethod: entryMethod,
-      productionFlow: productionFlow,
+      productionFlow: productionFlow ?? projectType?.flow,
+      projectType: projectType,
+      creditBudget: creditBudget,
       castCharacterIds: const [],
-      deliverables: const Deliverables(),
+      deliverables: deliverables,
       approvedForGeneration: false,
       sceneCount: 0,
       createdAt: now,
@@ -329,11 +365,156 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       );
       return switch (result) {
         Ok<GeneratedTranscript>(:final value) => await _repo.updateProject(
-          project.copyWith(transcriptText: value.transcriptText),
+          // Prefer the timed ToneCraft Transcript Format; fall back to the
+          // legacy text when the server predates it.
+          project.copyWith(
+            transcriptText: value.tctText.isNotEmpty
+                ? value.tctText
+                : value.transcriptText,
+          ),
         ),
         Err<GeneratedTranscript>(:final failure) => Result.err(failure),
       };
     });
+  }
+
+  /// Persist hand-edited or uploaded lyrics.
+  Future<Result<Project>> saveLyrics(Project project, String text) {
+    return _withState(
+      () => _repo.updateProject(project.copyWith(scriptText: text.trim())),
+    );
+  }
+
+  /// Check a story script against the ToneCraft Script Format and the project's
+  /// cast (free, no model call). Nothing is saved.
+  Future<Result<FormatReport>> checkScript(String text, List<Character> cast) {
+    return ref
+        .read(formatValidationRepositoryProvider)
+        .validate(
+          kind: FormatKind.script,
+          text: text,
+          // Names AND '@Tags' both resolve (server normalizes the '@').
+          characters: [
+            for (final c in cast) ...[c.name, c.handle],
+          ],
+          locations: [
+            for (final l in ref.read(locationSupplierProvider)()) l.tag,
+          ],
+        );
+  }
+
+  /// Validate, then save the script only when it is valid. Returns the report so
+  /// the UI can show line-numbered problems.
+  Future<Result<FormatReport>> saveScript(
+    Project project,
+    String text,
+    List<Character> cast,
+  ) async {
+    final report = await checkScript(text, cast);
+    if (report case Ok<FormatReport>(:final value) when value.valid) {
+      final saved = await _withState(
+        () => _repo.updateProject(project.copyWith(scriptText: text.trim())),
+      );
+      if (saved case Err<Project>(:final failure)) {
+        return Result.err(failure);
+      }
+    }
+    return report;
+  }
+
+  /// Ask the AI to ideate a story script in the ToneCraft format from the
+  /// project's concept and cast. Not saved: the creator reviews/edits it, and
+  /// it is validated on save.
+  Future<Result<GeneratedScript>> ideateStoryScript({
+    required Project project,
+    required List<ScriptCastMember> cast,
+    String? userNotes,
+    String? currentScript,
+  }) {
+    return _withState(
+      () => _scriptGen.generate(
+        docType: 'storyscript',
+        title: project.title,
+        concept: project.concept,
+        visualStyle: project.visualStyle,
+        targetAge: project.targetAge,
+        vocalMode: project.vocalMode?.wire ?? 'mixed',
+        userNotes: userNotes,
+        currentScript: currentScript,
+        projectId: project.id,
+        cast: cast,
+      ),
+    );
+  }
+
+  /// Build the scene timeline from the project's validated script — free and
+  /// deterministic (no AI): each script scene becomes a timeline scene with its
+  /// duration, characters, visual prompt (who does what, when), spoken lines,
+  /// audio direction and camera. Overwrites the timeline.
+  Future<Result<List<Scene>>> buildScenesFromScript({
+    required Project project,
+    required List<Character> cast,
+  }) async {
+    final uid = ref.read(authStateProvider).valueOrNull?.uid;
+    if (uid == null) {
+      return const Result.err(AuthFailure('You must be signed in.'));
+    }
+    final script = project.scriptText ?? '';
+    if (!isTcsText(script)) {
+      return const Result.err(
+        ValidationFailure('Save a valid script before building scenes.'),
+      );
+    }
+    return _withState(() async {
+      final res = await checkScript(script, cast);
+      if (res case Err<FormatReport>(:final failure)) {
+        return Result.err(failure);
+      }
+      final report = (res as Ok<FormatReport>).value;
+      if (!report.valid || report.scenes.isEmpty) {
+        return Result.err(
+          ValidationFailure(
+            report.issues.isEmpty
+                ? 'The script has no scenes.'
+                : 'The script no longer validates: ${report.issues.first}',
+          ),
+        );
+      }
+      final scenes = scenesFromScript(
+        projectId: project.id,
+        ownerId: uid,
+        scenes: report.scenes,
+        characterIdsByName: {
+          for (final c in cast) c.name.trim().toLowerCase(): c.id,
+        },
+      );
+      final saved = await _scenes.replaceScenes(project.id, uid, scenes);
+      if (saved case Err<void>(:final failure)) {
+        return Result.err(failure);
+      }
+      await _repo.updateProject(project.copyWith(sceneCount: scenes.length));
+      return Result.ok(scenes);
+    });
+  }
+
+  /// Validate an edited transcript with the server and save it only when it is
+  /// valid. Returns the report so the UI can show line-numbered issues.
+  Future<Result<FormatReport>> saveTranscript(
+    Project project,
+    String text,
+  ) async {
+    final report = await ref
+        .read(formatValidationRepositoryProvider)
+        .validate(kind: FormatKind.transcript, text: text);
+    if (report case Ok<FormatReport>(:final value) when value.valid) {
+      final saved = await _withState(
+        () => _repo.updateProject(project.copyWith(transcriptText: text)),
+      );
+      if (saved case Err<Project>(:final failure)) {
+        return Result.err(failure);
+      }
+    }
+    return report;
   }
 
   /// Generate a song from the project's lyrics (scriptText) and attach it.
@@ -412,6 +593,14 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     };
   }
 
+  /// Block generation while any '@Tag' in [texts] is not a known character or
+  /// location (see [unresolvedTagFailure]).
+  Failure? _unknownTags(Iterable<String> texts) => unresolvedTagFailure(
+    texts,
+    characters: ref.read(charactersStreamProvider),
+    locations: ref.read(locationsStreamProvider),
+  );
+
   /// Ask the AI director to plan the scene timeline from the project's audio +
   /// script, persist the scenes to the subcollection, and update `sceneCount`.
   /// Director memory persistence (project.agentMemory) is a later refinement.
@@ -426,6 +615,8 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         ValidationFailure('Add audio before recommending scenes.'),
       );
     }
+    final unknown = _unknownTags([project.scriptText ?? '']);
+    if (unknown != null) return Result.err(unknown);
     return _withState(() async {
       final recommended = await _sceneRec.recommend(
         projectId: project.id,
@@ -490,6 +681,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         durationSec: audio.durationSec,
         concept: project.concept,
         cast: _resolveCast(project, characters),
+        castRoles: project.castRoles,
         vocalMode: project.vocalMode?.wire ?? 'mixed',
       );
       final saved = await _scenes.replaceScenes(project.id, uid, scenes);
@@ -525,6 +717,12 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         ),
       );
     }
+    final unknown = _unknownTags([
+      project.scriptText ?? '',
+      for (final s in scenes) s.visualPrompt,
+      customInstruction,
+    ]);
+    if (unknown != null) return Result.err(unknown);
     return _withState(() async {
       final directed = await _sceneDirection.direct(
         projectId: project.id,
@@ -577,45 +775,152 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     Scene? previousScene,
     List<Character> characters = const [],
     String? repromptInstruction,
+  }) {
+    return _withState(
+      () => _frameCore(
+        scene: scene,
+        project: project,
+        tier: tier,
+        previousScene: previousScene,
+        characters: characters,
+        repromptInstruction: repromptInstruction,
+      ),
+    );
+  }
+
+  Future<Result<Scene>> _frameCore({
+    required Scene scene,
+    required Project project,
+    required String tier,
+    Scene? previousScene,
+    List<Character> characters = const [],
+    String? repromptInstruction,
   }) async {
     final isFinal = tier == 'final';
     final reprompting = repromptInstruction != null && scene.hasDraftFrame;
-    return _withState(() async {
-      final res = await _frameGen.generate(
-        tier: tier,
-        scene: scene,
-        aspectRatio: project.deliverables.generate16x9 ? '16:9' : '9:16',
-        visualStyle: project.visualStyle,
-        projectTitle: project.title,
-        projectId: project.id,
-        worldBible: project.agentMemory?.worldBible ?? '',
-        previousScene: previousScene,
-        characters: characters,
-        imageModel: project.deliverables.imageModel,
-        imageSize: project.deliverables.imageSize,
-        repromptInstruction: repromptInstruction,
-        useCurrentFrameAsBase: reprompting,
+    // The character image is what keeps a character consistent; without one
+    // the model invents a look, so refuse before spending credits.
+    final imageless = [
+      for (final c in characters)
+        if (c.images.isEmpty) c.name,
+    ];
+    if (imageless.isNotEmpty) {
+      return Result.err(
+        ValidationFailure(
+          'Scene ${scene.index}: add an image for ${imageless.join(', ')} '
+          'first — the character image is used to keep them consistent in '
+          'every frame and video.',
+        ),
       );
-      if (res case Err<GeneratedFrame>(:final failure)) {
-        return Result.err(failure);
+    }
+    final res = await _frameGen.generate(
+      tier: tier,
+      scene: scene,
+      aspectRatio: project.deliverables.generate16x9 ? '16:9' : '9:16',
+      visualStyle: project.visualStyle,
+      projectTitle: project.title,
+      projectId: project.id,
+      worldBible: project.agentMemory?.worldBible ?? '',
+      previousScene: previousScene,
+      characters: characters,
+      castRoles: project.castRoles,
+      imageModel: project.deliverables.imageModel,
+      imageSize: project.deliverables.imageSize,
+      repromptInstruction: repromptInstruction,
+      useCurrentFrameAsBase: reprompting,
+    );
+    if (res case Err<GeneratedFrame>(:final failure)) {
+      return Result.err(failure);
+    }
+    final frame = (res as Ok<GeneratedFrame>).value;
+    final history = reprompting
+        ? scene.repromptHistoryCount + 1
+        : scene.repromptHistoryCount;
+    final updated = isFinal
+        ? scene.copyWith(
+            finalFrameUrl: frame.frameUrl,
+            finalFrameStatus: 'ready',
+            finalFrameSize: frame.imageSize,
+            repromptHistoryCount: history,
+          )
+        : scene.copyWith(
+            draftFrameUrl: frame.frameUrl,
+            draftFrameStatus: 'ready',
+            repromptHistoryCount: history,
+          );
+    return _scenes.updateScene(updated);
+  }
+
+  /// Generate draft starting frames for every scene in [scenes], one after the
+  /// other (each frame uses the previous scene's keyframe for continuity).
+  /// Scenes that already have a draft are skipped unless [redo]. Stops at the
+  /// first failure (budget, rate limit, missing character image…) and reports
+  /// how far it got.
+  Future<Result<BatchFrameOutcome>> generateDraftFrames({
+    required Project project,
+    required List<Scene> scenes,
+    required List<Character> allCharacters,
+    bool redo = false,
+    void Function(int done, int total)? onProgress,
+  }) {
+    return _withState(() async {
+      final todo = [
+        for (final s in scenes)
+          if (redo || !s.hasDraftFrame) s.id,
+      ];
+      var done = 0;
+      String? stoppedAt;
+      Scene? prev;
+      for (final original in scenes) {
+        // The previous scene as it is now (just regenerated, or as stored).
+        final previous = prev;
+        if (!todo.contains(original.id)) {
+          prev = original;
+          continue;
+        }
+        onProgress?.call(done, todo.length);
+        final res = await _frameCore(
+          scene: original,
+          project: project,
+          tier: 'draft',
+          previousScene: previous,
+          characters: sceneCastFor(original, project, allCharacters),
+        );
+        switch (res) {
+          case Ok<Scene>(:final value):
+            done++;
+            prev = value;
+          case Err<Scene>(:final failure):
+            stoppedAt = failure.message;
+        }
+        if (stoppedAt != null) break;
       }
-      final frame = (res as Ok<GeneratedFrame>).value;
-      final history = reprompting
-          ? scene.repromptHistoryCount + 1
-          : scene.repromptHistoryCount;
-      final updated = isFinal
-          ? scene.copyWith(
-              finalFrameUrl: frame.frameUrl,
-              finalFrameStatus: 'ready',
-              finalFrameSize: frame.imageSize,
-              repromptHistoryCount: history,
-            )
-          : scene.copyWith(
-              draftFrameUrl: frame.frameUrl,
-              draftFrameStatus: 'ready',
-              repromptHistoryCount: history,
-            );
-      return _scenes.updateScene(updated);
+      onProgress?.call(done, todo.length);
+      return Result.ok(
+        BatchFrameOutcome(
+          total: todo.length,
+          done: done,
+          stoppedReason: stoppedAt,
+        ),
+      );
+    });
+  }
+
+  /// Approve every scene that has a frame and is not approved yet. Returns how
+  /// many were approved.
+  Future<Result<int>> approveAllFrames(List<Scene> scenes) {
+    return _withState(() async {
+      var count = 0;
+      for (final s in scenes) {
+        final hasFrame = s.hasDraftFrame || s.hasFinalFrame;
+        if (!hasFrame || s.sceneApproved) continue;
+        final res = await _scenes.updateScene(s.copyWith(sceneApproved: true));
+        if (res case Err<Scene>(:final failure)) {
+          return Result.err(failure);
+        }
+        count++;
+      }
+      return Result.ok(count);
     });
   }
 
@@ -641,6 +946,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         worldBible: project.agentMemory?.worldBible ?? '',
         previousScene: previousScene,
         characters: characters,
+        castRoles: project.castRoles,
         videoModel: project.deliverables.videoModel,
         resolution: project.deliverables.resolution.wire,
       );
@@ -676,7 +982,8 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     bool allowAnimaticFallback = false,
   }) async {
     final audio = project.audio;
-    if (audio == null || audio.url.isEmpty) {
+    final clipAudio = isStoryFlow(project);
+    if (!clipAudio && (audio == null || audio.url.isEmpty)) {
       return const Result.err(
         ValidationFailure('Add audio before assembling a video.'),
       );
@@ -690,7 +997,8 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       final res = await _assembly.assemble(
         projectId: project.id,
         projectTitle: project.title,
-        audioUrl: audio.url,
+        audioUrl: audio?.url ?? '',
+        useClipAudio: clipAudio,
         aspectRatio: aspectRatio,
         scenes: scenes,
         characters: characters,
@@ -719,6 +1027,18 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     });
   }
 
+  /// Set (or clear, with null) the library location a scene is set in. The tag
+  /// feeds frame + clip generation for location consistency.
+  Future<Result<Scene>> setSceneLocation(Scene scene, String? locationTag) {
+    return _withState(
+      () => _scenes.updateScene(
+        locationTag == null
+            ? scene.copyWith(clearLocation: true)
+            : scene.copyWith(locationTag: locationTag),
+      ),
+    );
+  }
+
   /// Flip a scene's review-gate approval (the timeline is the source of truth).
   Future<Result<Scene>> toggleSceneApproval(Scene scene) {
     return _withState(
@@ -733,14 +1053,51 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
   }
 
   Future<Result<T>> _withState<T>(Future<Result<T>> Function() action) async {
-    state = const AsyncLoading();
-    final result = await action();
-    state = result.fold(
-      (f) => AsyncError(f, StackTrace.current),
-      (_) => const AsyncData(null),
-    );
-    return result;
+    // Auto-dispose notifiers are only `read` by sheets/buttons, so nothing
+    // listens during the await; hold the provider alive until state is written.
+    final link = ref.keepAlive();
+    try {
+      state = const AsyncLoading();
+      final result = await action();
+      state = result.fold(
+        (f) => AsyncError(f, StackTrace.current),
+        (_) => const AsyncData(null),
+      );
+      return result;
+    } finally {
+      link.close();
+    }
   }
+}
+
+/// Outcome of "draft all frames".
+class BatchFrameOutcome {
+  const BatchFrameOutcome({
+    required this.total,
+    required this.done,
+    this.stoppedReason,
+  });
+
+  final int total;
+  final int done;
+
+  /// Why it stopped early (null = every scene was processed).
+  final String? stoppedReason;
+}
+
+/// Characters to send for [scene]'s frames/clips: the ones on its character
+/// list, or — when the list is empty — the project's own cast, so a scene never
+/// goes to the model without character references.
+List<Character> sceneCastFor(
+  Scene scene,
+  Project project,
+  List<Character> all,
+) {
+  final ids = scene.characterIds.toSet();
+  final onScene = all.where((c) => ids.contains(c.id)).toList();
+  if (onScene.isNotEmpty) return onScene;
+  final cast = project.castCharacterIds.toSet();
+  return all.where((c) => cast.contains(c.id)).toList();
 }
 
 final projectStudioControllerProvider =

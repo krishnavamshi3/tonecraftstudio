@@ -45,12 +45,17 @@ class SignInController extends AutoDisposeAsyncNotifier<void> {
   FutureOr<void> build() {}
 
   Future<void> signInWithGoogle() async {
-    state = const AsyncLoading();
-    final result = await ref.read(authRepositoryProvider).signInWithGoogle();
-    state = result.fold(
-      (failure) => AsyncError(failure, StackTrace.current),
-      (_) => const AsyncData(null),
-    );
+    final link = ref.keepAlive(); // see _withState in the other controllers
+    try {
+      state = const AsyncLoading();
+      final result = await ref.read(authRepositoryProvider).signInWithGoogle();
+      state = result.fold(
+        (failure) => AsyncError(failure, StackTrace.current),
+        (_) => const AsyncData(null),
+      );
+    } finally {
+      link.close();
+    }
   }
 
   Future<void> signOut() async {

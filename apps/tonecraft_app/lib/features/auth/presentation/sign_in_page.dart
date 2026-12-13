@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 
 import 'auth_providers.dart';
+import 'google_sign_in_button.dart';
 
 /// Private studio sign-in. Google is the only identity provider (invite-only).
 class SignInPage extends ConsumerWidget {
@@ -49,20 +50,11 @@ class SignInPage extends ConsumerWidget {
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 32),
-                FilledButton.icon(
-                  onPressed: state.isLoading
-                      ? null
-                      : () => ref
-                            .read(signInControllerProvider.notifier)
-                            .signInWithGoogle(),
-                  icon: state.isLoading
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.login),
-                  label: const Text('Continue with Google'),
+                GoogleSignInButton(
+                  loading: state.isLoading,
+                  onPressed: () => ref
+                      .read(signInControllerProvider.notifier)
+                      .signInWithGoogle(),
                 ),
                 const SizedBox(height: 12),
                 Text(

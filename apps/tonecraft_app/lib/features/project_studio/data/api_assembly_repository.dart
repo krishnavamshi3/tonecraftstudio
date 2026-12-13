@@ -23,18 +23,20 @@ class ApiAssemblyRepository implements AssemblyRepository {
     bool upscale1080p = false,
     bool allowAnimaticFallback = false,
     String shortsMode = 'reframe_highlights',
+    bool useClipAudio = false,
   }) async {
     final res = await _api.postJson(
       'assemble_video',
       body: {
         'format': aspectRatio,
-        'audio': {'url': audioUrl},
+        if (audioUrl.isNotEmpty) 'audio': {'url': audioUrl},
         'scenes': [for (final s in scenes) _sceneBody(s)],
         'characters': [for (final c in characters) _characterBody(c)],
         'burnSubtitles': burnSubtitles,
         'upscale1080p': upscale1080p,
         'allowAnimaticFallback': allowAnimaticFallback,
         'shortsMode': shortsMode,
+        if (useClipAudio) 'useClipAudio': true,
         'projectId': projectId,
         'projectTitle': projectTitle,
       },

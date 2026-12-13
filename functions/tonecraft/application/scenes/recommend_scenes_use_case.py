@@ -24,6 +24,7 @@ from ...domain.entities.scene import (
     SectionType,
 )
 from ...domain.failures import ProviderFailure, ValidationFailure
+from ...domain.locations import LocationRef, locations_block
 from ...domain.ports import (
     LedgerPort,
     MediaFetchPort,
@@ -54,6 +55,7 @@ class RecommendScenesRequest:
     target_age: str = "Toddlers 2–5 yrs"
     vocal_mode: str = "mixed"
     cast: tuple[CastMember, ...] = ()
+    locations: tuple[LocationRef, ...] = ()
     title: str = "ToneCraft Video"
     agent_model: str | None = None
     project_id: str | None = None
@@ -201,7 +203,7 @@ def build_cast_summary(active_cast: list[CastMember]) -> str:
     if not active_cast:
         return "(No specific cast selected yet — describe warm child-friendly storybook characters)"
     return "\n".join(
-        f'- id: "{c.id}", name: "{c.name}", role: "{c.role}", visualStyle: "{c.style_dna}"'
+        f'- id: "{c.id}", tag: "{c.handle}", name: "{c.name}", role: "{c.role}", visualStyle: "{c.style_dna}"'
         for c in active_cast
     )
 
@@ -245,8 +247,10 @@ PROJECT:
 - Target Age: {request.target_age}
 - Story Concept: {concept}
 
-CAST CHARACTERS:
+CAST CHARACTERS (a character may be written as @Tag in the script; use its image/description as the visual source of truth):
 {cast_summary}
+
+{locations_block(request.locations)}
 
 {flow_prompt}
 

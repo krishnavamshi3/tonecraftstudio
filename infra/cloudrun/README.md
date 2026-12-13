@@ -75,7 +75,15 @@ python3 infra/cloudrun/smoke_render.py \
 ffprobe /tmp/master.mp4    # -> ~14s, 1280x720, h264 + aac
 ```
 
-## Deploy (requires GCP credentials — not run in this repo's CI)
+## Deploy to dev (scripted)
+
+`gcloud auth login`, then `infra/cloudrun/deploy_dev.sh` (refuses non-`*-dev` projects): enables APIs, builds via
+Cloud Build (`cloudbuild.yaml`), deploys the **private** service, grants the `assemble_video` Function's service
+account `roles/run.invoker`, and writes `ASSEMBLY_SERVICE_URL` to the gitignored `functions/.env.dev`. Then
+`firebase deploy --only functions --project tonecraft-vklabs-dev`. The Functions authenticate with an OIDC
+identity token (`infrastructure/media/oidc.py`).
+
+## Deploy manually (requires GCP credentials — not run in this repo's CI)
 
 CI does **not** run ffmpeg or deploy this image (no GCP creds in CI; assembly is
 covered in unit tests by `FakeMediaAssembler`). To deploy:

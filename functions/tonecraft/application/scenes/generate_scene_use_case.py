@@ -21,10 +21,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ...domain.character_images import usable_reference
 from ...domain.entities.authenticated_user import AuthenticatedUser
 from ...domain.entities.ledger import LedgerEntry
 from ...domain.entities.media import FetchedMedia
 from ...domain.failures import ProviderFailure, ValidationFailure
+from ...domain.locations import LocationRef, find_location
 from ...domain.ports import (
     LedgerPort,
     MediaFetchPort,
@@ -34,6 +36,7 @@ from ...domain.ports import (
     VideoStoragePort,
 )
 from ...domain.result import Err, Ok, Result
+from ...domain.tags import make_tag
 from ...infrastructure.ai.models import (
     clamp_video_duration,
     select_video_model,
@@ -55,6 +58,11 @@ class SceneCharacter:
     style_dna: str = ""
     lip_sync_style: str = ""
     reference_image_url: str = ""
+    tag: str = ""
+
+    @property
+    def handle(self) -> str:
+        return self.tag or make_tag(self.name)
 
 
 @dataclass(frozen=True)
@@ -87,6 +95,8 @@ class GenerateSceneRequest:
     prev_clip_url_16x9: str | None = None
     prev_clip_url_9x16: str | None = None
     project_id: str | None = None
+    locations: tuple[LocationRef, ...] = ()
+    location_tag: str | None = None
 
 
 @dataclass(frozen=True)
@@ -133,6 +143,8 @@ def performance_instruction(
         f"{c.name}: {c.lip_sync_style}" for c in chars if c.lip_sync_style
     )
     lip = request.lip_sync_intensity
+    if lip == "speaking":
+        return _speaking_instruction(request, names, notes, duration)
     if lip == "reaction_only":
         return (
             f"Instrumental musical segment (no singing on camera). {names} move "
@@ -158,6 +170,39 @@ def performance_instruction(
         "other characters perform supportive actions and respond expressively to the "
         f"rhyme. {singer.lip_sync_style}"
     ).strip()
+
+
+def _speaking_instruction(
+    request: GenerateSceneRequest, names: str, notes: str, duration: int
+) -> str:
+    """Story scenes: `lyrics` holds `Speaker: line` dialogue. Character lines are
+    spoken on camera with lip sync and generated speech audio; Narrator lines
+    are off-screen voice-over (no mouth movement)."""
+    on_cam = [
+        ln.strip()
+        for ln in request.lyrics.splitlines()
+        if ln.strip() and not ln.strip().lower().startswith("narrator:")
+    ]
+    voiceover = [
+        ln.strip()
+        for ln in request.lyrics.splitlines()
+        if ln.strip().lower().startswith("narrator:")
+    ]
+    parts = [
+        f"Dialogue scene over {duration} seconds with {names}. Generate the spoken "
+        "audio with the video: each character's voice must match their mouth "
+        "movements (natural lip sync), in the order and timing given."
+    ]
+    if on_cam:
+        parts.append("Spoken on camera, in order:\n" + "\n".join(on_cam))
+    if voiceover:
+        parts.append(
+            "Off-screen narrator voice-over (do NOT move any character's mouth for "
+            "these lines):\n" + "\n".join(voiceover)
+        )
+    if notes:
+        parts.append(notes)
+    return "\n".join(parts)
 
 
 def _framing(aspect_ratio: str) -> str:
@@ -194,6 +239,12 @@ def build_scene_prompt(
         lines.append(f"World Bible Continuity: {request.world_bible[:350]}")
     if ref_notes:
         lines.append("Strict Visual References:\n" + "\n".join(ref_notes))
+    loc = find_location(request.locations, request.location_tag or "", request.visual_prompt)
+    if loc is not None:
+        lines.append(
+            f"Location ({loc.handle}, {loc.name}): {loc.description[:300]} Keep this "
+            "place's layout, palette and props consistent."
+        )
     lines.append(f"Scene Action: {request.visual_prompt}")
     if request.ideation_notes.strip():
         lines.append(f"Creator Direction Notes: {request.ideation_notes.strip()}")
@@ -420,6 +471,8 @@ class GenerateSceneUseCase:
             if not ch.reference_image_url or count >= max_parts:
                 continue
             media = self._fetch(ch.reference_image_url)
+            if media is not None:
+                media = usable_reference(media)
             if media is None:
                 continue
             refs.append(media)

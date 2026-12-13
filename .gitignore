@@ -45,3 +45,10 @@ legacy/web-ts/studio-data/
 *.log
 .idea/
 .vscode/
+
+# --- Client prod config (copy of env/prod.example.json) ---
+apps/tonecraft_app/env/dev.json
+apps/tonecraft_app/env/prod.json
+
+# --- Persisted emulator data ---
+.emulator-data/

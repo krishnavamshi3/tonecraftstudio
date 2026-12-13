@@ -29,6 +29,9 @@ def handle_characters_generate(
         quality=_opt_str(body.get("quality")),
         project_id=_opt_str(body.get("projectId")),
         project_title=_opt_str(body.get("projectTitle")),
+        kind="location" if body.get("kind") == "location" else "character",
+        base_image_url=_opt_str(body.get("baseImageUrl")),
+        edit_instruction=_opt_str(body.get("editInstruction")),
     )
 
     result = container.generate_character_use_case().execute(request, user)

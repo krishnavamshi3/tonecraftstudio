@@ -86,3 +86,14 @@ def test_rejects_missing_integer_field():
     del payload["targetWidth"]
     with pytest.raises(ValueError, match="targetWidth"):
         payload_to_spec(payload)
+
+
+def test_wire_round_trips_a_spec_without_master_audio():
+    spec = _spec()
+    spec = AssemblySpec(
+        segments=spec.segments,
+        audio=None,
+        target_width=spec.target_width,
+        target_height=spec.target_height,
+    )
+    assert payload_to_spec(spec_to_payload(spec)).audio is None

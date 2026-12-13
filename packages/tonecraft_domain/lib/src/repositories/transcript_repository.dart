@@ -8,11 +8,16 @@ class GeneratedTranscript {
     required this.transcriptText,
     required this.modelUsed,
     required this.creditsUsed,
+    this.tctText = '',
   });
 
   final String transcriptText;
   final String modelUsed;
   final int creditsUsed;
+
+  /// The transcript in the ToneCraft Transcript Format (docs/FORMATS.md);
+  /// empty when the server predates it.
+  final String tctText;
 }
 
 /// Port for server-side song transcription (needs the Gemini key, so it runs in

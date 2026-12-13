@@ -28,6 +28,7 @@ from tonecraft.interface.audio_handler import (
 from tonecraft.interface.auth import bearer_token
 from tonecraft.interface.characters_handler import handle_characters_generate
 from tonecraft.interface.direct_scenes_handler import handle_direct_scenes
+from tonecraft.interface.formats_handler import handle_validate_format
 from tonecraft.interface.frames_handler import handle_generate_frame
 from tonecraft.interface.scene_video_handler import handle_generate_scene
 from tonecraft.interface.scenes_handler import handle_recommend_scenes
@@ -35,7 +36,9 @@ from tonecraft.interface.scripts_handler import handle_generate_script
 from tonecraft.interface.status_handler import handle_status
 from tonecraft.interface.transcription_handler import handle_transcribe_song
 
-options.set_global_options(region="us-central1")
+# Bound to every function so build_container() can read it from os.environ in prod
+# (Secret Manager). In the emulator it comes from functions/.secret.local or .env.
+options.set_global_options(region="us-central1", secrets=["GEMINI_API_KEY"])
 
 if not firebase_admin._apps:  # idempotent across warm invocations
     firebase_admin.initialize_app()
@@ -155,6 +158,19 @@ def generate_script(req: https_fn.Request) -> https_fn.Response:
         "generate_script",
         req,
         lambda body: handle_generate_script(build_container(), bearer_token(req.headers), body),
+    )
+
+
+@https_fn.on_request()
+def validate_format(req: https_fn.Request) -> https_fn.Response:
+    """POST validate_format — check a ToneCraft script/transcript file (docs/FORMATS.md).
+
+    Body: { kind: 'script'|'transcript', text, characters?: [names] }. Free, no model call.
+    """
+    return _run(
+        "validate_format",
+        req,
+        lambda body: handle_validate_format(build_container(), bearer_token(req.headers), body),
     )
 
 

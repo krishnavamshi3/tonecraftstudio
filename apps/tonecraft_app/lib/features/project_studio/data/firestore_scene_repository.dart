@@ -27,7 +27,12 @@ class FirestoreSceneRepository implements SceneRepository {
 
   @override
   Stream<List<Scene>> watchScenes(String projectId, String ownerId) {
-    return _col(projectId).snapshots().map((qs) => _mapDocs(qs.docs));
+    // firestore.rules `list` checks `resource.data.ownerId`, so the query must
+    // constrain ownerId or Firestore rejects it (permission-denied).
+    return _col(projectId)
+        .where('ownerId', isEqualTo: ownerId)
+        .snapshots()
+        .map((qs) => _mapDocs(qs.docs));
   }
 
   @override
@@ -38,7 +43,7 @@ class FirestoreSceneRepository implements SceneRepository {
   ) async {
     try {
       final col = _col(projectId);
-      final existing = await col.get();
+      final existing = await col.where('ownerId', isEqualTo: ownerId).get();
       final batch = _db.batch();
       for (final doc in existing.docs) {
         batch.delete(doc.reference);

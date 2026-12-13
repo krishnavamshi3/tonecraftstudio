@@ -28,7 +28,7 @@ def test_build_cast_list_text_defaults_when_empty():
 def test_build_cast_list_text_truncates_style_dna():
     long = CastMember(name="Luna", role="Lead Character", style_dna="x" * 300)
     text = build_cast_list_text([long])
-    assert text.startswith("Luna (Lead Character: ")
+    assert text.startswith("@Luna = Luna (Lead Character: ")
     # 120-char cap on styleDna
     assert "x" * 120 in text
     assert "x" * 121 not in text
@@ -73,6 +73,31 @@ def test_build_prompt_includes_user_notes_and_cast():
     )
     assert "make it jazzy" in prompt
     assert "Milo (Action Performer" in prompt
+
+
+def test_story_prompt_revision_mode_includes_current_script_and_changes():
+    base = dict(
+        doc_type=ScriptDocType.storyscript,
+        title="T",
+        concept="A brave owl",
+        visual_style="v",
+        target_age="a",
+        cast=[CastMember(name="Luna", role="Lead Character", style_dna="teal cloak")],
+    )
+    fresh = build_script_prompt(GenerateScriptRequest(**base))
+    assert "REVISION MODE" not in fresh
+    revised = build_script_prompt(
+        GenerateScriptRequest(
+            **base,
+            user_notes="make scene 2 funnier",
+            current_script="Type: storyscript\nTitle: Old",
+        )
+    )
+    assert "REVISION MODE" in revised
+    assert "Title: Old" in revised
+    assert "make scene 2 funnier" in revised
+    assert "Luna (Lead Character: teal cloak" in revised  # cast stays from the project
+    assert "A brave owl" in revised  # so does the concept
 
 
 # --- use case -----------------------------------------------------------------

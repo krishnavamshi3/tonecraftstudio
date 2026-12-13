@@ -1,6 +1,7 @@
 import 'package:tonecraft_core/tonecraft_core.dart';
 
 import '../entities/character.dart';
+import '../entities/project.dart';
 import '../entities/scene.dart';
 
 /// A per-scene video clip produced by the `generate_scene` Function.
@@ -39,6 +40,7 @@ abstract interface class VideoGenerationRepository {
     Scene? previousScene,
     String worldBible = '',
     List<Character> characters = const [],
+    Map<String, CastRole> castRoles = const {},
     String? videoModel,
     String? resolution,
   });

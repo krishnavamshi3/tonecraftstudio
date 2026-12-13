@@ -6,10 +6,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ...domain.character_images import usable_reference
 from ...domain.entities.authenticated_user import AuthenticatedUser
 from ...domain.entities.ledger import LedgerEntry
 from ...domain.entities.media import FetchedMedia
 from ...domain.failures import ProviderFailure, ValidationFailure
+from ...domain.locations import LocationRef
 from ...domain.ports import (
     ImageGenerationPort,
     ImageGenerationRequest,
@@ -18,6 +20,7 @@ from ...domain.ports import (
     MediaFetchPort,
 )
 from ...domain.result import Err, Ok, Result
+from ...domain.tags import extract_tags, make_tag, normalize_tag
 from ...infrastructure.ai.models import (
     frame_credits,
     select_frame_model,
@@ -38,6 +41,18 @@ class FrameCharacter:
     role: str
     style_dna: str = ""
     reference_image_url: str = ""
+    # Every gallery view (main first). Falls back to `reference_image_url`.
+    reference_image_urls: tuple[str, ...] = ()
+    tag: str = ""  # '@Mimi'; derived from the name when absent
+
+    @property
+    def handle(self) -> str:
+        return self.tag or make_tag(self.name)
+
+    def reference_urls(self) -> tuple[str, ...]:
+        if self.reference_image_urls:
+            return self.reference_image_urls
+        return (self.reference_image_url,) if self.reference_image_url else ()
 
 
 @dataclass(frozen=True)
@@ -67,6 +82,10 @@ class GenerateFrameRequest:
     prev_final_frame_url: str | None = None
     characters: tuple[FrameCharacter, ...] = ()
     project_id: str | None = None
+    # Library of places; the scene's own location is `location_tag` plus any
+    # '@Tag' mentioned in `visual_prompt`.
+    locations: tuple[LocationRef, ...] = ()
+    location_tag: str | None = None
 
 
 @dataclass(frozen=True)
@@ -89,7 +108,25 @@ class FrameResult:
 
 
 def scene_characters(request: GenerateFrameRequest) -> list[FrameCharacter]:
-    return [c for c in request.characters if c.id in request.character_ids]
+    """Characters picked for the scene, plus any referenced as '@Tag' in its prompt."""
+    mentioned = {normalize_tag(t) for t in extract_tags(request.visual_prompt)}
+    return [
+        c
+        for c in request.characters
+        if c.id in request.character_ids or normalize_tag(c.handle) in mentioned
+    ]
+
+
+def scene_location(request: GenerateFrameRequest) -> LocationRef | None:
+    """The scene's location: the explicit tag first, else the first '@Tag' in the prompt."""
+    wanted = [request.location_tag or "", *extract_tags(request.visual_prompt)]
+    for tag in wanted:
+        if not tag:
+            continue
+        for loc in request.locations:
+            if normalize_tag(loc.handle) == normalize_tag(tag):
+                return loc
+    return None
 
 
 def build_frame_prompt(
@@ -103,6 +140,25 @@ def build_frame_prompt(
         lines.append(f"Project World Bible: {request.world_bible[:450]}")
     if ref_notes:
         lines.append("Visual References:\n" + "\n".join(ref_notes))
+    roster = [c for c in scene_characters(request)]
+    if roster:
+        names = ", ".join(c.name for c in roster)
+        lines.append(
+            "CHARACTER CONSISTENCY (highest priority): the character reference "
+            "images are the ONLY source of truth for how each character looks. "
+            "Draw each character EXACTLY as in its reference image - same species, "
+            "face, body shape, proportions, colors, markings and outfit. Do NOT "
+            "redesign, restyle, swap or invent characters, and ignore any text "
+            "description that contradicts a reference image. "
+            f"The only characters in this frame are: {names}."
+        )
+    loc = scene_location(request)
+    if loc is not None:
+        lines.append(
+            f"LOCATION CONSISTENCY: this scene takes place in {loc.name} ({loc.handle}). "
+            f"{loc.description[:300]} Keep the same architecture, layout, palette and "
+            "props as the location reference image when one is provided."
+        )
     lines.append(
         f'Scene {request.scene_index}: "{request.scene_title}" ({request.section_type}).'
     )
@@ -233,10 +289,14 @@ class GenerateFrameUseCase:
         images: list[FetchedMedia] = []
         notes: list[str] = []
 
-        def add(url: str, note: str) -> None:
+        def add(url: str, note: str, *, character: bool = False) -> None:
             if not url or len(images) >= _MAX_PARTS - 1:
                 return
             media = self._fetch(url)
+            if character and media is not None:
+                # Skip unsupported/oversized character art instead of failing
+                # the whole generation (see domain/character_images.py).
+                media = usable_reference(media)
             if media is None:
                 return
             images.append(media)
@@ -250,19 +310,49 @@ class GenerateFrameUseCase:
                 "reprompt instructions.",
             )
 
-        for ch in scene_characters(request)[:4]:
-            if len(images) >= 4:
+        has_prev = bool(
+            request.prev_final_frame_url or request.prev_draft_frame_url
+        )
+        # Reserve one slot for the previous keyframe; characters fill the rest.
+        budget = max(1, (_MAX_PARTS - 1) - len(images) - (1 if has_prev else 0))
+        roster = scene_characters(request)[:4]
+        queue: list[tuple[FrameCharacter, str, int]] = []
+        # Round-robin so every character gets its main image first, then extra
+        # views (back/side) while budget remains.
+        depth = 0
+        while len(queue) < budget:
+            added = False
+            for ch in roster:
+                urls = ch.reference_urls()
+                if depth < len(urls) and len(queue) < budget:
+                    queue.append((ch, urls[depth], depth))
+                    added = True
+            if not added:
                 break
+            depth += 1
+        for ch, url, depth in queue:
+            view = "main reference" if depth == 0 else f"alternate view #{depth}"
             add(
-                ch.reference_image_url,
-                f"is character {ch.name} ({ch.role}): {ch.style_dna[:160]}",
+                url,
+                f"is the {view} of character {ch.name} ({ch.role}): "
+                f"{ch.style_dna[:160]} - draw {ch.name} exactly like this image.",
+                character=True,
+            )
+
+        loc = scene_location(request)
+        if loc is not None and loc.reference_image_urls:
+            add(
+                loc.reference_image_urls[0],
+                f"is the LOCATION reference for {loc.name} ({loc.handle}) - match this "
+                "place's layout, palette and props.",
             )
 
         prev = request.prev_final_frame_url or request.prev_draft_frame_url or ""
         add(
             prev,
-            f"is the PREVIOUS SCENE ({request.prev_scene_title}) keyframe — match "
-            "the world palette, lighting, and character scale for continuity.",
+            f"is the PREVIOUS SCENE ({request.prev_scene_title}) keyframe — use it "
+            "ONLY for world palette, lighting and scale continuity; do not copy "
+            "its characters if they differ from the character references.",
         )
         return images, notes
 

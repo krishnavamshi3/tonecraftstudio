@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 
@@ -21,6 +21,7 @@ class ScriptResult:
     doc_type: ScriptDocType
     model_used: str
     credits_used: int
+    issues: list[str] = field(default_factory=list)
 
     def to_contract(self) -> dict[str, object]:
         return {
@@ -28,4 +29,5 @@ class ScriptResult:
             "docType": self.doc_type.value,
             "modelUsed": self.model_used,
             "creditsUsed": self.credits_used,
+            "issues": self.issues,
         }

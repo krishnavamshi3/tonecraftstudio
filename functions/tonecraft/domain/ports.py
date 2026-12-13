@@ -341,7 +341,8 @@ class AssemblySpec:
     adapter never reaches back into storage."""
 
     segments: tuple[AssemblySegment, ...]
-    audio: FetchedMedia
+    # None => keep each clip's own (generated speech) audio, e.g. story flow.
+    audio: FetchedMedia | None
     target_width: int
     target_height: int
     fps: int = 24

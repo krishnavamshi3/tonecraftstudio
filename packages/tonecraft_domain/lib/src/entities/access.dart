@@ -20,10 +20,7 @@ enum AccessStatus {
 
 /// The gate decision for a signed-in user.
 class AccessDecision extends Equatable {
-  const AccessDecision({
-    required this.status,
-    this.role,
-  });
+  const AccessDecision({required this.status, this.role});
 
   final AccessStatus status;
 

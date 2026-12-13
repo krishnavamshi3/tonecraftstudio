@@ -14,8 +14,21 @@ _MINUTE = 60
 _DAY = 86_400
 
 
+def fake_ai_enabled() -> bool:
+    """True when USE_FAKE_AI is set. Honoured ONLY inside the Functions emulator
+    (FUNCTIONS_EMULATOR=true); anywhere else it is a hard error so a deployed
+    function can never silently serve fake AI output."""
+    if os.environ.get("USE_FAKE_AI", "").strip().lower() not in ("1", "true", "yes"):
+        return False
+    if os.environ.get("FUNCTIONS_EMULATOR", "").strip().lower() != "true":
+        raise RuntimeError("USE_FAKE_AI is only allowed in the Functions emulator.")
+    return True
+
+
 class EnvStudioConfig(StudioConfigPort):
     def is_gemini_configured(self) -> bool:
+        if fake_ai_enabled():
+            return True  # fakes need no key; keep /status green in the emulator
         key = os.environ.get("GEMINI_API_KEY", "").strip()
         # Treat the placeholder from .env.example as "not configured".
         return bool(key) and key != "YOUR_GEMINI_API_KEY"

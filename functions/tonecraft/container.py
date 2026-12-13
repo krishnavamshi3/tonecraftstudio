@@ -18,6 +18,7 @@ from .application.characters.generate_character_image_use_case import (
     GenerateCharacterImageUseCase,
 )
 from .application.credits.budget_guard import BudgetGuard
+from .application.formats.validate_format_use_case import ValidateFormatUseCase
 from .application.frames.generate_frame_use_case import GenerateFrameUseCase
 from .application.jobs.job_coordinator import JobCoordinator
 from .application.ratelimit.rate_limit_guard import RateLimitGuard
@@ -42,6 +43,16 @@ from .domain.ports import (
     VideoGenerationPort,
     VoiceoverPort,
 )
+from .infrastructure.ai.fakes.audio_gen_fakes import (
+    FakeMusicGeneration,
+    FakeVoiceover,
+)
+from .infrastructure.ai.fakes.image_fake import FakeImageGenerator
+from .infrastructure.ai.fakes.scene_director_fake import FakeSceneDirector
+from .infrastructure.ai.fakes.scene_redirector_fake import FakeSceneRedirector
+from .infrastructure.ai.fakes.text_fake import FakeTextGeneration
+from .infrastructure.ai.fakes.transcription_fake import FakeTranscription
+from .infrastructure.ai.fakes.video_fake import FakeVideoGenerator
 from .infrastructure.ai.gemini.client import GeminiClient
 from .infrastructure.ai.gemini.image_adapter import GeminiImageAdapter
 from .infrastructure.ai.gemini.lyria_adapter import GeminiLyriaAdapter
@@ -63,6 +74,7 @@ from .infrastructure.auth.firestore_allowlist import FirestoreAllowlist
 from .infrastructure.auth.firestore_allowlist_admin import FirestoreAllowlistAdmin
 from .infrastructure.config.env_config import (
     EnvStudioConfig,
+    fake_ai_enabled,
     rate_limit_config_from_env,
 )
 from .infrastructure.media.ffmpeg_assembler import FfmpegMediaAssembler
@@ -73,6 +85,7 @@ from .infrastructure.media.frame_extractor import (
     RemoteVideoFrameExtractor,
 )
 from .infrastructure.media.gcs_media_fetch import GcsMediaFetch
+from .infrastructure.media.oidc import make_oidc_token_provider
 from .infrastructure.media.remote_assembler import RemoteMediaAssembler
 from .infrastructure.media.remote_probe import RemoteMediaProbe
 from .infrastructure.persistence.firestore_jobs import FirestoreJobStore
@@ -105,8 +118,15 @@ class Container:
         self._frame_extractor: VideoFrameExtractorPort
         if assembly_service_url:
             self._media = RemoteMediaProbe()
-            self._assembler = RemoteMediaAssembler(assembly_service_url)
-            self._frame_extractor = RemoteVideoFrameExtractor(assembly_service_url)
+            # The render service is private (--no-allow-unauthenticated): every
+            # call carries an OIDC token for the service URL (roles/run.invoker).
+            token_provider = make_oidc_token_provider()
+            self._assembler = RemoteMediaAssembler(
+                assembly_service_url, token_provider=token_provider
+            )
+            self._frame_extractor = RemoteVideoFrameExtractor(
+                assembly_service_url, token_provider=token_provider
+            )
         else:
             self._media = FfmpegMediaProbe()
             self._assembler = FfmpegMediaAssembler()
@@ -114,34 +134,12 @@ class Container:
 
         self._registry = AiProviderRegistry()
         # The one place AI providers are named. Add new providers here only.
-        self._registry.register(
-            "image", "gemini", lambda cfg: GeminiImageAdapter(self._gemini)
-        )
-        self._registry.register(
-            "transcription",
-            "gemini",
-            lambda cfg: GeminiTranscriptionAdapter(self._gemini),
-        )
-        self._registry.register(
-            "text", "gemini", lambda cfg: GeminiTextAdapter(self._gemini)
-        )
-        self._registry.register(
-            "music", "lyria", lambda cfg: GeminiLyriaAdapter(self._gemini)
-        )
-        self._registry.register(
-            "voiceover", "gemini-tts", lambda cfg: GeminiTtsAdapter(self._gemini)
-        )
-        self._registry.register(
-            "director", "gemini", lambda cfg: GeminiSceneDirectorAdapter(self._gemini)
-        )
-        self._registry.register(
-            "redirector",
-            "gemini",
-            lambda cfg: GeminiSceneRedirectorAdapter(self._gemini),
-        )
-        self._registry.register(
-            "video", "gemini", lambda cfg: GeminiOmniVideoAdapter(self._gemini)
-        )
+        # USE_FAKE_AI=true (emulator only) binds the offline fakes under the same
+        # provider names, so no Gemini key is needed and nothing is billed.
+        if fake_ai_enabled():
+            self._register_fake_ai()
+        else:
+            self._register_gemini()
 
         self._admin_email = os.environ.get("STUDIO_ADMIN_EMAIL", "")
         self._verifier = FirebaseTokenVerifier()
@@ -155,19 +153,51 @@ class Container:
         self._ledger = FirestoreLedger()
         # Budget enforcement: reads the project's cap + its ledger spend so a
         # billed action can be refused before any paid API call.
-        self._budget = BudgetGuard(
-            FirestoreProjectBudget(), FirestoreLedgerRead()
-        )
+        self._budget = BudgetGuard(FirestoreProjectBudget(), FirestoreLedgerRead())
         # Gemini rate-limit guard: refuses a call before it reaches the provider
         # when a configured usage window is full (a clean 429, not a provider
         # quota error). Counters are shared across instances via Firestore so a
         # *global* cap is not multiplied by the instance count. All limits default
         # to 0 (disabled), so this is a no-op until GEMINI_RL_* is set.
-        self._rate_limiter = RateLimitGuard(
-            FirestoreUsageCounter(), rate_limit_config_from_env()
-        )
+        self._rate_limiter = RateLimitGuard(FirestoreUsageCounter(), rate_limit_config_from_env())
         # Async job lifecycle store for long jobs (frames/scenes/assembly).
         self._jobs = FirestoreJobStore()
+
+    def _register_gemini(self) -> None:
+        self._registry.register("image", "gemini", lambda cfg: GeminiImageAdapter(self._gemini))
+        self._registry.register(
+            "transcription",
+            "gemini",
+            lambda cfg: GeminiTranscriptionAdapter(self._gemini),
+        )
+        self._registry.register("text", "gemini", lambda cfg: GeminiTextAdapter(self._gemini))
+        self._registry.register("music", "lyria", lambda cfg: GeminiLyriaAdapter(self._gemini))
+        self._registry.register(
+            "voiceover", "gemini-tts", lambda cfg: GeminiTtsAdapter(self._gemini)
+        )
+        self._registry.register(
+            "director", "gemini", lambda cfg: GeminiSceneDirectorAdapter(self._gemini)
+        )
+        self._registry.register(
+            "redirector",
+            "gemini",
+            lambda cfg: GeminiSceneRedirectorAdapter(self._gemini),
+        )
+        self._registry.register("video", "gemini", lambda cfg: GeminiOmniVideoAdapter(self._gemini))
+
+    def _register_fake_ai(self) -> None:
+        """Offline fakes under the production provider names (emulator only)."""
+        reg = self._registry
+        reg.register("image", "gemini", lambda cfg: FakeImageGenerator())
+        reg.register("transcription", "gemini", lambda cfg: FakeTranscription(raw_text="la la la"))
+        reg.register(
+            "text", "gemini", lambda cfg: FakeTextGeneration(text="Once upon a lullaby...")
+        )
+        reg.register("music", "lyria", lambda cfg: FakeMusicGeneration())
+        reg.register("voiceover", "gemini-tts", lambda cfg: FakeVoiceover())
+        reg.register("director", "gemini", lambda cfg: FakeSceneDirector())
+        reg.register("redirector", "gemini", lambda cfg: FakeSceneRedirector())
+        reg.register("video", "gemini", lambda cfg: FakeVideoGenerator())
 
     @property
     def registry(self) -> AiProviderRegistry:
@@ -187,16 +217,19 @@ class Container:
     def generate_character_use_case(self) -> GenerateCharacterImageUseCase:
         image: ImageGenerationPort = self._registry.resolve("image", "gemini")
         return GenerateCharacterImageUseCase(
-            image, self._storage, self._ledger, self._budget, self._rate_limiter
+            image,
+            self._storage,
+            self._ledger,
+            self._budget,
+            self._rate_limiter,
+            self._media_fetch,
         )
 
     def manage_allowlist_use_case(self) -> ManageAllowlistUseCase:
         return ManageAllowlistUseCase(self._allowlist_admin, self._admin_email)
 
     def transcribe_song_use_case(self) -> TranscribeSongUseCase:
-        transcription: TranscriptionPort = self._registry.resolve(
-            "transcription", "gemini"
-        )
+        transcription: TranscriptionPort = self._registry.resolve("transcription", "gemini")
         return TranscribeSongUseCase(
             self._media_fetch,
             transcription,
@@ -205,11 +238,12 @@ class Container:
             self._rate_limiter,
         )
 
+    def validate_format_use_case(self) -> ValidateFormatUseCase:
+        return ValidateFormatUseCase()
+
     def generate_script_use_case(self) -> GenerateScriptUseCase:
         text_gen: TextGenerationPort = self._registry.resolve("text", "gemini")
-        return GenerateScriptUseCase(
-            text_gen, self._ledger, self._budget, self._rate_limiter
-        )
+        return GenerateScriptUseCase(text_gen, self._ledger, self._budget, self._rate_limiter)
 
     def probe_audio_use_case(self) -> ProbeAudioUseCase:
         return ProbeAudioUseCase(self._media_fetch, self._audio_probe)
@@ -247,12 +281,8 @@ class Container:
         )
 
     def direct_scenes_use_case(self) -> DirectScenesUseCase:
-        redirector: SceneRedirectorPort = self._registry.resolve(
-            "redirector", "gemini"
-        )
-        return DirectScenesUseCase(
-            redirector, self._ledger, self._budget, self._rate_limiter
-        )
+        redirector: SceneRedirectorPort = self._registry.resolve("redirector", "gemini")
+        return DirectScenesUseCase(redirector, self._ledger, self._budget, self._rate_limiter)
 
     def generate_scene_use_case(self) -> GenerateSceneUseCase:
         video: VideoGenerationPort = self._registry.resolve("video", "gemini")

@@ -277,3 +277,33 @@ def test_format_srt_time_and_build_srt():
     assert "00:00:00,000 --> 00:00:08,000" in srt
     assert "00:00:08,000 --> 00:00:18,000" in srt
     assert "line one" in srt and "line two" in srt
+
+
+def test_clip_audio_mode_needs_no_master_track_and_passes_none():
+    use_case, assembler, _ = _build()
+    result = use_case.execute(
+        _request(
+            [_scene(1, start=0, end=8, clip_16x9="c.mp4")],
+            audio_url="",
+            use_clip_audio=True,
+        ),
+        USER,
+    )
+    assert isinstance(result, Ok)
+    assert assembler.last_spec is not None
+    assert assembler.last_spec.audio is None
+
+
+def test_clip_audio_mode_rejects_animatic_stills():
+    use_case, assembler, _ = _build()
+    result = use_case.execute(
+        _request(
+            [_scene(1, start=0, end=8, final_frame="f.png")],
+            audio_url="",
+            use_clip_audio=True,
+            allow_animatic_fallback=True,
+        ),
+        USER,
+    )
+    assert isinstance(result, Err)
+    assert assembler.last_spec is None

@@ -1,6 +1,8 @@
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
+import '../../location_vault/data/location_wire.dart';
+
 import '../../../core/network/api_client.dart';
 import 'scene_dto.dart';
 
@@ -8,9 +10,10 @@ import 'scene_dto.dart';
 /// holds the Gemini key). Refines an existing timeline — one scene or all —
 /// returning patched scenes + a version-bumped memory the caller persists.
 class ApiSceneDirectionRepository implements SceneDirectionRepository {
-  ApiSceneDirectionRepository(this._api);
+  ApiSceneDirectionRepository(this._api, [this._locations = noLocations]);
 
   final ApiClient _api;
+  final LocationSupplier _locations;
 
   @override
   Future<Result<SceneDirection>> direct({
@@ -26,6 +29,7 @@ class ApiSceneDirectionRepository implements SceneDirectionRepository {
     final res = await _api.postJson(
       'direct_scenes',
       body: {
+        'locations': locationsToWire(_locations()),
         'projectId': projectId,
         'scope': scope,
         if (targetSceneId != null) 'targetSceneId': targetSceneId,
@@ -43,7 +47,9 @@ class ApiSceneDirectionRepository implements SceneDirectionRepository {
           if (project.agentMemory != null)
             'agentMemory': _memoryBody(project.agentMemory!),
         },
-        'characters': characters.map(_characterBody).toList(growable: false),
+        'characters': [
+          for (final c in characters) _characterBody(c, project.castRoles),
+        ],
       },
     );
 
@@ -91,6 +97,7 @@ class ApiSceneDirectionRepository implements SceneDirectionRepository {
     'sectionType': s.sectionType,
     'characterIds': s.characterIds,
     'singingCharacterId': s.singingCharacterId,
+    if (s.locationTag != null) 'locationTag': s.locationTag,
     'lipSyncIntensity': s.lipSyncIntensity,
     'visualPrompt': s.visualPrompt,
     'cameraMotion': s.cameraMotion,
@@ -101,10 +108,13 @@ class ApiSceneDirectionRepository implements SceneDirectionRepository {
     'reuseSourceSceneId': s.reuseSourceSceneId,
   };
 
-  Map<String, dynamic> _characterBody(Character c) => {
+  Map<String, dynamic> _characterBody(
+    Character c,
+    Map<String, CastRole> castRoles,
+  ) => {
     'id': c.id,
     'name': c.name,
-    'role': c.role.wire,
+    'role': castRoles[c.id]?.wire ?? '',
     'styleDna': c.styleDna,
   };
 

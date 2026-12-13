@@ -1,6 +1,8 @@
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
+import '../../location_vault/data/location_wire.dart';
+
 import '../../../core/network/api_client.dart';
 
 /// Calls the server-side `generate_scene` Function (holds the Gemini key).
@@ -8,9 +10,10 @@ import '../../../core/network/api_client.dart';
 /// interaction id when continuing. Returns the stored clip URL + interaction
 /// id the caller persists onto the scene.
 class ApiVideoGenerationRepository implements VideoGenerationRepository {
-  ApiVideoGenerationRepository(this._api);
+  ApiVideoGenerationRepository(this._api, [this._locations = noLocations]);
 
   final ApiClient _api;
+  final LocationSupplier _locations;
 
   @override
   Future<Result<GeneratedSceneVideo>> generate({
@@ -22,12 +25,14 @@ class ApiVideoGenerationRepository implements VideoGenerationRepository {
     Scene? previousScene,
     String worldBible = '',
     List<Character> characters = const [],
+    Map<String, CastRole> castRoles = const {},
     String? videoModel,
     String? resolution,
   }) async {
     final res = await _api.postJson(
       'generate_scene',
       body: {
+        'locations': locationsToWire(_locations()),
         'scene': _sceneBody(scene),
         if (previousScene != null) 'previousScene': _sceneBody(previousScene),
         'aspectRatio': aspectRatio,
@@ -35,7 +40,9 @@ class ApiVideoGenerationRepository implements VideoGenerationRepository {
         'projectTitle': projectTitle,
         'projectId': projectId,
         'agentMemory': {'worldBible': worldBible},
-        'characters': [for (final c in characters) _characterBody(c)],
+        'characters': [
+          for (final c in characters) _characterBody(c, castRoles),
+        ],
         if (videoModel != null) 'videoModel': videoModel,
         if (resolution != null) 'resolution': resolution,
       },
@@ -76,6 +83,7 @@ class ApiVideoGenerationRepository implements VideoGenerationRepository {
     'lipSyncIntensity': s.lipSyncIntensity,
     'characterIds': s.characterIds,
     'singingCharacterId': s.singingCharacterId,
+    if (s.locationTag != null) 'locationTag': s.locationTag,
     'extendPreviousScene': s.extendPreviousScene,
     'durationSec': s.durationSec,
     'draftFrameUrl': s.draftFrameUrl,
@@ -88,10 +96,13 @@ class ApiVideoGenerationRepository implements VideoGenerationRepository {
     'clip9x16Url': s.clip9x16Url,
   };
 
-  Map<String, dynamic> _characterBody(Character c) => {
+  Map<String, dynamic> _characterBody(
+    Character c,
+    Map<String, CastRole> castRoles,
+  ) => {
     'id': c.id,
     'name': c.name,
-    'role': c.role.wire,
+    'role': castRoles[c.id]?.wire ?? '',
     'styleDna': c.styleDna,
     'referenceImages': c.referenceImages,
   };

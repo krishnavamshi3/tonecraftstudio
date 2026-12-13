@@ -156,3 +156,39 @@ def test_prompt_includes_singer_and_reprompt():
 def test_prompt_offscreen_singer_line_when_no_singer():
     prompt = build_frame_prompt(_request(), [], None)
     assert "Off-screen singer" in prompt
+
+
+def test_all_character_views_are_attached_round_robin_and_prompt_locks_identity():
+    luna = FrameCharacter(
+        id="char_luna",
+        name="Luna",
+        role="Lead Character",
+        style_dna="owl",
+        reference_image_urls=("https://store/l_main.png", "https://store/l_back.png"),
+    )
+    milo = FrameCharacter(
+        id="char_milo",
+        name="Milo",
+        role="Co-Star",
+        style_dna="fox",
+        reference_image_urls=("https://store/m_main.png",),
+    )
+    use_case, image, _, media = _build()
+    use_case.execute(
+        _request(
+            character_ids=("char_luna", "char_milo"),
+            characters=(luna, milo),
+            prev_final_frame_url="https://store/prev.png",
+            prev_scene_title="Scene 0",
+        ),
+        USER,
+    )
+    req = image.last_request
+    assert req is not None
+    # luna main, milo main, luna back + previous keyframe
+    assert len(req.reference_images) == 4
+    assert "CHARACTER CONSISTENCY" in req.prompt
+    assert "The only characters in this frame are: Luna, Milo" in req.prompt
+    assert "main reference of character Luna" in req.prompt
+    assert "alternate view #1 of character Luna" in req.prompt
+    assert "ONLY for world palette" in req.prompt

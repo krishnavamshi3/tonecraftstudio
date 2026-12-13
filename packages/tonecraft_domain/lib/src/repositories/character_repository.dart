@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:tonecraft_core/tonecraft_core.dart';
 
 import '../entities/character.dart';
@@ -40,5 +42,25 @@ abstract interface class CharacterGenerationRepository {
     String? imageModel,
     String? imageSize,
     String? projectId,
+
+    /// 'character' (default) or 'location' — picks the server prompt template.
+    String kind = 'character',
+
+    /// Edit mode (Flow-style "What do you want to change?"): the current image
+    /// and the requested change. [prompt] may then be blank.
+    String? baseImageUrl,
+    String? editInstruction,
+  });
+}
+
+/// Port for uploading a character's gallery image (main / back / side views)
+/// and getting back a durable URL. Implemented against object storage.
+abstract interface class CharacterImageUploader {
+  Future<Result<String>> upload({
+    required Uint8List bytes,
+    required String ownerId,
+    required String characterId,
+    required CharacterImageView view,
+    required String contentType,
   });
 }

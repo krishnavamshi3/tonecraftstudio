@@ -38,7 +38,7 @@ def spec_to_payload(spec: AssemblySpec) -> dict[str, object]:
         "srt": spec.srt,
         "subtitleFontSize": spec.subtitle_font_size,
         "subtitleMarginV": spec.subtitle_margin_v,
-        "audio": _media_to_wire(spec.audio),
+        "audio": _media_to_wire(spec.audio) if spec.audio is not None else None,
         "segments": [
             {
                 "index": seg.index,
@@ -66,7 +66,11 @@ def payload_to_spec(payload: Mapping[str, object]) -> AssemblySpec:
     segments = tuple(_segment_from_wire(cast("Mapping[str, object]", s)) for s in segments_raw)
     return AssemblySpec(
         segments=segments,
-        audio=_media_from_wire(_req_mapping(payload, "audio")),
+        audio=(
+            _media_from_wire(_req_mapping(payload, "audio"))
+            if payload.get("audio") is not None
+            else None
+        ),
         target_width=_req_int(payload, "targetWidth"),
         target_height=_req_int(payload, "targetHeight"),
         fps=_req_int(payload, "fps"),

@@ -4,10 +4,9 @@ import 'package:go_router/go_router.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
-import '../../admin/presentation/admin_allowlist_page.dart';
-import '../../admin/presentation/admin_providers.dart';
-import '../../auth/presentation/auth_providers.dart';
-import '../../character_vault/presentation/character_vault_page.dart';
+import '../../../design_system/app_shell.dart';
+import '../../../design_system/confirm_dialog.dart';
+import 'project_options.dart';
 import 'project_providers.dart';
 
 /// Project Studio home: the creator's nursery-rhyme projects. Phase 2 covers
@@ -21,31 +20,10 @@ class ProjectStudioPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final projectsAsync = ref.watch(projectsStreamProvider);
-    final isAdmin = ref.watch(isAdminProvider);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Project Studio'),
-        actions: [
-          if (isAdmin)
-            IconButton(
-              tooltip: 'Access Management',
-              onPressed: () => context.go(AdminAllowlistPage.routePath),
-              icon: const Icon(Icons.admin_panel_settings_outlined),
-            ),
-          IconButton(
-            tooltip: 'Character Vault',
-            onPressed: () => context.go(CharacterVaultPage.routePath),
-            icon: const Icon(Icons.groups_2_outlined),
-          ),
-          IconButton(
-            tooltip: 'Sign out',
-            onPressed: () =>
-                ref.read(signInControllerProvider.notifier).signOut(),
-            icon: const Icon(Icons.logout),
-          ),
-        ],
-      ),
+    return AppShell(
+      title: 'Projects',
+      currentPath: routePath,
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _openCreateSheet(context),
         icon: const Icon(Icons.add),
@@ -64,7 +42,7 @@ class ProjectStudioPage extends ConsumerWidget {
             padding: const EdgeInsets.all(16),
             gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
               maxCrossAxisExtent: 380,
-              mainAxisExtent: 128,
+              mainAxisExtent: 184,
               crossAxisSpacing: 12,
               mainAxisSpacing: 12,
             ),
@@ -99,7 +77,7 @@ class _ProjectCard extends ConsumerWidget {
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => context.go('/projects/${project.id}'),
+        onTap: () => context.push('/projects/${project.id}'),
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(
@@ -137,6 +115,11 @@ class _ProjectCard extends ConsumerWidget {
                 spacing: 6,
                 runSpacing: 4,
                 children: [
+                  if (project.projectType != null)
+                    _Chip(
+                      label: project.projectType!.label,
+                      icon: Icons.category_outlined,
+                    ),
                   _Chip(
                     label: project.visualStyle,
                     icon: Icons.palette_outlined,
@@ -165,24 +148,13 @@ class _ProjectCard extends ConsumerWidget {
   }
 
   Future<void> _confirmDelete(BuildContext context, WidgetRef ref) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete project?'),
-        content: Text('“${project.title}” will be permanently removed.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+    final ok = await confirmAction(
+      context,
+      title: 'Delete project?',
+      message: '“${project.title}” will be permanently removed.',
+      confirmLabel: 'Delete',
     );
-    if (ok != true) return;
+    if (!ok) return;
     await ref.read(projectStudioControllerProvider.notifier).delete(project.id);
   }
 }
@@ -207,7 +179,14 @@ class _Chip extends StatelessWidget {
         children: [
           Icon(icon, size: 13),
           const SizedBox(width: 4),
-          Text(label, style: theme.textTheme.labelSmall),
+          Flexible(
+            child: Text(
+              label,
+              style: theme.textTheme.labelSmall,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ],
       ),
     );
@@ -242,6 +221,9 @@ class _EmptyStudio extends StatelessWidget {
   }
 }
 
+/// Create-project form: title, type, concept, visual style, target age, frame
+/// target and optional credit budget. Everything else is filled in step by step
+/// on the project page the creator lands on straight away.
 class _CreateProjectSheet extends ConsumerStatefulWidget {
   const _CreateProjectSheet();
 
@@ -253,7 +235,11 @@ class _CreateProjectSheet extends ConsumerStatefulWidget {
 class _CreateProjectSheetState extends ConsumerState<_CreateProjectSheet> {
   final _title = TextEditingController();
   final _concept = TextEditingController();
-  EntryMethod _entry = EntryMethod.fromSong;
+  final _budget = TextEditingController();
+  ProjectType _type = ProjectType.rhyme;
+  String _visualStyle = kVisualStyles.first;
+  String _targetAge = kTargetAges[1];
+  FrameTarget _frames = FrameTarget.both;
   bool _saving = false;
   String? _error;
 
@@ -261,28 +247,43 @@ class _CreateProjectSheetState extends ConsumerState<_CreateProjectSheet> {
   void dispose() {
     _title.dispose();
     _concept.dispose();
+    _budget.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
+    if (countWords(_concept.text) > kConceptMaxWords) {
+      setState(() => _error = 'Concept is over $kConceptMaxWords words.');
+      return;
+    }
+    final budgetText = _budget.text.trim();
+    final budget = budgetText.isEmpty ? null : double.tryParse(budgetText);
+    if (budgetText.isNotEmpty && (budget == null || budget < 0)) {
+      setState(() => _error = 'Credit budget must be a positive number.');
+      return;
+    }
     setState(() {
       _saving = true;
       _error = null;
     });
+    final router = GoRouter.of(context);
+    final navigator = Navigator.of(context);
     final result = await ref
         .read(projectStudioControllerProvider.notifier)
         .create(
           title: _title.text,
           concept: _concept.text,
-          entryMethod: _entry,
-          productionFlow: _entry == EntryMethod.fromSong
-              ? ProductionFlow.songLyrics
-              : ProductionFlow.storyVoiceover,
+          visualStyle: _visualStyle,
+          targetAge: _targetAge,
+          projectType: _type,
+          deliverables: _frames.applyTo(const Deliverables()),
+          creditBudget: budget,
         );
     if (!mounted) return;
     switch (result) {
-      case Ok<Project>():
-        Navigator.pop(context);
+      case Ok<Project>(:final value):
+        navigator.pop();
+        router.push('/projects/${value.id}');
       case Err<Project>(:final failure):
         setState(() {
           _saving = false;
@@ -294,7 +295,7 @@ class _CreateProjectSheetState extends ConsumerState<_CreateProjectSheet> {
   @override
   Widget build(BuildContext context) {
     final insets = MediaQuery.viewInsetsOf(context).bottom;
-    return Padding(
+    return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + insets),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -304,38 +305,48 @@ class _CreateProjectSheetState extends ConsumerState<_CreateProjectSheet> {
           const SizedBox(height: 16),
           TextField(
             controller: _title,
+            autofocus: true,
             textCapitalization: TextCapitalization.words,
+            textInputAction: TextInputAction.next,
             decoration: const InputDecoration(
               labelText: 'Title',
               hintText: 'e.g. Twinkle Twinkle Little Star',
             ),
           ),
           const SizedBox(height: 12),
-          TextField(
-            controller: _concept,
-            minLines: 2,
-            maxLines: 4,
-            decoration: const InputDecoration(
-              labelText: 'Concept (optional)',
-              hintText: 'A cozy bedtime scene with a sleepy owl…',
-            ),
+          ProjectTypeDropdown(
+            value: _type,
+            onChanged: (v) => setState(() => _type = v),
           ),
-          const SizedBox(height: 16),
-          SegmentedButton<EntryMethod>(
-            segments: const [
-              ButtonSegment(
-                value: EntryMethod.fromSong,
-                label: Text('From song'),
-                icon: Icon(Icons.music_note_outlined),
-              ),
-              ButtonSegment(
-                value: EntryMethod.fromScript,
-                label: Text('From script'),
-                icon: Icon(Icons.description_outlined),
-              ),
-            ],
-            selected: {_entry},
-            onSelectionChanged: (s) => setState(() => _entry = s.first),
+          const SizedBox(height: 12),
+          ConceptField(controller: _concept),
+          const SizedBox(height: 12),
+          OptionDropdown(
+            label: 'Visual style',
+            value: _visualStyle,
+            options: kVisualStyles,
+            onChanged: (v) => setState(() => _visualStyle = v),
+          ),
+          const SizedBox(height: 12),
+          OptionDropdown(
+            label: 'Target age',
+            value: _targetAge,
+            options: kTargetAges,
+            onChanged: (v) => setState(() => _targetAge = v),
+          ),
+          const SizedBox(height: 12),
+          FrameTargetDropdown(
+            value: _frames,
+            onChanged: (v) => setState(() => _frames = v),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _budget,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: 'Credit budget (optional)',
+              hintText: 'Cap total credits for this project — blank for none',
+            ),
           ),
           if (_error != null) ...[
             const SizedBox(height: 12),

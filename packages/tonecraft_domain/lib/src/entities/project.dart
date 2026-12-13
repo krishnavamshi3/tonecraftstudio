@@ -23,6 +23,40 @@ enum VocalMode {
   }
 }
 
+/// What kind of piece the creator is making. Drives the production flow
+/// (rhyme/song → lyrics pipeline, stories → voiceover pipeline) and the
+/// target running time. Wire strings mirror firestore.rules `projectType`.
+enum ProjectType {
+  rhyme('rhyme', 'Nursery rhyme', 'Up to ~2 min', ProductionFlow.songLyrics),
+  song('song', 'Song', 'Up to ~4 min', ProductionFlow.songLyrics),
+  shortStory(
+    'short_story',
+    'Short story',
+    '2–5 min',
+    ProductionFlow.storyVoiceover,
+  ),
+  longStory(
+    'long_story',
+    'Long story',
+    '5–10 min',
+    ProductionFlow.storyVoiceover,
+  );
+
+  const ProjectType(this.wire, this.label, this.durationHint, this.flow);
+  final String wire;
+  final String label;
+  final String durationHint;
+  final ProductionFlow flow;
+
+  static ProjectType? fromWire(String? value) {
+    if (value == null) return null;
+    for (final t in ProjectType.values) {
+      if (t.wire == value) return t;
+    }
+    return null;
+  }
+}
+
 /// Which production pipeline a project follows.
 enum ProductionFlow {
   songLyrics('song_lyrics'),
@@ -57,6 +91,31 @@ enum EntryMethod {
   }
 }
 
+/// Casting role a character plays **within one project**. A character has no
+/// intrinsic role; the same character can be the lead singer in one project and
+/// a sidekick in another. Wire strings mirror firestore.rules `castRoles`.
+enum CastRole {
+  actionPerformer('Action Performer'),
+  leadCharacter('Lead Character'),
+  leadSinger('Lead Singer'),
+  coStar('Co-Star'),
+  narrator('Narrator'),
+  sidekick('Sidekick');
+
+  const CastRole(this.wire);
+
+  /// The on-the-wire / Firestore string.
+  final String wire;
+
+  static CastRole? fromWire(String? value) {
+    if (value == null) return null;
+    for (final r in CastRole.values) {
+      if (r.wire == value) return r;
+    }
+    return null;
+  }
+}
+
 /// A nursery-rhyme video project. Mirrors legacy `StudioProject` and the
 /// firestore.rules `isValidProject` blueprint. Scenes live in the
 /// `/projects/{id}/scenes` subcollection (Phase 3), not on this entity.
@@ -69,6 +128,7 @@ class Project extends Equatable {
     required this.visualStyle,
     required this.targetAge,
     required this.castCharacterIds,
+    this.castRoles = const {},
     required this.deliverables,
     required this.approvedForGeneration,
     required this.sceneCount,
@@ -76,6 +136,7 @@ class Project extends Equatable {
     required this.updatedAt,
     this.vocalMode,
     this.productionFlow,
+    this.projectType,
     this.entryMethod,
     this.creditBudget,
     this.scriptText,
@@ -94,8 +155,13 @@ class Project extends Equatable {
   final String targetAge;
   final VocalMode? vocalMode;
   final ProductionFlow? productionFlow;
+  final ProjectType? projectType;
   final EntryMethod? entryMethod;
   final List<String> castCharacterIds;
+
+  /// Per-project role of each cast character (characterId -> role). A cast
+  /// member without an entry has no assigned role.
+  final Map<String, CastRole> castRoles;
   final double? creditBudget;
   final String? scriptText;
   final String? transcriptText;
@@ -118,8 +184,10 @@ class Project extends Equatable {
     String? targetAge,
     VocalMode? vocalMode,
     ProductionFlow? productionFlow,
+    ProjectType? projectType,
     EntryMethod? entryMethod,
     List<String>? castCharacterIds,
+    Map<String, CastRole>? castRoles,
     double? creditBudget,
     String? scriptText,
     String? transcriptText,
@@ -141,8 +209,10 @@ class Project extends Equatable {
       targetAge: targetAge ?? this.targetAge,
       vocalMode: vocalMode ?? this.vocalMode,
       productionFlow: productionFlow ?? this.productionFlow,
+      projectType: projectType ?? this.projectType,
       entryMethod: entryMethod ?? this.entryMethod,
       castCharacterIds: castCharacterIds ?? this.castCharacterIds,
+      castRoles: castRoles ?? this.castRoles,
       creditBudget: creditBudget ?? this.creditBudget,
       scriptText: scriptText ?? this.scriptText,
       transcriptText: transcriptText ?? this.transcriptText,
@@ -169,8 +239,10 @@ class Project extends Equatable {
     targetAge,
     vocalMode,
     productionFlow,
+    projectType,
     entryMethod,
     castCharacterIds,
+    castRoles,
     creditBudget,
     scriptText,
     transcriptText,

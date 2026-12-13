@@ -1,5 +1,6 @@
 {
   "projects": {
-    "default": "demo-tonecraft"
+    "default": "demo-tonecraft",
+    "dev": "tonecraft-vklabs-dev"
   }
 }

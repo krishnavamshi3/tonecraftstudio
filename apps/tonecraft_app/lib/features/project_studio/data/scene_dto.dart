@@ -29,6 +29,7 @@ class SceneDto {
           ) ??
           const [],
       singingCharacterId: data['singingCharacterId'] as String?,
+      locationTag: data['locationTag'] as String?,
       lipSyncIntensity:
           data['lipSyncIntensity'] as String? ?? 'action_response',
       visualPrompt: data['visualPrompt'] as String? ?? '',
@@ -81,6 +82,7 @@ class SceneDto {
       'sectionType': s.sectionType,
       'characterIds': s.characterIds,
       'singingCharacterId': s.singingCharacterId,
+      'locationTag': s.locationTag,
       'lipSyncIntensity': s.lipSyncIntensity,
       'visualPrompt': s.visualPrompt,
       'cameraMotion': s.cameraMotion,
@@ -121,6 +123,7 @@ class SceneDto {
       'sectionType': s.sectionType,
       'characterIds': s.characterIds,
       'singingCharacterId': s.singingCharacterId,
+      'locationTag': s.locationTag,
       'lipSyncIntensity': s.lipSyncIntensity,
       'visualPrompt': s.visualPrompt,
       'cameraMotion': s.cameraMotion,

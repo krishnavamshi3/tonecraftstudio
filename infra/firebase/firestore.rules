@@ -101,28 +101,74 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidCharacter(data, charId) {
+    function isCastRole(v) {
+      return v in ['Action Performer', 'Lead Character', 'Lead Singer', 'Co-Star', 'Narrator', 'Sidekick'];
+    }
+
+    // projects.castRoles: { characterId: role } — at most 20 entries (cast cap).
+    function isValidCastRoles(m) {
+      return m is map
+        && m.size() <= 20
+        && m.values().toSet().hasOnly(['Action Performer', 'Lead Character', 'Lead Singer', 'Co-Star', 'Narrator', 'Sidekick']);
+    }
+
+    // '@Mimi' handle: '@' + letter + up to 39 letters/digits/underscores. Optional
+    // on legacy docs; the client derives it from the name.
+    function isValidTag(data, key) {
+      return !(key in data) || (data[key] is string && data[key].matches('^@[A-Za-z][A-Za-z0-9_]{0,39}$'));
+    }
+
+    // Reusable location (Home, Living Room, Lawn): Global (no projectId) or project-scoped.
+    function isValidLocation(data, locId) {
       return data.keys().hasAll([
-          'id', 'ownerId', 'name', 'role', 'source',
+          'id', 'ownerId', 'name', 'tag', 'description', 'referenceImages', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'projectId', 'name', 'tag', 'description',
+          'referenceImages', 'createdAt', 'updatedAt'
+        ])
+        && data.id == locId
+        && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && isOptionalString(data, 'projectId', 128)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.tag is string && data.tag.matches('^@[A-Za-z][A-Za-z0-9_]{0,39}$')
+        && data.description is string && data.description.size() <= 2000
+        && isValidStringList(data.referenceImages, 5)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCharacter(data, charId) {
+      // A character has no role of its own: roles are per project
+      // (`projects.castRoles`). `role` stays an OPTIONAL key only so legacy
+      // documents written before that change remain updatable.
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'source',
           'styleDna', 'lipSyncStyle', 'accentColor',
           'referenceImages', 'usedInProjects', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerId', 'projectId', 'name', 'role', 'source',
+          'id', 'ownerId', 'projectId', 'name', 'tag', 'role', 'source',
           'styleDna', 'lipSyncStyle', 'accentColor',
-          'referenceImages', 'usedInProjects', 'createdAt', 'updatedAt'
+          'referenceImages', 'referenceImageViews', 'usedInProjects', 'createdAt', 'updatedAt'
         ])
+        && isValidTag(data, 'tag')
         && data.id == charId
         && isValidId(data.id)
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
         && isOptionalString(data, 'projectId', 128)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
-        && data.role in ['Action Performer', 'Lead Character', 'Lead Singer', 'Co-Star', 'Narrator', 'Sidekick']
+        && (!('role' in data) || isCastRole(data.role))
         && data.source in ['uploaded', 'ai_generated', 'starter_vault', 'google_flow']
         && data.styleDna is string && data.styleDna.size() <= 2000
         && data.lipSyncStyle is string && data.lipSyncStyle.size() <= 600
         && data.accentColor is string && data.accentColor.size() <= 24
-        && isValidStringList(data.referenceImages, 4)
+        && isValidStringList(data.referenceImages, 5)
+        && (!('referenceImageViews' in data)
+            || (isValidStringList(data.referenceImageViews, 5)
+                && data.referenceImageViews.size() == data.referenceImages.size()
+                && data.referenceImageViews.toSet().hasOnly(['main', 'back', 'left', 'right', 'front'])))
         && data.usedInProjects is number && data.usedInProjects >= 0 && data.usedInProjects <= 10000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -196,8 +242,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'title', 'concept', 'visualStyle', 'targetAge', 'vocalMode',
-          'productionFlow', 'entryMethod',
-          'castCharacterIds', 'creditBudget', 'agentMemory', 'scriptText', 'transcriptText',
+          'productionFlow', 'projectType', 'entryMethod',
+          'castCharacterIds', 'castRoles', 'creditBudget', 'agentMemory', 'scriptText', 'transcriptText',
           'audio', 'deliverables',
           'approvedForGeneration', 'approvedAt', 'outputs', 'sceneCount', 'createdAt', 'updatedAt'
         ])
@@ -205,13 +251,15 @@ service cloud.firestore {
         && isValidId(data.id)
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
-        && data.concept is string && data.concept.size() <= 4000
+        && data.concept is string && data.concept.size() <= 20000
         && data.visualStyle is string && data.visualStyle.size() >= 1 && data.visualStyle.size() <= 160
         && data.targetAge is string && data.targetAge.size() <= 80
         && (!('vocalMode' in data) || data.vocalMode in ['offscreen_singer', 'onscreen_characters', 'mixed'])
         && (!('productionFlow' in data) || data.productionFlow in ['song_lyrics', 'story_voiceover'])
+        && (!('projectType' in data) || data.projectType in ['rhyme', 'song', 'short_story', 'long_story'])
         && (!('entryMethod' in data) || data.entryMethod in ['from_script', 'from_song'])
         && isValidStringList(data.castCharacterIds, 20)
+        && (!('castRoles' in data) || isValidCastRoles(data.castRoles))
         && isOptionalNumberRange(data, 'creditBudget', 0, 1000000)
         && (!('agentMemory' in data) || isValidAgentMemory(data.agentMemory))
         && isOptionalString(data, 'scriptText', 12000)
@@ -238,7 +286,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'projectId', 'ownerId', 'index', 'title',
           'startSec', 'endSec', 'durationSec', 'lyrics', 'ideationNotes', 'sectionType',
-          'characterIds', 'singingCharacterId', 'lipSyncIntensity',
+          'characterIds', 'singingCharacterId', 'locationTag', 'lipSyncIntensity',
           'visualPrompt', 'cameraMotion', 'extendPreviousScene',
           'draftFrameUrl', 'draftFrameStatus', 'draftFrameModel',
           'finalFrameUrl', 'finalFrameStatus', 'finalFrameModel', 'finalFrameSize',
@@ -262,7 +310,9 @@ service cloud.firestore {
         && data.sectionType in ['Opening Music', 'Hook', 'Intro', 'Verse', 'Chorus', 'Bridge', 'Outro']
         && isValidStringList(data.characterIds, 10)
         && isOptionalString(data, 'singingCharacterId', 128)
-        && data.lipSyncIntensity in ['action_response', 'full_singing', 'gentle_hum', 'reaction_only']
+        && (!('locationTag' in data) || data.locationTag == null
+            || (data.locationTag is string && data.locationTag.matches('^@[A-Za-z][A-Za-z0-9_]{0,39}$')))
+        && data.lipSyncIntensity in ['action_response', 'full_singing', 'gentle_hum', 'reaction_only', 'speaking']
         && data.visualPrompt is string && data.visualPrompt.size() <= 2000
         && data.cameraMotion is string && data.cameraMotion.size() <= 400
         && isOptionalBool(data, 'extendPreviousScene')
@@ -367,12 +417,42 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'projectId', 'name', 'role', 'styleDna', 'lipSyncStyle',
-          'accentColor', 'referenceImages', 'usedInProjects', 'updatedAt'
+          'projectId', 'name', 'tag', 'role', 'styleDna', 'lipSyncStyle',
+          'accentColor', 'referenceImages', 'referenceImageViews', 'usedInProjects', 'updatedAt'
         ]);
 
       allow delete: if isApprovedUser()
         && isValidId(characterId)
+        && resource != null
+        && isOwner(existing().ownerId);
+    }
+
+    // --- Collection: /locations/{locationId} --- (mirrors /characters)
+    match /locations/{locationId} {
+      allow get: if isApprovedUser()
+        && isValidId(locationId)
+        && (resource == null || isOwner(existing().ownerId));
+      allow list: if isApprovedUser() && existing().ownerId == request.auth.uid;
+
+      allow create: if isApprovedUser()
+        && isValidId(locationId)
+        && isValidLocation(incoming(), locationId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isApprovedUser()
+        && isValidId(locationId)
+        && isValidLocation(incoming(), locationId)
+        && isOwner(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'projectId', 'name', 'tag', 'description', 'referenceImages', 'updatedAt'
+        ]);
+
+      allow delete: if isApprovedUser()
+        && isValidId(locationId)
         && resource != null
         && isOwner(existing().ownerId);
     }
@@ -399,8 +479,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'concept', 'visualStyle', 'targetAge', 'vocalMode',
-          'productionFlow', 'entryMethod',
-          'castCharacterIds', 'creditBudget', 'agentMemory', 'scriptText', 'transcriptText',
+          'productionFlow', 'projectType', 'entryMethod',
+          'castCharacterIds', 'castRoles', 'creditBudget', 'agentMemory', 'scriptText', 'transcriptText',
           'audio', 'deliverables',
           'approvedForGeneration', 'approvedAt', 'outputs',
           'sceneCount', 'updatedAt'
@@ -443,7 +523,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'index', 'title', 'startSec', 'endSec', 'durationSec',
-            'lyrics', 'ideationNotes', 'sectionType', 'characterIds', 'singingCharacterId',
+            'lyrics', 'ideationNotes', 'sectionType', 'characterIds', 'singingCharacterId', 'locationTag',
             'lipSyncIntensity', 'visualPrompt', 'cameraMotion', 'extendPreviousScene',
             'draftFrameUrl', 'draftFrameStatus', 'draftFrameModel',
             'finalFrameUrl', 'finalFrameStatus', 'finalFrameModel', 'finalFrameSize',

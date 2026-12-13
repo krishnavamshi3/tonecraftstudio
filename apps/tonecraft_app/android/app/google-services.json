@@ -1,0 +1,54 @@
+{
+  "project_info": {
+    "project_number": "790614652758",
+    "project_id": "tonecraft-vklabs-dev",
+    "storage_bucket": "tonecraft-vklabs-dev.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:790614652758:android:7b9cce12b01656dae448f7",
+        "android_client_info": {
+          "package_name": "in.vklabs.tonecraft_app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "790614652758-bmljfpl3kccvetikg4asqqt6tdpl36no.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "in.vklabs.tonecraft_app",
+            "certificate_hash": "48ea53a01818873666bec502e4e3b27d8fbe88f3"
+          }
+        },
+        {
+          "client_id": "790614652758-vn8dvveqmkksra8pmj4ukhupe9kgeut5.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBNoiekchFWahEFvT1gI2SEd2LMyW50HMc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "790614652758-vn8dvveqmkksra8pmj4ukhupe9kgeut5.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "790614652758-cai6jq2otl4h4r4jolac2a6q4f2r83e7.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "in.vklabs.tonecraftApp"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -18,6 +18,12 @@ from ...domain.entities.transcript import (
     TranscriptSegment,
 )
 from ...domain.failures import NotFoundFailure, ProviderFailure, ValidationFailure
+from ...domain.formats.transcript_format import (
+    SegmentKind,
+    TctDocument,
+    TctSegment,
+    serialize_transcript,
+)
 from ...domain.ports import LedgerPort, MediaFetchPort, TranscriptionPort
 from ...domain.result import Err, Ok, Result
 from ...infrastructure.ai.models import usd_for_credits
@@ -79,6 +85,34 @@ def normalize_segments(
     return out
 
 
+_VOCABLES = {
+    "hmm", "mm", "mmm", "hm", "ooh", "oh", "ah", "aah", "ooo", "la", "na", "da",
+    "lullaby", "(humming)", "humming", "[humming]",
+}  # fmt: skip
+
+
+def infer_kind(text: str) -> SegmentKind:
+    """Classify a raw segment: empty -> instrumental, wordless vocables ->
+    humming, otherwise sung lyrics."""
+    words = [w.strip(".,!?-~()[]").lower() for w in text.split()]
+    words = [w for w in words if w]
+    if not words:
+        return SegmentKind.instrumental
+    if all(w in _VOCABLES or set(w) <= set("hmoa") for w in words):
+        return SegmentKind.humming
+    return SegmentKind.lullaby
+
+
+def to_tct(segments: list[TranscriptSegment], total_dur: int, language: str = "en") -> str:
+    """Render segments in the ToneCraft Transcript Format (docs/FORMATS.md)."""
+    tct = []
+    for seg in segments:
+        kind = infer_kind(seg.text)
+        text = seg.text.replace("\n", " ").replace("|", "/").strip() if kind.needs_text else ""
+        tct.append(TctSegment(seg.start_sec, seg.end_sec, kind, seg.section, text))
+    return serialize_transcript(TctDocument(float(total_dur), language, tuple(tct)))
+
+
 def _fmt_mmss(sec: int) -> str:
     s = max(0, round(sec))
     return f"{s // 60:02d}:{s % 60:02d}"
@@ -114,9 +148,7 @@ class TranscribeSongUseCase:
         self, request: TranscribeSongRequest, user: AuthenticatedUser
     ) -> Result[TranscriptResult]:
         if not request.audio_url.strip():
-            return Err(
-                ValidationFailure("Upload a song audio file first before transcribing.")
-            )
+            return Err(ValidationFailure("Upload a song audio file first before transcribing."))
 
         if self._budget is not None:
             denied = self._budget.check(
@@ -128,25 +160,17 @@ class TranscribeSongUseCase:
                 return Err(denied)
 
         if self._rate_limiter is not None:
-            denied = self._rate_limiter.check_and_reserve(
-                owner_id=user.uid, model="transcription"
-            )
+            denied = self._rate_limiter.check_and_reserve(owner_id=user.uid, model="transcription")
             if denied is not None:
                 return Err(denied)
 
         try:
             media = self._media.fetch(request.audio_url)
         except Exception:  # noqa: BLE001 - missing/unreadable asset
-            return Err(
-                NotFoundFailure("Uploaded song file could not be located.")
-            )
+            return Err(NotFoundFailure("Uploaded song file could not be located."))
 
         total_dur = resolve_total_duration(request.duration_sec)
-        safe_mime = (
-            media.mime_type
-            if media.mime_type.startswith("audio/")
-            else request.mime_type
-        )
+        safe_mime = media.mime_type if media.mime_type.startswith("audio/") else request.mime_type
 
         try:
             raw = self._transcription.transcribe(media.data, safe_mime, total_dur)
@@ -160,9 +184,7 @@ class TranscribeSongUseCase:
             LedgerEntry(
                 owner_id=user.uid,
                 project_id=request.project_id or "project",
-                project_title=request.title
-                or request.project_title
-                or "Uploaded Song",
+                project_title=request.title or request.project_title or "Uploaded Song",
                 action=(
                     f"Transcribed Song with Timestamps "
                     f"({len(segments)} timed segments, {total_dur}s)"
@@ -176,6 +198,7 @@ class TranscribeSongUseCase:
         return Ok(
             TranscriptResult(
                 transcript_text=transcript_text,
+                tct_text=to_tct(segments, total_dur),
                 segments=segments,
                 raw_transcript=raw.raw_text,
                 model_used=raw.model_used or "transcription",

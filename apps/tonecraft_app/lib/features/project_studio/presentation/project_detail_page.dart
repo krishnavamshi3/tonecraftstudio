@@ -1,5 +1,7 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import '../../../design_system/app_shell.dart';
+import '../../../design_system/confirm_dialog.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
@@ -7,10 +9,21 @@ import 'package:tonecraft_domain/tonecraft_domain.dart';
 
 import '../../../design_system/video/inline_video_player.dart';
 import '../../character_vault/presentation/character_providers.dart';
+import '../data/clip_downloader.dart';
+import '../../location_vault/presentation/places_section.dart';
+import '../../location_vault/presentation/location_providers.dart';
+import 'cast_section.dart';
+import 'export_clips.dart';
+import 'project_options.dart';
+import 'project_overview.dart';
 import 'project_providers.dart';
+import 'project_steps.dart';
+import 'song_steps.dart';
+import 'story_steps.dart';
 
-/// Project detail: concept + generated script, with AI script/lyrics generation
-/// (Phase 2). Audio upload, transcription and song/voiceover wiring build here.
+/// Project overview: a modern hero + step list. Every step opens its own page
+/// ([ProjectStepPage]) because scripts, casts and scenes are too big to share
+/// one screen.
 class ProjectDetailPage extends ConsumerWidget {
   const ProjectDetailPage({required this.projectId, super.key});
 
@@ -22,26 +35,86 @@ class ProjectDetailPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final projectAsync = ref.watch(projectProvider(projectId));
-    final busy = ref.watch(projectStudioControllerProvider).isLoading;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Project')),
+      appBar: AppBar(
+        leading: const BackOrDashboardButton(),
+        title: const Text('Project'),
+        actions: const [DashboardAction()],
+      ),
       body: projectAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(
           child: Text(e is Failure ? e.message : 'Could not load project.'),
         ),
-        data: (project) => _Body(project: project, busy: busy),
+        data: (project) => ProjectOverview(project: project),
+      ),
+    );
+  }
+}
+
+/// One full-screen page per production step (script, cast, scenes, export) plus
+/// the details form and credits ledger. [slug] is the route's last segment.
+class ProjectStepPage extends ConsumerWidget {
+  const ProjectStepPage({
+    required this.projectId,
+    required this.slug,
+    super.key,
+  });
+
+  final String projectId;
+  final String slug;
+
+  static const routeSuffix = ':step';
+  static const detailsSlug = 'details';
+  static const creditsSlug = 'credits';
+
+  static String titleFor(String slug) {
+    if (slug == detailsSlug) return 'Project details';
+    if (slug == creditsSlug) return 'Credits & usage';
+    return ProjectStep.fromPath(slug)?.title ?? 'Project';
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final projectAsync = ref.watch(projectProvider(projectId));
+    final busy = ref.watch(projectStudioControllerProvider).isLoading;
+
+    return Scaffold(
+      appBar: AppBar(
+        leading: const BackOrDashboardButton(),
+        title: Text(
+          slug == 'script' && projectAsync.valueOrNull != null
+              ? ProjectProgress(projectAsync.value!).title(ProjectStep.script)
+              : titleFor(slug),
+        ),
+        actions: const [DashboardAction()],
+      ),
+      body: projectAsync.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (e, _) => Center(
+          child: Text(e is Failure ? e.message : 'Could not load project.'),
+        ),
+        data: (project) {
+          if (slug == detailsSlug) {
+            return _EditProjectSheet(project: project);
+          }
+          if (slug != creditsSlug && ProjectStep.fromPath(slug) == null) {
+            return const Center(child: Text('Page not found.'));
+          }
+          return _Body(project: project, busy: busy, slug: slug);
+        },
       ),
     );
   }
 }
 
 class _Body extends ConsumerWidget {
-  const _Body({required this.project, required this.busy});
+  const _Body({required this.project, required this.busy, required this.slug});
 
   final Project project;
   final bool busy;
+  final String slug;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -52,143 +125,162 @@ class _Body extends ConsumerWidget {
     final width = MediaQuery.sizeOf(context).width;
     final horizontal = width > 860 ? (width - 820) / 2 : 20.0;
 
+    final List<Widget> children;
+    switch (slug) {
+      case 'cast':
+        children = [
+          CastSection(
+            project: project,
+            onChanged: () => ref.invalidate(projectProvider(project.id)),
+          ),
+          PlacesSection(projectId: project.id),
+        ];
+      case 'scenes':
+        children = [
+          _ScenesSection(
+            project: project,
+            busy: busy,
+            onRecommend: () => _recommendScenes(context, ref),
+            onBeatGrid: () => _buildLocalTimeline(context, ref),
+            onDirect: () => _directAllScenes(context, ref),
+            onBuildFromScript: () => _buildScenesFromScript(context, ref),
+          ),
+        ];
+      case 'transcript':
+        children = [
+          SongTranscriptStep(
+            project: project,
+            busy: busy,
+            onTranscribe: () => _transcribe(context, ref),
+          ),
+        ];
+      case 'export':
+        children = [_ExportSection(project: project, busy: busy)];
+      case 'credits':
+        children = [_CreditsSection(project: project)];
+      default:
+        children = isStoryFlow(project)
+            ? [StoryScriptStep(project: project, busy: busy)]
+            : isSongFlow(project)
+            ? [
+                SongLyricsAudioStep(
+                  project: project,
+                  busy: busy,
+                  onUploadAudio: () => _upload(context, ref),
+                  onGenerateLyrics: () => _generate(context, ref, 'lyric'),
+                  onGenerateSong: () => _generateSong(context, ref),
+                ),
+              ]
+            : _scriptChildren(context, ref, theme, isLyric);
+    }
+
     return ListView(
       padding: EdgeInsets.symmetric(horizontal: horizontal, vertical: 20),
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Text(project.title, style: theme.textTheme.headlineSmall),
-            ),
-            IconButton(
-              tooltip: 'Edit project',
-              onPressed: busy ? null : () => _editProject(context, ref),
-              icon: const Icon(Icons.edit_outlined),
-            ),
-          ],
-        ),
+      children: children,
+    );
+  }
+
+  List<Widget> _scriptChildren(
+    BuildContext context,
+    WidgetRef ref,
+    ThemeData theme,
+    bool isLyric,
+  ) {
+    return [
+      _AudioCard(
+        project: project,
+        busy: busy,
+        onUpload: () => _upload(context, ref),
+      ),
+      if (project.audio != null) ...[
         const SizedBox(height: 8),
-        Text(
-          project.concept.isEmpty ? 'No concept yet.' : project.concept,
-          style: theme.textTheme.bodyMedium,
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            onPressed: busy ? null : () => _transcribe(context, ref),
+            icon: const Icon(Icons.subtitles_outlined),
+            label: const Text('Transcribe audio'),
+          ),
         ),
-        const SizedBox(height: 24),
-        _AudioCard(
-          project: project,
-          busy: busy,
-          onUpload: () => _upload(context, ref),
-        ),
-        if (project.audio != null) ...[
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton.icon(
-              onPressed: busy ? null : () => _transcribe(context, ref),
-              icon: const Icon(Icons.subtitles_outlined),
-              label: const Text('Transcribe audio'),
+      ],
+      const SizedBox(height: 24),
+      Row(
+        children: [
+          Expanded(
+            child: FilledButton.icon(
+              onPressed: busy ? null : () => _generate(context, ref, 'lyric'),
+              icon: const Icon(Icons.music_note_outlined),
+              label: const Text('Song lyrics'),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: FilledButton.tonalIcon(
+              onPressed: busy
+                  ? null
+                  : () => _generate(context, ref, 'storyscript'),
+              icon: const Icon(Icons.description_outlined),
+              label: const Text('Story script'),
             ),
           ),
         ],
-        const SizedBox(height: 24),
+      ),
+      const SizedBox(height: 24),
+      Text(isLyric ? 'Lyrics' : 'Script', style: theme.textTheme.titleMedium),
+      const SizedBox(height: 8),
+      Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: busy
+            ? const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: CircularProgressIndicator(),
+                ),
+              )
+            : SelectableText(
+                project.scriptText?.trim().isNotEmpty == true
+                    ? project.scriptText!.trim()
+                    : 'No script yet — tap a button above to generate one.',
+                style: theme.textTheme.bodyMedium,
+              ),
+      ),
+      if (project.scriptText?.trim().isNotEmpty == true) ...[
+        const SizedBox(height: 12),
         Row(
           children: [
             Expanded(
-              child: FilledButton.icon(
-                onPressed: busy ? null : () => _generate(context, ref, 'lyric'),
-                icon: const Icon(Icons.music_note_outlined),
-                label: const Text('Song lyrics'),
+              child: OutlinedButton.icon(
+                onPressed: busy ? null : () => _generateSong(context, ref),
+                icon: const Icon(Icons.library_music_outlined),
+                label: const Text('Generate song'),
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: FilledButton.tonalIcon(
-                onPressed: busy
-                    ? null
-                    : () => _generate(context, ref, 'storyscript'),
-                icon: const Icon(Icons.description_outlined),
-                label: const Text('Story script'),
+              child: OutlinedButton.icon(
+                onPressed: busy ? null : () => _generateVoiceover(context, ref),
+                icon: const Icon(Icons.record_voice_over_outlined),
+                label: const Text('Voice-over'),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 24),
-        Text(isLyric ? 'Lyrics' : 'Script', style: theme.textTheme.titleMedium),
-        const SizedBox(height: 8),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: busy
-              ? const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(24),
-                    child: CircularProgressIndicator(),
-                  ),
-                )
-              : SelectableText(
-                  project.scriptText?.trim().isNotEmpty == true
-                      ? project.scriptText!.trim()
-                      : 'No script yet — tap a button above to generate one.',
-                  style: theme.textTheme.bodyMedium,
-                ),
-        ),
-        if (project.scriptText?.trim().isNotEmpty == true) ...[
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: busy ? null : () => _generateSong(context, ref),
-                  icon: const Icon(Icons.library_music_outlined),
-                  label: const Text('Generate song'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: busy
-                      ? null
-                      : () => _generateVoiceover(context, ref),
-                  icon: const Icon(Icons.record_voice_over_outlined),
-                  label: const Text('Voice-over'),
-                ),
-              ),
-            ],
-          ),
-        ],
-        if (project.transcriptText?.trim().isNotEmpty == true) ...[
-          const SizedBox(height: 24),
-          Text('Transcript', style: theme.textTheme.titleMedium),
-          const SizedBox(height: 8),
-          SelectableText(
-            project.transcriptText!.trim(),
-            style: theme.textTheme.bodyMedium,
-          ),
-        ],
-        const SizedBox(height: 24),
-        const Divider(),
-        const SizedBox(height: 12),
-        _ScenesSection(
-          project: project,
-          busy: busy,
-          onRecommend: () => _recommendScenes(context, ref),
-          onBeatGrid: () => _buildLocalTimeline(context, ref),
-          onDirect: () => _directAllScenes(context, ref),
-        ),
-        const SizedBox(height: 24),
-        const Divider(),
-        const SizedBox(height: 12),
-        _ExportSection(project: project, busy: busy),
-        const SizedBox(height: 24),
-        const Divider(),
-        const SizedBox(height: 12),
-        _CreditsSection(project: project),
       ],
-    );
+      if (project.transcriptText?.trim().isNotEmpty == true) ...[
+        const SizedBox(height: 24),
+        Text('Transcript', style: theme.textTheme.titleMedium),
+        const SizedBox(height: 8),
+        SelectableText(
+          project.transcriptText!.trim(),
+          style: theme.textTheme.bodyMedium,
+        ),
+      ],
+    ];
   }
 
   Future<void> _recommendScenes(BuildContext context, WidgetRef ref) async {
@@ -208,14 +300,31 @@ class _Body extends ConsumerWidget {
     }
   }
 
-  Future<void> _editProject(BuildContext context, WidgetRef ref) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      constraints: const BoxConstraints(maxWidth: 640),
-      builder: (_) => _EditProjectSheet(project: project),
-    );
+  Future<void> _buildScenesFromScript(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final all = ref.read(charactersStreamProvider).valueOrNull ?? const [];
+    final cast = [
+      for (final c in all)
+        if (project.castCharacterIds.contains(c.id)) c,
+    ];
+    final result = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .buildScenesFromScript(project: project, cast: cast);
+    if (!context.mounted) return;
+    switch (result) {
+      case Ok<List<Scene>>(:final value):
+        ref.invalidate(projectProvider(project.id));
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text('${value.length} scenes built from the script.'),
+          ),
+        );
+      case Err<List<Scene>>(:final failure):
+        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
   }
 
   Future<void> _buildLocalTimeline(BuildContext context, WidgetRef ref) async {
@@ -427,16 +536,92 @@ Future<String?> _askDirectorInstruction(
 /// Scene timeline: the AI director's plan, surfaced live from Firestore with a
 /// per-scene review gate (approval + frame status build in the next slice).
 class _ScenesSection extends ConsumerWidget {
+  Future<void> _draftAll(
+    BuildContext context,
+    WidgetRef ref,
+    List<Scene> scenes,
+  ) async {
+    final redo = scenes.isNotEmpty && scenes.every((s) => s.hasDraftFrame);
+    final count = redo
+        ? scenes.length
+        : scenes.where((s) => !s.hasDraftFrame).length;
+    if (count == 0) return;
+    final ok = await confirmAction(
+      context,
+      title: redo ? 'Redraft all frames?' : 'Draft $count frame(s)?',
+      message:
+          'This generates $count draft starting frame(s), one after another, '
+          'using each character\'s images for consistency. Each frame uses '
+          'credits.',
+      confirmLabel: 'Generate',
+    );
+    if (!ok || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final chars = ref.read(charactersStreamProvider).valueOrNull ?? const [];
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .generateDraftFrames(
+          project: project,
+          scenes: scenes,
+          allCharacters: chars,
+          redo: redo,
+        );
+    switch (res) {
+      case Ok<BatchFrameOutcome>(:final value):
+        messenger.showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 8),
+            content: Text(
+              value.stoppedReason == null
+                  ? '${value.done} draft frame(s) ready.'
+                  : '${value.done} of ${value.total} draft frame(s) ready. '
+                        'Stopped: ${value.stoppedReason}',
+            ),
+          ),
+        );
+      case Err<BatchFrameOutcome>(:final failure):
+        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
+  }
+
+  Future<void> _approveAll(
+    BuildContext context,
+    WidgetRef ref,
+    List<Scene> scenes,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .approveAllFrames(scenes);
+    switch (res) {
+      case Ok<int>(:final value):
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              value == 0
+                  ? 'Nothing to approve — generate frames first, or all are '
+                        'already approved.'
+                  : 'Approved $value scene(s).',
+            ),
+          ),
+        );
+      case Err<int>(:final failure):
+        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
+  }
+
   const _ScenesSection({
     required this.project,
     required this.busy,
     required this.onRecommend,
     required this.onBeatGrid,
     required this.onDirect,
+    required this.onBuildFromScript,
   });
 
   final Project project;
   final bool busy;
+  final VoidCallback onBuildFromScript;
   final VoidCallback onRecommend;
   final VoidCallback onBeatGrid;
   final VoidCallback onDirect;
@@ -446,7 +631,9 @@ class _ScenesSection extends ConsumerWidget {
     final theme = Theme.of(context);
     final scenesAsync = ref.watch(scenesStreamProvider(project.id));
     final hasScenes = scenesAsync.valueOrNull?.isNotEmpty == true;
+    final story = isStoryFlow(project);
     final canPlan = !busy && project.audio != null;
+    final canBuildFromScript = !busy && isTcsText(project.scriptText ?? '');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -457,19 +644,76 @@ class _ScenesSection extends ConsumerWidget {
           spacing: 8,
           runSpacing: 8,
           children: [
-            Tooltip(
-              message: 'Instant beat-grid from the track — 0 credits, no AI',
-              child: OutlinedButton.icon(
-                onPressed: canPlan ? onBeatGrid : null,
-                icon: const Icon(Icons.grid_view_outlined),
-                label: Text(hasScenes ? 'Rebuild free grid' : 'Free timeline'),
+            if (story)
+              Tooltip(
+                message:
+                    'Free, no AI — one scene per script scene, with its '
+                    'characters, spoken lines, audio and camera',
+                child: FilledButton.icon(
+                  onPressed: canBuildFromScript ? onBuildFromScript : null,
+                  icon: const Icon(Icons.account_tree_outlined),
+                  label: Text(
+                    hasScenes
+                        ? 'Rebuild from script'
+                        : 'Build scenes from script',
+                  ),
+                ),
               ),
-            ),
-            FilledButton.icon(
-              onPressed: canPlan ? onRecommend : null,
-              icon: const Icon(Icons.auto_awesome_outlined),
-              label: Text(hasScenes ? 'Re-plan (AI)' : 'Recommend scenes'),
-            ),
+            if (!story)
+              Tooltip(
+                message: 'Instant beat-grid from the track — 0 credits, no AI',
+                child: OutlinedButton.icon(
+                  onPressed: canPlan ? onBeatGrid : null,
+                  icon: const Icon(Icons.grid_view_outlined),
+                  label: Text(
+                    hasScenes ? 'Rebuild free grid' : 'Free timeline',
+                  ),
+                ),
+              ),
+            if (!story)
+              FilledButton.icon(
+                onPressed: canPlan ? onRecommend : null,
+                icon: const Icon(Icons.auto_awesome_outlined),
+                label: Text(hasScenes ? 'Re-plan (AI)' : 'Recommend scenes'),
+              ),
+            if (hasScenes)
+              Tooltip(
+                message:
+                    'Generate a low-res draft starting frame for every scene '
+                    'that has none, in order',
+                child: FilledButton.tonalIcon(
+                  onPressed: busy
+                      ? null
+                      : () => _draftAll(
+                          context,
+                          ref,
+                          scenesAsync.valueOrNull ?? const [],
+                        ),
+                  icon: const Icon(Icons.image_outlined),
+                  label: Text(
+                    (scenesAsync.valueOrNull ?? const []).every(
+                          (s) => s.hasDraftFrame,
+                        )
+                        ? 'Redraft all frames'
+                        : 'Draft all frames',
+                  ),
+                ),
+              ),
+            if (hasScenes)
+              Tooltip(
+                message: 'Approve every scene that has a frame',
+                child: FilledButton.tonalIcon(
+                  onPressed: busy
+                      ? null
+                      : () => _approveAll(
+                          context,
+                          ref,
+                          scenesAsync.valueOrNull ?? const [],
+                        ),
+                  icon: const Icon(Icons.done_all_rounded),
+                  label: const Text('Approve all'),
+                ),
+              ),
             if (hasScenes)
               Tooltip(
                 message: 'Director Agent refines every scene + project memory',
@@ -481,7 +725,7 @@ class _ScenesSection extends ConsumerWidget {
               ),
           ],
         ),
-        if (project.audio == null)
+        if (!story && project.audio == null)
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Text(
@@ -504,7 +748,9 @@ class _ScenesSection extends ConsumerWidget {
           data: (scenes) {
             if (scenes.isEmpty) {
               return Text(
-                'No scenes yet — recommend a timeline to get started.',
+                story
+                    ? 'No scenes yet — build them from your script.'
+                    : 'No scenes yet — recommend a timeline to get started.',
                 style: theme.textTheme.bodyMedium,
               );
             }
@@ -544,6 +790,17 @@ class _SceneTile extends ConsumerWidget {
   final List<Character> allCharacters;
   final bool busy;
 
+  /// Save this scene's generated clip(s) — available as soon as a clip exists.
+  Future<void> _downloadClips(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await ref
+        .read(clipDownloaderProvider)
+        .save(readyClipFiles([scene], project.title));
+    if (result case Err<void>(:final failure)) {
+      messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
@@ -566,7 +823,7 @@ class _SceneTile extends ConsumerWidget {
                 CircleAvatar(
                   radius: 14,
                   child: Text(
-                    '${scene.index + 1}',
+                    '${scene.index}',
                     style: theme.textTheme.labelMedium,
                   ),
                 ),
@@ -577,6 +834,13 @@ class _SceneTile extends ConsumerWidget {
                     style: theme.textTheme.titleSmall,
                   ),
                 ),
+                if (scene.hasClip16x9 || scene.hasClip9x16)
+                  IconButton(
+                    tooltip: 'Download scene ${scene.index} clip',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.download_rounded, size: 20),
+                    onPressed: () => _downloadClips(context, ref),
+                  ),
                 if (scene.sceneApproved)
                   Icon(
                     Icons.check_circle,
@@ -603,6 +867,8 @@ class _SceneTile extends ConsumerWidget {
                   const _Chip(label: 'Draft'),
               ],
             ),
+            const SizedBox(height: 6),
+            _SceneLocationPicker(project: project, scene: scene),
             if (scene.visualPrompt.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(
@@ -657,7 +923,6 @@ class _SceneTile extends ConsumerWidget {
                   icon: const Icon(Icons.movie_filter_outlined, size: 18),
                   label: const Text('Direct'),
                 ),
-                const Spacer(),
                 _ApproveButton(
                   approved: scene.sceneApproved,
                   enabled: !busy && hasFrame,
@@ -678,10 +943,8 @@ class _SceneTile extends ConsumerWidget {
     );
   }
 
-  List<Character> _sceneCharacters() {
-    final ids = scene.characterIds.toSet();
-    return allCharacters.where((c) => ids.contains(c.id)).toList();
-  }
+  List<Character> _sceneCharacters() =>
+      sceneCastFor(scene, project, allCharacters);
 
   Future<void> _frame(
     BuildContext context,
@@ -1109,6 +1372,8 @@ class _ExportSection extends ConsumerStatefulWidget {
 
 class _ExportSectionState extends ConsumerState<_ExportSection> {
   bool _allowAnimatic = false;
+  bool _downloading = false;
+  bool _stitchFailed = false;
 
   @override
   Widget build(BuildContext context) {
@@ -1120,18 +1385,75 @@ class _ExportSectionState extends ConsumerState<_ExportSection> {
     final deliverables = project.deliverables;
 
     final hasScenes = scenes.isNotEmpty;
-    final hasAudio = project.audio != null;
+    // Story clips carry their own generated speech, so no master track is needed.
+    final hasAudio = project.audio != null || isStoryFlow(project);
     final canExport = !busy && hasScenes && hasAudio;
     final outputs = project.outputs;
+    final clips = readyClipFiles(scenes, project.title);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Export', style: theme.textTheme.titleMedium),
+        // Always available: the raw generated clips, independent of the render
+        // server, so work is never stuck behind a failed or unavailable export.
+        Text('Download clips', style: theme.textTheme.titleMedium),
         const SizedBox(height: 4),
         Text(
-          'Stitch the scene clips and the song into a finished video. '
-          'FFmpeg assembly runs on the render server.',
+          clips.isEmpty
+              ? 'No generated clips yet. Generate a scene’s video and it '
+                    'appears here to download.'
+              : 'Take the generated clips into any video editor — each scene '
+                    'is its own file, named in timeline order.',
+          style: theme.textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        if (clips.isNotEmpty) ...[
+          FilledButton.icon(
+            onPressed: _downloading ? null : () => _download(context, clips),
+            icon: const Icon(Icons.download_rounded, size: 18),
+            label: Text('Download all (${clips.length})'),
+          ),
+          const SizedBox(height: 4),
+          for (final c in clips)
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.movie_outlined),
+              title: Text(c.label),
+              subtitle: Text(c.filename),
+              trailing: IconButton(
+                tooltip: 'Download ${c.label}',
+                icon: const Icon(Icons.download_rounded),
+                onPressed: _downloading ? null : () => _download(context, [c]),
+              ),
+            ),
+        ],
+        const SizedBox(height: 24),
+        Text(
+          'Stitch final video (optional)',
+          style: theme.textTheme.titleMedium,
+        ),
+        const SizedBox(height: 4),
+        if (_stitchFailed)
+          Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.errorContainer,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              'The final video could not be stitched. Your clips are safe — '
+              'download them above and finish the edit in your video editor.',
+              style: TextStyle(color: theme.colorScheme.onErrorContainer),
+            ),
+          ),
+        Text(
+          isStoryFlow(project)
+              ? 'Stitch the scene clips — with their generated speech — into '
+                    'a finished video. FFmpeg assembly runs on the render server.'
+              : 'Stitch the scene clips and the song into a finished video. '
+                    'FFmpeg assembly runs on the render server.',
           style: theme.textTheme.bodySmall,
         ),
         if (!hasAudio || !hasScenes)
@@ -1213,12 +1535,25 @@ class _ExportSectionState extends ConsumerState<_ExportSection> {
     if (!context.mounted) return;
     switch (result) {
       case Ok<Project>():
+        setState(() => _stitchFailed = false);
         ref.invalidate(projectProvider(widget.project.id));
         messenger.showSnackBar(
           SnackBar(content: Text('$aspectRatio video ready.')),
         );
       case Err<Project>(:final failure):
+        setState(() => _stitchFailed = true);
         messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
+  }
+
+  Future<void> _download(BuildContext context, List<ClipFile> files) async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _downloading = true);
+    final result = await ref.read(clipDownloaderProvider).save(files);
+    if (!mounted) return;
+    setState(() => _downloading = false);
+    if (result case Err<void>(:final failure)) {
+      messenger.showSnackBar(SnackBar(content: Text(failure.message)));
     }
   }
 }
@@ -1548,8 +1883,10 @@ class _EditProjectSheet extends ConsumerStatefulWidget {
 class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
   late final TextEditingController _title;
   late final TextEditingController _concept;
-  late final TextEditingController _visualStyle;
-  late final TextEditingController _targetAge;
+  late String _visualStyle;
+  late String _targetAge;
+  late ProjectType _type;
+  late FrameTarget _frames;
   late final TextEditingController _budget;
   bool _saving = false;
   String? _error;
@@ -1560,8 +1897,10 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
     final p = widget.project;
     _title = TextEditingController(text: p.title);
     _concept = TextEditingController(text: p.concept);
-    _visualStyle = TextEditingController(text: p.visualStyle);
-    _targetAge = TextEditingController(text: p.targetAge);
+    _visualStyle = p.visualStyle;
+    _targetAge = p.targetAge;
+    _type = p.projectType ?? ProjectType.rhyme;
+    _frames = FrameTarget.fromDeliverables(p.deliverables);
     _budget = TextEditingController(
       text: p.creditBudget != null && p.creditBudget! > 0
           ? p.creditBudget!.toStringAsFixed(0)
@@ -1573,8 +1912,6 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
   void dispose() {
     _title.dispose();
     _concept.dispose();
-    _visualStyle.dispose();
-    _targetAge.dispose();
     _budget.dispose();
     super.dispose();
   }
@@ -1583,6 +1920,10 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
     final title = _title.text.trim();
     if (title.isEmpty) {
       setState(() => _error = 'Title is required.');
+      return;
+    }
+    if (countWords(_concept.text) > kConceptMaxWords) {
+      setState(() => _error = 'Concept is over $kConceptMaxWords words.');
       return;
     }
     final budgetText = _budget.text.trim();
@@ -1598,8 +1939,10 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
     final updated = widget.project.copyWith(
       title: title,
       concept: _concept.text.trim(),
-      visualStyle: _visualStyle.text.trim(),
-      targetAge: _targetAge.text.trim(),
+      visualStyle: _visualStyle,
+      targetAge: _targetAge,
+      projectType: _type,
+      deliverables: _frames.applyTo(widget.project.deliverables),
       creditBudget: budget ?? 0,
       updatedAt: DateTime.now(),
     );
@@ -1622,66 +1965,150 @@ class _EditProjectSheetState extends ConsumerState<_EditProjectSheet> {
   @override
   Widget build(BuildContext context) {
     final insets = MediaQuery.viewInsetsOf(context).bottom;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + insets),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('Edit project', style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _title,
-              textCapitalization: TextCapitalization.words,
-              decoration: const InputDecoration(labelText: 'Title'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _concept,
-              minLines: 2,
-              maxLines: 4,
-              decoration: const InputDecoration(labelText: 'Concept'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _visualStyle,
-              decoration: const InputDecoration(labelText: 'Visual style'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _targetAge,
-              decoration: const InputDecoration(labelText: 'Target age'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _budget,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Credit budget (optional)',
-                hintText: 'Cap total credits for this project — blank for none',
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 640),
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(20, 16, 20, 20 + insets),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _title,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(labelText: 'Title'),
               ),
-            ),
-            if (_error != null) ...[
               const SizedBox(height: 12),
-              Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ProjectTypeDropdown(
+                value: _type,
+                onChanged: (v) => setState(() => _type = v),
+              ),
+              const SizedBox(height: 12),
+              ConceptField(controller: _concept),
+              const SizedBox(height: 12),
+              OptionDropdown(
+                label: 'Visual style',
+                value: _visualStyle,
+                options: kVisualStyles,
+                onChanged: (v) => setState(() => _visualStyle = v),
+              ),
+              const SizedBox(height: 12),
+              OptionDropdown(
+                label: 'Target age',
+                value: _targetAge,
+                options: kTargetAges,
+                onChanged: (v) => setState(() => _targetAge = v),
+              ),
+              const SizedBox(height: 12),
+              FrameTargetDropdown(
+                value: _frames,
+                onChanged: (v) => setState(() => _frames = v),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _budget,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Credit budget (optional)',
+                  hintText:
+                      'Cap total credits for this project — blank for none',
+                ),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ],
+              const SizedBox(height: 20),
+              FilledButton(
+                onPressed: _saving ? null : _submit,
+                child: _saving
+                    ? const SizedBox(
+                        height: 18,
+                        width: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Save changes'),
               ),
             ],
-            const SizedBox(height: 20),
-            FilledButton(
-              onPressed: _saving ? null : _submit,
-              child: _saving
-                  ? const SizedBox(
-                      height: 18,
-                      width: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('Save changes'),
-            ),
-          ],
+          ),
         ),
+      ),
+    );
+  }
+}
+
+/// "Where is this scene set?" — picks a library location (this project's own
+/// places + Global ones) so frames and clips keep the place consistent. The
+/// choice is stored as the location's `@Tag` on the scene.
+class _SceneLocationPicker extends ConsumerWidget {
+  const _SceneLocationPicker({required this.project, required this.scene});
+
+  final Project project;
+  final Scene scene;
+
+  static const _none = '__none__';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final all = ref.watch(locationsStreamProvider).valueOrNull ?? const [];
+    final options = [
+      for (final l in all)
+        if (l.isGlobal || l.projectId == project.id) l,
+    ];
+    final tag = scene.locationTag;
+    final current = tag == null
+        ? null
+        : options.where((l) => Tag.key(l.tag) == Tag.key(tag)).firstOrNull;
+    // A tag that no longer resolves (location deleted) is flagged, not hidden.
+    final missing = tag != null && current == null && all.isNotEmpty;
+
+    return PopupMenuButton<String>(
+      tooltip: 'Set where scene ${scene.index} takes place',
+      onSelected: (value) async {
+        final messenger = ScaffoldMessenger.of(context);
+        final res = await ref
+            .read(projectStudioControllerProvider.notifier)
+            .setSceneLocation(scene, value == _none ? null : value);
+        if (res case Err<Scene>(:final failure)) {
+          messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+        }
+      },
+      itemBuilder: (_) => [
+        const PopupMenuItem(value: _none, child: Text('No location')),
+        if (options.isEmpty)
+          const PopupMenuItem(
+            enabled: false,
+            child: Text('Add places in Cast → Places'),
+          ),
+        for (final l in options)
+          PopupMenuItem(
+            value: l.tag,
+            child: Text(
+              '${l.name}  ${l.tag}${l.isGlobal ? '' : '  · this project'}',
+            ),
+          ),
+      ],
+      child: Chip(
+        avatar: Icon(
+          missing ? Icons.warning_amber_rounded : Icons.place_outlined,
+          size: 16,
+          color: missing ? theme.colorScheme.error : null,
+        ),
+        label: Text(
+          tag == null
+              ? 'Set location'
+              : missing
+              ? '$tag (missing)'
+              : current?.name ?? tag,
+          style: missing ? TextStyle(color: theme.colorScheme.error) : null,
+        ),
+        visualDensity: VisualDensity.compact,
       ),
     );
   }

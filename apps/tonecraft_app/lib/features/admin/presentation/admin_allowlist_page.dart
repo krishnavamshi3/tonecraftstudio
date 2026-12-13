@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../../design_system/app_shell.dart';
+import '../../../design_system/confirm_dialog.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
@@ -20,8 +22,10 @@ class AdminAllowlistPage extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
+        leading: const BackOrDashboardButton(),
         title: const Text('Access Management'),
         actions: [
+          const DashboardAction(),
           IconButton(
             tooltip: 'Refresh',
             onPressed: () => ref.invalidate(allowlistProvider),
@@ -193,6 +197,14 @@ class _AllowedUserCard extends ConsumerWidget {
     Result<Object?> result;
     switch (action) {
       case 'pause':
+        final pauseOk = await confirmAction(
+          context,
+          title: 'Pause access?',
+          message:
+              '${user.email} will be locked out of the studio until you resume access.',
+          confirmLabel: 'Pause',
+        );
+        if (!pauseOk) return;
         result = await controller.pause(user);
       case 'resume':
         result = await controller.resume(user);
@@ -216,29 +228,15 @@ class _AllowedUserCard extends ConsumerWidget {
     );
   }
 
-  Future<bool> _confirmRevoke(BuildContext context, String email) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Revoke access?'),
-        content: Text(
+  Future<bool> _confirmRevoke(BuildContext context, String email) {
+    return confirmAction(
+      context,
+      title: 'Revoke access?',
+      message:
           '$email will lose access to the studio. You can invite them again '
           'later. This cannot be undone directly.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            child: const Text('Revoke'),
-          ),
-        ],
-      ),
+      confirmLabel: 'Revoke',
     );
-    return ok ?? false;
   }
 
   static String _successMessage(String action, String email) {

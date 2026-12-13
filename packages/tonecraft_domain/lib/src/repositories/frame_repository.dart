@@ -1,6 +1,7 @@
 import 'package:tonecraft_core/tonecraft_core.dart';
 
 import '../entities/character.dart';
+import '../entities/project.dart';
 import '../entities/scene.dart';
 
 /// A starting keyframe produced by the `generate_frame` Function.
@@ -33,6 +34,7 @@ abstract interface class FrameGenerationRepository {
     Scene? previousScene,
     String worldBible = '',
     List<Character> characters = const [],
+    Map<String, CastRole> castRoles = const {},
     String? imageModel,
     String? imageSize,
     String? repromptInstruction,

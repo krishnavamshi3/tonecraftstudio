@@ -21,9 +21,14 @@ import {
 import {
   doc,
   getDoc,
+  getDocs,
+  query,
+  where,
+  collection,
   setDoc,
   updateDoc,
   deleteDoc,
+  deleteField,
   serverTimestamp,
 } from 'firebase/firestore';
 
@@ -40,13 +45,38 @@ const validCharacter = (uid, id) => ({
   id,
   ownerId: uid,
   name: 'Luna',
-  role: 'Lead Singer',
   source: 'uploaded',
   styleDna: 'teal cloak, starry owl girl',
   lipSyncStyle: 'full_singing',
   accentColor: '#14b8a6',
   referenceImages: [],
   usedInProjects: 0,
+  createdAt: serverTimestamp(),
+  updatedAt: serverTimestamp(),
+});
+
+const validProject = (uid, id) => ({
+  id,
+  ownerId: uid,
+  title: 'Twinkle',
+  concept: 'bedtime',
+  visualStyle: 'storybook',
+  targetAge: '2-5',
+  castCharacterIds: [],
+  audio: null,
+  deliverables: {
+    generate16x9: true,
+    generate9x16: true,
+    shortsMode: 'reframe_highlights',
+    resolution: '720p',
+    upscaleTo1080pWithFfmpeg: true,
+    burnSubtitles: true,
+    enableChorusReuse: true,
+  },
+  approvedForGeneration: false,
+  approvedAt: null,
+  outputs: {},
+  sceneCount: 0,
   createdAt: serverTimestamp(),
   updatedAt: serverTimestamp(),
 });
@@ -143,6 +173,59 @@ test('7: create with invalid role enum is denied', async () => {
   const db = verified('creatorUid', 'creator@example.com').firestore();
   const data = { ...validCharacter('creatorUid', 'char_5'), role: 'Supervillain' };
   await assertFails(setDoc(doc(db, 'characters', 'char_5'), data));
+});
+
+// 7b. A character carries no role: a valid doc has none, and a legacy doc that
+// still has one can drop it on update.
+test('7b: character without role is valid; legacy role can be removed', async () => {
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  await assertSucceeds(setDoc(doc(db, 'characters', 'char_nr'), validCharacter('creatorUid', 'char_nr')));
+  await seed((adb) =>
+    setDoc(doc(adb, 'characters', 'char_legacy'), { ...validCharacter('creatorUid', 'char_legacy'), role: 'Lead Singer' }),
+  );
+  await assertSucceeds(
+    updateDoc(doc(db, 'characters', 'char_legacy'), { role: deleteField(), updatedAt: serverTimestamp() }),
+  );
+});
+
+// 7c. Image gallery: main + angles, views parallel to URLs, max 5.
+test('7c: character image gallery (main + back) validates views', async () => {
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  const ok = {
+    ...validCharacter('creatorUid', 'char_g1'),
+    referenceImages: ['https://img/main.png', 'https://img/back.png'],
+    referenceImageViews: ['main', 'back'],
+  };
+  await assertSucceeds(setDoc(doc(db, 'characters', 'char_g1'), ok));
+  await assertFails(
+    setDoc(doc(db, 'characters', 'char_g2'), { ...ok, id: 'char_g2', referenceImageViews: ['main'] }),
+  );
+  await assertFails(
+    setDoc(doc(db, 'characters', 'char_g3'), { ...ok, id: 'char_g3', referenceImageViews: ['main', 'top'] }),
+  );
+  await assertFails(
+    setDoc(doc(db, 'characters', 'char_g4'), {
+      ...ok,
+      id: 'char_g4',
+      referenceImages: ['a', 'b', 'c', 'd', 'e', 'f'],
+      referenceImageViews: ['main', 'back', 'left', 'right', 'front', 'front'],
+    }),
+  );
+});
+
+// 7d. Per-project cast roles live on the project, enum-validated.
+test('7d: project castRoles accepts valid roles, rejects invalid ones', async () => {
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  const base = validProject('creatorUid', 'proj_r1');
+  await assertSucceeds(
+    setDoc(doc(db, 'projects', 'proj_r1'), { ...base, castCharacterIds: ['char_a'], castRoles: { char_a: 'Lead Singer' } }),
+  );
+  await assertFails(
+    setDoc(doc(db, 'projects', 'proj_r2'), {
+      ...validProject('creatorUid', 'proj_r2'),
+      castRoles: { char_a: 'Supervillain' },
+    }),
+  );
 });
 
 // 8. Server timestamp enforcement: client-set createdAt (not request.time) is rejected.
@@ -270,4 +353,207 @@ test('15: rate-limit counters are fully server-internal (no client read/write)',
   await assertFails(setDoc(doc(db, 'rateLimits', 'bucket_2'), { count: 0 }));
   await assertFails(updateDoc(doc(db, 'rateLimits', 'bucket_1'), { count: 0 }));
   await assertFails(deleteDoc(doc(db, 'rateLimits', 'bucket_1')));
+});
+
+// Story flow: scenes may use lipSyncIntensity 'speaking' (spoken dialogue);
+// unknown values are still rejected.
+const validScene = (uid, projectId, id, lip) => ({
+  id,
+  projectId,
+  ownerId: uid,
+  index: 1,
+  title: 'Moonrise',
+  startSec: 0,
+  endSec: 10,
+  durationSec: 10,
+  lyrics: 'Luna: "Good night, moon!"',
+  sectionType: 'Intro',
+  characterIds: ['char_1'],
+  singingCharacterId: 'char_1',
+  lipSyncIntensity: lip,
+  visualPrompt: 'A meadow at dusk.',
+  cameraMotion: 'slow push-in',
+  isRecommendedShort: false,
+  shortReason: '',
+  includeInShort: false,
+  reuseSourceSceneId: null,
+  clip16x9Url: null,
+  clip9x16Url: null,
+  status16x9: 'pending',
+  status9x16: 'pending',
+  createdAt: serverTimestamp(),
+  updatedAt: serverTimestamp(),
+});
+
+test('scene with lipSyncIntensity "speaking" is accepted; unknown value is denied', async () => {
+  await seed((db) =>
+    setDoc(doc(db, 'projects', 'proj_story1'), {
+      ...validProject('creatorUid', 'proj_story1'),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }),
+  );
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  const ok = validScene('creatorUid', 'proj_story1', 'scene_1', 'speaking');
+  await assertSucceeds(setDoc(doc(db, 'projects', 'proj_story1', 'scenes', 'scene_1'), ok));
+  const bad = validScene('creatorUid', 'proj_story1', 'scene_2', 'shouting');
+  await assertFails(setDoc(doc(db, 'projects', 'proj_story1', 'scenes', 'scene_2'), bad));
+});
+
+test('project accepts a valid projectType and rejects an unknown one', async () => {
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  const ok = { ...validProject('creatorUid', 'proj_t1'), projectType: 'short_story' };
+  await assertSucceeds(setDoc(doc(db, 'projects', 'proj_t1'), ok));
+  const bad = { ...validProject('creatorUid', 'proj_t2'), projectType: 'epic_saga' };
+  await assertFails(setDoc(doc(db, 'projects', 'proj_t2'), bad));
+});
+
+// Cast: adding vault characters to a project (castCharacterIds + castRoles) is
+// a normal owner update and must pass — mirrors the app's ProjectDto.toUpdateMap.
+test('owner can add characters + roles to a created project (app update shape)', async () => {
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  const created = {
+    ...validProject('creatorUid', 'proj_cast1'),
+    projectType: 'short_story',
+    productionFlow: 'story_voiceover',
+    deliverables: {
+      generate16x9: true,
+      generate9x16: true,
+      shortsMode: 'reframe_highlights',
+      resolution: '1080p',
+      upscaleTo1080pWithFfmpeg: true,
+      burnSubtitles: true,
+      enableChorusReuse: true,
+      imageModel: 'gemini-3.1-flash-lite-image',
+      imageSize: '1K',
+      videoModel: 'gemini-omni-1.2-flash',
+    },
+  };
+  await assertSucceeds(setDoc(doc(db, 'projects', 'proj_cast1'), created));
+  await assertSucceeds(
+    updateDoc(doc(db, 'projects', 'proj_cast1'), {
+      title: created.title,
+      concept: created.concept,
+      visualStyle: created.visualStyle,
+      targetAge: created.targetAge,
+      castCharacterIds: ['char_a1', 'char_b2'],
+      castRoles: { char_a1: 'Lead Character' },
+      audio: null,
+      deliverables: created.deliverables,
+      approvedForGeneration: false,
+      approvedAt: null,
+      outputs: {},
+      sceneCount: 0,
+      projectType: 'short_story',
+      productionFlow: 'story_voiceover',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+});
+
+// Project-only characters: created with a projectId, promoted to the Global
+// Vault by clearing it. Both are plain owner writes and must pass.
+test('owner can create a project-only character and promote it to global', async () => {
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  await assertSucceeds(
+    setDoc(doc(db, 'characters', 'char_proj1'), {
+      ...validCharacter('creatorUid', 'char_proj1'),
+      projectId: 'proj_cast1',
+    }),
+  );
+  await assertSucceeds(
+    updateDoc(doc(db, 'characters', 'char_proj1'), {
+      projectId: null,
+      role: deleteField(),
+      name: 'Luna',
+      styleDna: 'teal cloak, starry owl girl',
+      lipSyncStyle: 'full_singing',
+      accentColor: '#14b8a6',
+      referenceImages: [],
+      referenceImageViews: [],
+      usedInProjects: 0,
+      updatedAt: serverTimestamp(),
+    }),
+  );
+});
+
+// Scenes timeline: the client must query `scenes` constrained to its own
+// ownerId (rules check resource.data.ownerId). An unconstrained list is denied
+// even for the owner — that was the "You do not have access to these scenes" bug.
+test('scenes list requires an ownerId-constrained query; others are denied', async () => {
+  await seed(async (db) => {
+    await setDoc(doc(db, 'projects', 'proj_list1'), {
+      ...validProject('creatorUid', 'proj_list1'),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    await setDoc(doc(db, 'projects', 'proj_list1', 'scenes', 'scene_1'), {
+      ...validScene('creatorUid', 'proj_list1', 'scene_1', 'speaking'),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  });
+  const owner = verified('creatorUid', 'creator@example.com').firestore();
+  const scenes = (db) => collection(db, 'projects', 'proj_list1', 'scenes');
+  await assertSucceeds(getDocs(query(scenes(owner), where('ownerId', '==', 'creatorUid'))));
+  await assertFails(getDocs(scenes(owner)));
+  const other = verified('intruderUid', 'intruder@example.com').firestore();
+  await assertFails(getDocs(query(scenes(other), where('ownerId', '==', 'intruderUid'))));
+  await assertFails(getDocs(query(scenes(other), where('ownerId', '==', 'creatorUid'))));
+});
+
+// --- Tags + locations -------------------------------------------------------
+const validLocation = (uid, id) => ({
+  id,
+  ownerId: uid,
+  name: 'Living Room',
+  tag: '@LivingRoom',
+  description: 'cozy, sunlit',
+  referenceImages: [],
+  createdAt: serverTimestamp(),
+  updatedAt: serverTimestamp(),
+});
+
+test('character tag must look like @Name; legacy docs without a tag still work', async () => {
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  await assertSucceeds(setDoc(doc(db, 'characters', 'char_t1'), { ...validCharacter('creatorUid', 'char_t1'), tag: '@Mimi' }));
+  await assertFails(setDoc(doc(db, 'characters', 'char_t2'), { ...validCharacter('creatorUid', 'char_t2'), tag: 'Mimi' }));
+  await assertFails(setDoc(doc(db, 'characters', 'char_t3'), { ...validCharacter('creatorUid', 'char_t3'), tag: '@bad tag' }));
+  await assertSucceeds(setDoc(doc(db, 'characters', 'char_t4'), validCharacter('creatorUid', 'char_t4')));
+});
+
+test('owner can create a global + project location; others cannot read or write it', async () => {
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  await assertSucceeds(setDoc(doc(db, 'locations', 'loc_1'), validLocation('creatorUid', 'loc_1')));
+  await assertSucceeds(setDoc(doc(db, 'locations', 'loc_2'), { ...validLocation('creatorUid', 'loc_2'), projectId: 'proj_1', tag: '@Lawn' }));
+  await assertFails(setDoc(doc(db, 'locations', 'loc_3'), { ...validLocation('creatorUid', 'loc_3'), tag: 'Lawn' }));
+  await assertFails(setDoc(doc(db, 'locations', 'loc_4'), validLocation('someoneElse', 'loc_4')));
+  await seed((sdb) => setDoc(doc(sdb, 'locations', 'loc_seed'), validLocation('someoneElse', 'loc_seed')));
+  await assertFails(getDoc(doc(db, 'locations', 'loc_seed')));
+});
+
+test('location can be promoted to global but ownerId is immutable', async () => {
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  await assertSucceeds(setDoc(doc(db, 'locations', 'loc_p'), { ...validLocation('creatorUid', 'loc_p'), projectId: 'proj_1' }));
+  await assertSucceeds(updateDoc(doc(db, 'locations', 'loc_p'), { projectId: null, updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(db, 'locations', 'loc_p'), { ownerId: 'other', updatedAt: serverTimestamp() }));
+});
+
+test('scene locationTag: valid @tag and null accepted; malformed denied; settable on update', async () => {
+  await seed((db) =>
+    setDoc(doc(db, 'projects', 'proj_loc1'), {
+      ...validProject('creatorUid', 'proj_loc1'),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }),
+  );
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  const scene = (id, extra) => ({ ...validScene('creatorUid', 'proj_loc1', id, 'speaking'), ...extra });
+  const ref = (id) => doc(db, 'projects', 'proj_loc1', 'scenes', id);
+  await assertSucceeds(setDoc(ref('s_ok'), scene('s_ok', { locationTag: '@LivingRoom' })));
+  await assertSucceeds(setDoc(ref('s_null'), scene('s_null', { locationTag: null })));
+  await assertSucceeds(setDoc(ref('s_none'), scene('s_none', {})));
+  await assertFails(setDoc(ref('s_bad'), scene('s_bad', { locationTag: 'LivingRoom' })));
+  await assertFails(setDoc(ref('s_bad2'), scene('s_bad2', { locationTag: 42 })));
+  await assertSucceeds(updateDoc(ref('s_none'), { locationTag: '@Lawn', updatedAt: serverTimestamp() }));
 });

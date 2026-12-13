@@ -31,6 +31,7 @@ from ...domain.entities.scene import (
     SectionType,
 )
 from ...domain.failures import ProviderFailure, ValidationFailure
+from ...domain.locations import LocationRef, locations_block
 from ...domain.ports import (
     LedgerPort,
     SceneRedirectorPort,
@@ -56,6 +57,7 @@ class DirectScenesRequest:
     target_scene_id: str | None = None
     custom_instruction: str = ""
     cast: tuple[CastMember, ...] = ()
+    locations: tuple[LocationRef, ...] = ()
     existing_memory: ProjectMemory | None = None
     title: str = "Nursery Rhyme Project"
     visual_style: str = _DEFAULT_STYLE
@@ -135,7 +137,14 @@ def merge_scenes(
 
         next_section = _coerce_section(patch.section_type, sc.section_type)
         next_lip = _coerce_lip(patch.lip_sync_intensity, sc.lip_sync_intensity)
-        if vocal_mode == "offscreen_singer" and next_lip != LipSyncIntensity.REACTION_ONLY:
+        if sc.lip_sync_intensity is LipSyncIntensity.SPEAKING:
+            # Story dialogue scenes stay on-camera speech; the director may
+            # refine visuals/cast but never turns them into singing.
+            next_lip = LipSyncIntensity.SPEAKING
+        elif (
+            vocal_mode == "offscreen_singer"
+            and next_lip != LipSyncIntensity.REACTION_ONLY
+        ):
             next_lip = LipSyncIntensity.ACTION_RESPONSE
 
         next_singer: str | None = None
@@ -226,7 +235,7 @@ def _cast_manifest(active_cast: list[CastMember]) -> str:
     if not active_cast:
         return "(No cast characters selected — describe child-friendly storybook characters clearly)"
     return "\n".join(
-        f'- id: "{c.id}", name: "{c.name}", role: "{c.role}", visualDna: "{c.style_dna[:180]}"'
+        f'- id: "{c.id}", tag: "{c.handle}", name: "{c.name}", role: "{c.role}", visualDna: "{c.style_dna[:180]}"'
         for c in active_cast
     )
 
@@ -282,8 +291,10 @@ PROJECT BRIEF:
 - Global Vocal Mode: {request.vocal_mode} (if offscreen_singer, set singingCharacterId="" and lipSyncIntensity="action_response" unless instrumental "reaction_only")
 - Story Concept: {request.concept or "Joyful nursery rhyme"}
 
-CAST ROSTER (ONLY use these characterIds):
+CAST ROSTER (ONLY use these characterIds; characters may be written as @Tag):
 {_cast_manifest(list(request.cast))}
+
+{locations_block(request.locations)}
 
 CURRENT PROJECT MEMORY FILE (v{memory.version}):
 - World Bible: {memory.world_bible or "(none yet)"}
@@ -299,7 +310,7 @@ TIMELINE SCENES (with user's optional ideationNotes):
 
 DIRECTION RULES:
 1. Respect each scene's userIdeation, lyrics, and character assignments whenever the user supplied them.
-2. Decide who appears (characterIds from Cast Roster), who sings on-screen (singingCharacterId or "" if off-screen singer / instrumental), and lipSyncIntensity ("action_response", "full_singing", "gentle_hum", "reaction_only").
+2. Decide who appears (characterIds from Cast Roster), who sings on-screen (singingCharacterId or "" if off-screen singer / instrumental), and lipSyncIntensity ("action_response", "full_singing", "gentle_hum", "reaction_only"; keep "speaking" unchanged for spoken-dialogue story scenes).
 3. CONTINUOUS SCENE EXTENSION: Scene 1 MUST have extendPreviousScene=false. Keep an existing true; you may suggest true when a scene naturally continues the same setting from the previous scene and is <= 10s.
 4. Write a vivid, production-ready "visualPrompt" (45-95 words) for BOTH the starting keyframe image AND the video clip: foreground characters, poses, expressions, props, lighting, environment, and continuity with the World Bible.
 5. Update the compact Project Memory File fields (worldBible, characterContinuity, storyArcSummary, sceneContinuityLog) concisely so future single-scene edits stay cheap and visually locked."""

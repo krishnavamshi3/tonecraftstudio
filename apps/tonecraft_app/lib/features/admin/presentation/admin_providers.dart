@@ -80,15 +80,22 @@ class AdminAllowlistController extends AutoDisposeAsyncNotifier<void> {
   }
 
   Future<Result<T>> _run<T>(Future<Result<T>> Function() action) async {
-    state = const AsyncLoading();
-    final result = await action();
-    state = result.fold(
-      (f) => AsyncError(f, StackTrace.current),
-      (_) => const AsyncData(null),
-    );
-    // Any successful mutation invalidates the cached list.
-    if (result.isOk) ref.invalidate(allowlistProvider);
-    return result;
+    // Auto-dispose notifiers are only `read` by sheets/buttons, so nothing
+    // listens during the await; hold the provider alive until state is written.
+    final link = ref.keepAlive();
+    try {
+      state = const AsyncLoading();
+      final result = await action();
+      state = result.fold(
+        (f) => AsyncError(f, StackTrace.current),
+        (_) => const AsyncData(null),
+      );
+      // Any successful mutation invalidates the cached list.
+      if (result.isOk) ref.invalidate(allowlistProvider);
+      return result;
+    } finally {
+      link.close();
+    }
   }
 
   static bool _looksLikeEmail(String value) {

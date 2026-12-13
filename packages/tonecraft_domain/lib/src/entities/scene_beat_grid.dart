@@ -1,4 +1,5 @@
 import 'character.dart';
+import 'project.dart';
 import 'scene.dart';
 
 /// Builds a free, instant scene timeline from the audio duration alone — a
@@ -16,6 +17,7 @@ List<Scene> buildLocalBeatGrid({
   required num durationSec,
   String concept = '',
   List<Character> cast = const [],
+  Map<String, CastRole> castRoles = const {},
   String vocalMode = 'mixed',
 }) {
   final safeDuration = durationSec.round() < 6 ? 6 : durationSec.round();
@@ -34,7 +36,7 @@ List<Scene> buildLocalBeatGrid({
 
   Character? leadSinger;
   for (final c in cast) {
-    if (c.role == CharacterRole.leadSinger) {
+    if (castRoles[c.id] == CastRole.leadSinger) {
       leadSinger = c;
       break;
     }

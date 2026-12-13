@@ -1,0 +1,7 @@
+# Builds the render image with the REPO ROOT as context (it copies functions/tonecraft).
+# Used by deploy_dev.sh:  gcloud builds submit --config infra/cloudrun/cloudbuild.yaml \
+#   --substitutions _IMAGE=<artifact-registry-path>  .
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ['build', '-f', 'infra/cloudrun/Dockerfile', '-t', '${_IMAGE}', '.']
+images: ['${_IMAGE}']

@@ -6,11 +6,15 @@ class ScriptCastMember {
     required this.name,
     required this.role,
     this.styleDna = '',
+    this.tag = '',
   });
 
   final String name;
   final String role;
   final String styleDna;
+
+  /// '@Mimi' handle the script should use for this character.
+  final String tag;
 }
 
 /// A script/lyrics draft returned by the server-side generator.
@@ -40,6 +44,9 @@ abstract interface class ScriptGenerationRepository {
     String vocalMode = 'mixed',
     String? agentModel,
     String? userNotes,
+
+    /// Existing script to revise (story re-ideation); [userNotes] are the changes.
+    String? currentScript,
     String? projectId,
     List<ScriptCastMember> cast = const [],
   });

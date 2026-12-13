@@ -17,6 +17,7 @@ from ..domain.entities.scene import (
     SectionType,
 )
 from ..domain.result import Err
+from .parsing import locations_from
 from .responses import error_response
 
 
@@ -54,6 +55,7 @@ def handle_direct_scenes(
         target_scene_id=_opt_str(body.get("targetSceneId")),
         custom_instruction=str(body.get("customInstruction") or ""),
         cast=tuple(active_cast),
+        locations=locations_from(body.get("locations")),
         existing_memory=_to_memory(project.get("agentMemory")),
         title=str(project.get("title") or "Nursery Rhyme Project"),
         visual_style=str(project.get("visualStyle") or "3D Stop-Motion Felt Storybook"),
@@ -103,6 +105,7 @@ def _to_cast(c: dict[str, Any]) -> CastMember:
         name=str(c.get("name") or ""),
         role=str(c.get("role") or ""),
         style_dna=str(c.get("styleDna") or ""),
+        tag=str(c.get("tag") or ""),
     )
 
 

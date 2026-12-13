@@ -1,10 +1,16 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
-import '../../auth/presentation/auth_providers.dart';
+import '../../../design_system/app_shell.dart';
+import '../../../design_system/confirm_dialog.dart';
+import 'character_editor_page.dart';
 import 'character_providers.dart';
+import 'move_to_global_page.dart';
 
 /// The Character Vault: reusable cast with consistent style DNA. Phase 1 covers
 /// list / create-from-description / delete; AI generation + editing build on this.
@@ -18,20 +24,20 @@ class CharacterVaultPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final charactersAsync = ref.watch(charactersStreamProvider);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Character Vault'),
-        actions: [
-          IconButton(
-            tooltip: 'Sign out',
-            onPressed: () =>
-                ref.read(signInControllerProvider.notifier).signOut(),
-            icon: const Icon(Icons.logout),
-          ),
-        ],
-      ),
+    return AppShell(
+      title: 'Global Characters',
+      currentPath: routePath,
+      actions: [
+        TextButton.icon(
+          onPressed: () => context.push(MoveToGlobalPage.routePath),
+          icon: const Icon(Icons.drive_file_move_outline),
+          label: const Text('Move from project'),
+        ),
+      ],
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openCreateSheet(context, ref),
+        onPressed: () => context.push(
+          CharacterEditorPage.pathFor(CharacterEditorPage.newId),
+        ),
         icon: const Icon(Icons.add),
         label: const Text('New character'),
       ),
@@ -40,7 +46,9 @@ class CharacterVaultPage extends ConsumerWidget {
         error: (e, _) => Center(
           child: Text(e is Failure ? e.message : 'Could not load characters.'),
         ),
-        data: (characters) {
+        data: (all) {
+          // Project-specific characters live in their project's cast, not here.
+          final characters = all.where((c) => c.isGlobal).toList();
           if (characters.isEmpty) return const _EmptyVault();
           // Flow columns by available width (phone 1 col → wide web 4+) so each
           // character card keeps a comfortable size.
@@ -60,17 +68,6 @@ class CharacterVaultPage extends ConsumerWidget {
       ),
     );
   }
-
-  Future<void> _openCreateSheet(BuildContext context, WidgetRef ref) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      // Center + cap the sheet on tablet/web instead of a full-width strip.
-      constraints: const BoxConstraints(maxWidth: 640),
-      builder: (_) => const _CreateCharacterSheet(),
-    );
-  }
 }
 
 class _CharacterCard extends ConsumerWidget {
@@ -80,7 +77,7 @@ class _CharacterCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final hasImage = character.referenceImages.isNotEmpty;
+    final mainUrl = character.mainImage?.url;
     final color = _parseColor(character.accentColor);
     return Card(
       child: Padding(
@@ -91,8 +88,9 @@ class _CharacterCard extends ConsumerWidget {
               radius: 28,
               backgroundColor: color.withValues(alpha: 0.18),
               foregroundColor: color,
-              child: hasImage
-                  ? const Icon(Icons.image)
+              backgroundImage: mainUrl == null ? null : NetworkImage(mainUrl),
+              child: mainUrl != null
+                  ? null
                   : Text(
                       character.name.isNotEmpty
                           ? character.name.characters.first.toUpperCase()
@@ -112,7 +110,9 @@ class _CharacterCard extends ConsumerWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                   Text(
-                    '${character.role.wire}${character.isGlobal ? ' · Global' : ''}',
+                    '${character.images.length} '
+                    '${character.images.length == 1 ? 'image' : 'images'}'
+                    '${character.isGlobal ? ' · Global' : ''}',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
@@ -120,7 +120,8 @@ class _CharacterCard extends ConsumerWidget {
             ),
             IconButton(
               tooltip: 'Edit',
-              onPressed: () => _openEditSheet(context),
+              onPressed: () =>
+                  context.push(CharacterEditorPage.pathFor(character.id)),
               icon: const Icon(Icons.edit_outlined),
             ),
             IconButton(
@@ -134,35 +135,16 @@ class _CharacterCard extends ConsumerWidget {
     );
   }
 
-  Future<void> _openEditSheet(BuildContext context) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      constraints: const BoxConstraints(maxWidth: 640),
-      builder: (_) => _EditCharacterSheet(character: character),
-    );
-  }
-
   Future<void> _confirmDelete(BuildContext context, WidgetRef ref) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete character?'),
-        content: Text('Remove "${character.name}" from your vault?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+    final ok = await confirmAction(
+      context,
+      title: 'Delete character?',
+      message:
+          'Remove "${character.name}" and all its images from your vault? '
+          'This cannot be undone.',
+      confirmLabel: 'Delete',
     );
-    if (ok == true) {
+    if (ok) {
       await ref
           .read(characterVaultControllerProvider.notifier)
           .delete(character.id);
@@ -199,18 +181,23 @@ class _EmptyVault extends StatelessWidget {
   }
 }
 
-class _CreateCharacterSheet extends ConsumerStatefulWidget {
-  const _CreateCharacterSheet();
+/// Create-character sheet. With a [projectId] the character belongs to that
+/// project only (it can be promoted to the Global Vault later); without one it
+/// is created straight into the Global Vault.
+class CreateCharacterSheet extends ConsumerStatefulWidget {
+  const CreateCharacterSheet({super.key, this.projectId});
+
+  final String? projectId;
 
   @override
-  ConsumerState<_CreateCharacterSheet> createState() =>
+  ConsumerState<CreateCharacterSheet> createState() =>
       _CreateCharacterSheetState();
 }
 
-class _CreateCharacterSheetState extends ConsumerState<_CreateCharacterSheet> {
+class _CreateCharacterSheetState extends ConsumerState<CreateCharacterSheet> {
   final _name = TextEditingController();
   final _description = TextEditingController();
-  CharacterRole _role = CharacterRole.actionPerformer;
+  Uint8List? _mainBytes;
   bool _submitting = false;
 
   @override
@@ -229,7 +216,12 @@ class _CreateCharacterSheetState extends ConsumerState<_CreateCharacterSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('New character', style: Theme.of(context).textTheme.titleLarge),
+          Text(
+            widget.projectId == null
+                ? 'New global character'
+                : 'New project character',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
           const SizedBox(height: 16),
           TextField(
             controller: _name,
@@ -240,17 +232,20 @@ class _CreateCharacterSheetState extends ConsumerState<_CreateCharacterSheet> {
             textInputAction: TextInputAction.next,
           ),
           const SizedBox(height: 12),
-          DropdownButtonFormField<CharacterRole>(
-            initialValue: _role,
-            decoration: const InputDecoration(
-              labelText: 'Role',
-              border: OutlineInputBorder(),
-            ),
-            items: [
-              for (final r in CharacterRole.values)
-                DropdownMenuItem(value: r, child: Text(r.wire)),
-            ],
-            onChanged: (r) => setState(() => _role = r ?? _role),
+          _MainImagePicker(
+            bytes: _mainBytes,
+            onPick: () async {
+              final p = await pickCharacterImage(
+                context,
+                CharacterImageView.main,
+              );
+              if (p != null) {
+                setState(() {
+                  _mainBytes = p.bytes;
+                });
+              }
+            },
+            onClear: () => setState(() => _mainBytes = null),
           ),
           const SizedBox(height: 12),
           TextField(
@@ -272,7 +267,11 @@ class _CreateCharacterSheetState extends ConsumerState<_CreateCharacterSheet> {
                     width: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Text('Add to vault'),
+                : Text(
+                    widget.projectId == null
+                        ? 'Add to vault'
+                        : 'Add to this project',
+                  ),
           ),
         ],
       ),
@@ -291,19 +290,24 @@ class _CreateCharacterSheetState extends ConsumerState<_CreateCharacterSheet> {
     setState(() => _submitting = true);
     final result = await ref
         .read(characterVaultControllerProvider.notifier)
-        .createFromDescription(name: name, description: desc, role: _role);
+        .createFromDescription(
+          name: name,
+          description: desc,
+          projectId: widget.projectId,
+          mainImageBytes: _mainBytes,
+        );
     if (!mounted) return;
     setState(() => _submitting = false);
     result.fold(
       (f) => ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(f.message))),
-      (_) => Navigator.of(context).pop(),
+      (c) => Navigator.of(context).pop(c),
     );
   }
 }
 
-/// Edit an existing character's name, role and style DNA. Persists via the
+/// Edit an existing character's name, style DNA and image gallery. Persists via the
 /// controller's `updateDetails` (ownership enforced by firestore.rules).
 class _EditCharacterSheet extends ConsumerStatefulWidget {
   const _EditCharacterSheet({required this.character});
@@ -318,7 +322,6 @@ class _EditCharacterSheet extends ConsumerStatefulWidget {
 class _EditCharacterSheetState extends ConsumerState<_EditCharacterSheet> {
   late final TextEditingController _name;
   late final TextEditingController _description;
-  late CharacterRole _role;
   bool _submitting = false;
 
   @override
@@ -326,7 +329,6 @@ class _EditCharacterSheetState extends ConsumerState<_EditCharacterSheet> {
     super.initState();
     _name = TextEditingController(text: widget.character.name);
     _description = TextEditingController(text: widget.character.styleDna);
-    _role = widget.character.role;
   }
 
   @override
@@ -360,19 +362,6 @@ class _EditCharacterSheetState extends ConsumerState<_EditCharacterSheet> {
               textInputAction: TextInputAction.next,
             ),
             const SizedBox(height: 12),
-            DropdownButtonFormField<CharacterRole>(
-              initialValue: _role,
-              decoration: const InputDecoration(
-                labelText: 'Role',
-                border: OutlineInputBorder(),
-              ),
-              items: [
-                for (final r in CharacterRole.values)
-                  DropdownMenuItem(value: r, child: Text(r.wire)),
-              ],
-              onChanged: (r) => setState(() => _role = r ?? _role),
-            ),
-            const SizedBox(height: 12),
             TextField(
               controller: _description,
               minLines: 2,
@@ -381,6 +370,11 @@ class _EditCharacterSheetState extends ConsumerState<_EditCharacterSheet> {
                 labelText: 'Style DNA / description',
                 border: OutlineInputBorder(),
               ),
+            ),
+            const SizedBox(height: 16),
+            _ImageGallery(
+              characterId: widget.character.id,
+              fallback: widget.character,
             ),
             const SizedBox(height: 16),
             FilledButton(
@@ -406,7 +400,6 @@ class _EditCharacterSheetState extends ConsumerState<_EditCharacterSheet> {
         .updateDetails(
           character: widget.character,
           name: _name.text,
-          role: _role,
           styleDna: _description.text,
         );
     if (!mounted) return;
@@ -416,6 +409,328 @@ class _EditCharacterSheetState extends ConsumerState<_EditCharacterSheet> {
         context,
       ).showSnackBar(SnackBar(content: Text(f.message))),
       (_) => Navigator.of(context).pop(),
+    );
+  }
+}
+
+/// Result of picking an image from disk.
+class PickedImage {
+  const PickedImage(this.bytes);
+  final Uint8List bytes;
+}
+
+/// Short rules line shown next to every image picker.
+const _imageRulesHint =
+    '${CharacterImagePolicy.formatsLabel} · short side ≥ '
+    '${CharacterImagePolicy.minShortSide} px · shrunk to '
+    '${CharacterImagePolicy.maxLongSide} px / 5 MB if larger';
+
+Future<PickedImage?> pickCharacterImage(
+  BuildContext context,
+  CharacterImageView view,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  // On phones offer both the photo library and the Files app; elsewhere there
+  // is a single system file dialog, so open it directly.
+  final isMobile =
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.android);
+  var fromFiles = !isMobile;
+  if (isMobile) {
+    final choice = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Photo library'),
+              onTap: () => Navigator.of(ctx).pop(false),
+            ),
+            ListTile(
+              leading: const Icon(Icons.folder_open_outlined),
+              title: const Text('Files'),
+              onTap: () => Navigator.of(ctx).pop(true),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null) return null; // dismissed
+    fromFiles = choice;
+  }
+  final picked = await FilePicker.platform.pickFiles(
+    type: fromFiles ? FileType.custom : FileType.image,
+    allowedExtensions: fromFiles
+        ? CharacterImagePolicy.allowedExtensions
+        : null,
+    withData: true,
+  );
+  if (picked == null || picked.files.isEmpty) return null; // cancelled
+  final file = picked.files.single;
+  final bytes = file.bytes;
+  if (bytes == null) {
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Could not read the selected image.')),
+    );
+    return null;
+  }
+  // Validate from the bytes (never the extension) so the user sees the exact
+  // reason immediately. The controller re-validates and shrinks before upload.
+  final read = CharacterImagePolicy.inspect(bytes);
+  final reasons = read.info == null
+      ? [read.error!]
+      : CharacterImagePolicy.dimensionViolations(read.info!, view);
+  if (reasons.isNotEmpty) {
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('${file.name}\n${reasons.join('\n')}'),
+        duration: const Duration(seconds: 8),
+      ),
+    );
+    return null;
+  }
+  return PickedImage(bytes);
+}
+
+/// Optional main-image chooser used by the create sheet.
+class _MainImagePicker extends StatelessWidget {
+  const _MainImagePicker({
+    required this.bytes,
+    required this.onPick,
+    required this.onClear,
+  });
+
+  final Uint8List? bytes;
+  final VoidCallback onPick;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: SizedBox(
+            width: 64,
+            height: 64,
+            child: bytes == null
+                ? ColoredBox(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.surfaceContainerHighest,
+                    child: const Icon(Icons.image_outlined),
+                  )
+                : Image.memory(bytes!, fit: BoxFit.cover),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Wrap(
+            spacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: onPick,
+                icon: const Icon(Icons.upload_outlined),
+                label: Text(bytes == null ? 'Add main image' : 'Change image'),
+              ),
+              if (bytes != null)
+                TextButton(onPressed: onClear, child: const Text('Remove')),
+              Text(
+                _imageRulesHint,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A character's image gallery: the main image plus alternate angles (back,
+/// sides, front). Each slot uploads / replaces / removes independently and
+/// persists immediately; the live character is read from the vault stream.
+class _ImageGallery extends ConsumerStatefulWidget {
+  const _ImageGallery({required this.characterId, required this.fallback});
+
+  final String characterId;
+  final Character fallback;
+
+  @override
+  ConsumerState<_ImageGallery> createState() => _ImageGalleryState();
+}
+
+class _ImageGalleryState extends ConsumerState<_ImageGallery> {
+  CharacterImageView? _busyView;
+
+  Character get _live {
+    final list = ref.watch(charactersStreamProvider).valueOrNull;
+    if (list == null) return widget.fallback;
+    return list.firstWhere(
+      (c) => c.id == widget.characterId,
+      orElse: () => widget.fallback,
+    );
+  }
+
+  Future<void> _upload(Character c, CharacterImageView view) async {
+    final picked = await pickCharacterImage(context, view);
+    if (picked == null || !mounted) return;
+    setState(() => _busyView = view);
+    final result = await ref
+        .read(characterVaultControllerProvider.notifier)
+        .setImage(character: c, view: view, bytes: picked.bytes);
+    if (!mounted) return;
+    setState(() => _busyView = null);
+    result.fold(
+      (f) => ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(f.message))),
+      (_) {},
+    );
+  }
+
+  Future<void> _remove(Character c, CharacterImageView view) async {
+    final ok = await confirmAction(
+      context,
+      title: 'Remove ${view.label.toLowerCase()} image?',
+      message:
+          'The ${view.label.toLowerCase()} view of "${c.name}" will be '
+          'removed from its gallery.',
+      confirmLabel: 'Remove',
+    );
+    if (!ok || !mounted) return;
+    setState(() => _busyView = view);
+    final result = await ref
+        .read(characterVaultControllerProvider.notifier)
+        .removeImage(character: c, view: view);
+    if (!mounted) return;
+    setState(() => _busyView = null);
+    result.fold(
+      (f) => ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(f.message))),
+      (_) {},
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _live;
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Images', style: theme.textTheme.titleSmall),
+        const SizedBox(height: 4),
+        Text(
+          'Main image plus how the character looks from other angles.\n'
+          '$_imageRulesHint',
+          style: theme.textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            for (final view in CharacterImageView.values)
+              _ImageSlot(
+                view: view,
+                url: c.images
+                    .where((i) => i.view == view)
+                    .map((i) => i.url)
+                    .firstOrNull,
+                busy: _busyView == view,
+                onUpload: () => _upload(c, view),
+                onRemove: () => _remove(c, view),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _ImageSlot extends StatelessWidget {
+  const _ImageSlot({
+    required this.view,
+    required this.url,
+    required this.busy,
+    required this.onUpload,
+    required this.onRemove,
+  });
+
+  final CharacterImageView view;
+  final String? url;
+  final bool busy;
+  final VoidCallback onUpload;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SizedBox(
+      width: 96,
+      child: Column(
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: busy ? null : onUpload,
+            child: Container(
+              width: 96,
+              height: 96,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                color: theme.colorScheme.surfaceContainerHighest,
+                border: view == CharacterImageView.main
+                    ? Border.all(color: theme.colorScheme.primary, width: 2)
+                    : null,
+                image: url == null
+                    ? null
+                    : DecorationImage(
+                        image: NetworkImage(url!),
+                        fit: BoxFit.cover,
+                      ),
+              ),
+              child: busy
+                  ? const Center(
+                      child: SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    )
+                  : url == null
+                  ? const Icon(Icons.add_photo_alternate_outlined)
+                  : null,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: Text(
+                  view.label,
+                  style: theme.textTheme.labelMedium,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (url != null && !busy)
+                InkWell(
+                  onTap: onRemove,
+                  child: const Padding(
+                    padding: EdgeInsets.all(4),
+                    child: Icon(Icons.close, size: 16),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

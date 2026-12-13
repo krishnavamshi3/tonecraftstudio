@@ -118,6 +118,9 @@ class FakeScriptGenerationRepository implements ScriptGenerationRepository {
   Result<GeneratedScript>? result;
   final List<String> docTypes = [];
   String? lastProjectId;
+  String? lastUserNotes;
+  String? lastCurrentScript;
+  List<ScriptCastMember> lastCast = const [];
 
   @override
   Future<Result<GeneratedScript>> generate({
@@ -129,10 +132,14 @@ class FakeScriptGenerationRepository implements ScriptGenerationRepository {
     String vocalMode = 'mixed',
     String? agentModel,
     String? userNotes,
+    String? currentScript,
     String? projectId,
     List<ScriptCastMember> cast = const [],
   }) async {
     docTypes.add(docType);
+    lastUserNotes = userNotes;
+    lastCurrentScript = currentScript;
+    lastCast = cast;
     lastProjectId = projectId;
     return result ??
         Result.ok(
@@ -213,6 +220,27 @@ class FakeTranscriptionRepository implements TranscriptionRepository {
             creditsUsed: 2,
           ),
         );
+  }
+}
+
+/// In-memory [FormatValidationRepository]; returns [report] for every call.
+class FakeFormatValidationRepository implements FormatValidationRepository {
+  FakeFormatValidationRepository({
+    this.report = const FormatReport(valid: true),
+  });
+
+  FormatReport report;
+  String? lastText;
+
+  @override
+  Future<Result<FormatReport>> validate({
+    required FormatKind kind,
+    required String text,
+    List<String>? characters,
+    List<String>? locations,
+  }) async {
+    lastText = text;
+    return Result.ok(report);
   }
 }
 
@@ -413,6 +441,7 @@ class FakeFrameGenerationRepository implements FrameGenerationRepository {
     Scene? previousScene,
     String worldBible = '',
     List<Character> characters = const [],
+    Map<String, CastRole> castRoles = const {},
     String? imageModel,
     String? imageSize,
     String? repromptInstruction,
@@ -459,6 +488,7 @@ class FakeVideoGenerationRepository implements VideoGenerationRepository {
     Scene? previousScene,
     String worldBible = '',
     List<Character> characters = const [],
+    Map<String, CastRole> castRoles = const {},
     String? videoModel,
     String? resolution,
   }) async {
@@ -499,6 +529,7 @@ class FakeAssemblyRepository implements AssemblyRepository {
   bool lastAllowAnimaticFallback = false;
   String? lastShortsMode;
   String? lastAudioUrl;
+  bool lastUseClipAudio = false;
 
   @override
   Future<Result<AssembledVideo>> assemble({
@@ -512,7 +543,9 @@ class FakeAssemblyRepository implements AssemblyRepository {
     bool upscale1080p = false,
     bool allowAnimaticFallback = false,
     String shortsMode = 'reframe_highlights',
+    bool useClipAudio = false,
   }) async {
+    lastUseClipAudio = useClipAudio;
     formats.add(aspectRatio);
     lastSceneCount = scenes.length;
     lastCharacterCount = characters.length;
@@ -628,3 +661,52 @@ const tUser = AuthUser(
   emailVerified: true,
   displayName: 'Creator',
 );
+
+/// Records uploads and returns a deterministic URL.
+class FakeCharacterImageUploader implements CharacterImageUploader {
+  final List<CharacterImageView> views = [];
+  final List<String> contentTypes = [];
+
+  @override
+  Future<Result<String>> upload({
+    required Uint8List bytes,
+    required String ownerId,
+    required String characterId,
+    required CharacterImageView view,
+    required String contentType,
+  }) async {
+    views.add(view);
+    contentTypes.add(contentType);
+    return Result.ok('https://fake.store/$characterId/${view.wire}.png');
+  }
+}
+
+/// Minimal valid PNG header (signature + IHDR dims) that passes
+/// [CharacterImagePolicy] — enough for tests; it is never decoded.
+Uint8List validCharacterPng({int width = 1024, int height = 1024}) =>
+    Uint8List.fromList([
+      0x89,
+      0x50,
+      0x4E,
+      0x47,
+      0x0D,
+      0x0A,
+      0x1A,
+      0x0A,
+      0,
+      0,
+      0,
+      13,
+      0x49,
+      0x48,
+      0x44,
+      0x52,
+      width >> 24,
+      width >> 16 & 255,
+      width >> 8 & 255,
+      width & 255,
+      height >> 24,
+      height >> 16 & 255,
+      height >> 8 & 255,
+      height & 255,
+    ]);

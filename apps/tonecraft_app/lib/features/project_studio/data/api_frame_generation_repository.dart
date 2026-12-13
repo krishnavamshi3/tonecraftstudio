@@ -1,14 +1,17 @@
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
+import '../../location_vault/data/location_wire.dart';
+
 import '../../../core/network/api_client.dart';
 
 /// Calls the server-side `generate_frame` Function (holds the Gemini key).
 /// Returns the stored keyframe URL the caller persists onto the scene.
 class ApiFrameGenerationRepository implements FrameGenerationRepository {
-  ApiFrameGenerationRepository(this._api);
+  ApiFrameGenerationRepository(this._api, [this._locations = noLocations]);
 
   final ApiClient _api;
+  final LocationSupplier _locations;
 
   @override
   Future<Result<GeneratedFrame>> generate({
@@ -21,6 +24,7 @@ class ApiFrameGenerationRepository implements FrameGenerationRepository {
     Scene? previousScene,
     String worldBible = '',
     List<Character> characters = const [],
+    Map<String, CastRole> castRoles = const {},
     String? imageModel,
     String? imageSize,
     String? repromptInstruction,
@@ -29,6 +33,7 @@ class ApiFrameGenerationRepository implements FrameGenerationRepository {
     final res = await _api.postJson(
       'generate_frame',
       body: {
+        'locations': locationsToWire(_locations()),
         'tier': tier,
         'scene': _sceneBody(scene),
         if (previousScene != null) 'previousScene': _sceneBody(previousScene),
@@ -37,7 +42,9 @@ class ApiFrameGenerationRepository implements FrameGenerationRepository {
         'projectTitle': projectTitle,
         'projectId': projectId,
         'agentMemory': {'worldBible': worldBible},
-        'characters': [for (final c in characters) _characterBody(c)],
+        'characters': [
+          for (final c in characters) _characterBody(c, castRoles),
+        ],
         if (imageModel != null) 'imageModel': imageModel,
         if (imageSize != null) 'imageSize': imageSize,
         if (repromptInstruction != null)
@@ -78,14 +85,18 @@ class ApiFrameGenerationRepository implements FrameGenerationRepository {
     'ideationNotes': s.ideationNotes,
     'characterIds': s.characterIds,
     'singingCharacterId': s.singingCharacterId,
+    if (s.locationTag != null) 'locationTag': s.locationTag,
     'draftFrameUrl': s.draftFrameUrl,
     'finalFrameUrl': s.finalFrameUrl,
   };
 
-  Map<String, dynamic> _characterBody(Character c) => {
+  Map<String, dynamic> _characterBody(
+    Character c,
+    Map<String, CastRole> castRoles,
+  ) => {
     'id': c.id,
     'name': c.name,
-    'role': c.role.wire,
+    'role': castRoles[c.id]?.wire ?? '',
     'styleDna': c.styleDna,
     'referenceImages': c.referenceImages,
   };

@@ -1,0 +1,5 @@
+{
+  "TONECRAFT_API_BASE_URL": "https://us-central1-YOUR_DEV_PROJECT_ID.cloudfunctions.net",
+  "TONECRAFT_ADMIN_EMAIL": "admin@example.com",
+  "USE_FIREBASE_EMULATOR": false
+}

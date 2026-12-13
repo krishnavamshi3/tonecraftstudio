@@ -1,21 +1,40 @@
 import 'package:equatable/equatable.dart';
 
-/// Casting role a character plays (mirrors firestore.rules enum).
-enum CharacterRole {
-  actionPerformer('Action Performer'),
-  leadCharacter('Lead Character'),
-  leadSinger('Lead Singer'),
-  coStar('Co-Star'),
-  narrator('Narrator'),
-  sidekick('Sidekick');
+import 'tag.dart';
 
-  const CharacterRole(this.wire);
+/// Which side/angle of the character an image shows. [main] is the hero image
+/// shown on cards and used first as the identity reference.
+enum CharacterImageView {
+  main('main', 'Main'),
+  back('back', 'Back'),
+  left('left', 'Left side'),
+  right('right', 'Right side'),
+  front('front', 'Front');
 
-  /// The on-the-wire / Firestore string.
+  const CharacterImageView(this.wire, this.label);
+
+  /// The Firestore string.
   final String wire;
 
-  static CharacterRole fromWire(String? value) => CharacterRole.values
-      .firstWhere((r) => r.wire == value, orElse: () => CharacterRole.actionPerformer);
+  /// Human label for the UI.
+  final String label;
+
+  static CharacterImageView fromWire(String? value) =>
+      CharacterImageView.values.firstWhere(
+        (v) => v.wire == value,
+        orElse: () => CharacterImageView.main,
+      );
+}
+
+/// One image of a character, tagged with the angle it shows.
+class CharacterImage extends Equatable {
+  const CharacterImage({required this.url, required this.view});
+
+  final String url;
+  final CharacterImageView view;
+
+  @override
+  List<Object?> get props => [url, view];
 }
 
 /// Where a character came from.
@@ -29,8 +48,11 @@ enum CharacterSource {
 
   final String wire;
 
-  static CharacterSource fromWire(String? value) => CharacterSource.values
-      .firstWhere((s) => s.wire == value, orElse: () => CharacterSource.uploaded);
+  static CharacterSource fromWire(String? value) =>
+      CharacterSource.values.firstWhere(
+        (s) => s.wire == value,
+        orElse: () => CharacterSource.uploaded,
+      );
 }
 
 /// A reusable character in the Global Vault (projectId == null) or scoped to a
@@ -40,56 +62,78 @@ class Character extends Equatable {
     required this.id,
     required this.ownerId,
     required this.name,
-    required this.role,
     required this.source,
     required this.styleDna,
     required this.lipSyncStyle,
     required this.accentColor,
-    required this.referenceImages,
+    required this.images,
     required this.usedInProjects,
     required this.createdAt,
     required this.updatedAt,
     this.projectId,
+    this.tag = '',
   });
 
   final String id;
   final String ownerId;
   final String? projectId; // null => Global Vault
   final String name;
-  final CharacterRole role;
+
+  /// Stored '@Tag' (empty on legacy docs; see [handle]).
+  final String tag;
   final CharacterSource source;
   final String styleDna;
   final String lipSyncStyle;
   final String accentColor;
-  final List<String> referenceImages; // max 4 (rules)
+
+  /// Ordered gallery; the [CharacterImageView.main] image is always first.
+  /// Max [maxImages] (firestore.rules).
+  final List<CharacterImage> images;
   final int usedInProjects;
   final DateTime createdAt;
   final DateTime updatedAt;
 
+  static const maxImages = 5;
+
   bool get isGlobal => projectId == null;
+
+  /// The '@Tag' used in scripts: stored tag, else derived from the name.
+  String get handle => tag.isNotEmpty ? tag : Tag.make(name);
+
+  /// The hero image (first image tagged main, else the first image), if any.
+  CharacterImage? get mainImage {
+    for (final i in images) {
+      if (i.view == CharacterImageView.main) return i;
+    }
+    return images.isEmpty ? null : images.first;
+  }
+
+  /// Image URLs, main first — the shape the generation APIs consume.
+  List<String> get referenceImages => [for (final i in images) i.url];
 
   Character copyWith({
     String? name,
-    CharacterRole? role,
+    String? tag,
     String? styleDna,
     String? lipSyncStyle,
     String? accentColor,
-    List<String>? referenceImages,
+    List<CharacterImage>? images,
     int? usedInProjects,
     String? projectId,
+    bool makeGlobal = false,
     DateTime? updatedAt,
   }) {
     return Character(
       id: id,
       ownerId: ownerId,
-      projectId: projectId ?? this.projectId,
+      projectId: makeGlobal ? null : (projectId ?? this.projectId),
       name: name ?? this.name,
-      role: role ?? this.role,
+      tag: tag ?? this.tag,
       source: source,
       styleDna: styleDna ?? this.styleDna,
       lipSyncStyle: lipSyncStyle ?? this.lipSyncStyle,
       accentColor: accentColor ?? this.accentColor,
-      referenceImages: referenceImages ?? this.referenceImages,
+      images: images ?? this.images,
       usedInProjects: usedInProjects ?? this.usedInProjects,
       createdAt: createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -98,18 +142,18 @@ class Character extends Equatable {
 
   @override
   List<Object?> get props => [
-        id,
-        ownerId,
-        projectId,
-        name,
-        role,
-        source,
-        styleDna,
-        lipSyncStyle,
-        accentColor,
-        referenceImages,
-        usedInProjects,
-        createdAt,
-        updatedAt,
-      ];
+    id,
+    ownerId,
+    projectId,
+    name,
+    tag,
+    source,
+    styleDna,
+    lipSyncStyle,
+    accentColor,
+    images,
+    usedInProjects,
+    createdAt,
+    updatedAt,
+  ];
 }

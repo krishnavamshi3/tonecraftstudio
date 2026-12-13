@@ -52,6 +52,7 @@ def handle_assemble_video(
         allow_animatic_fallback=body.get("allowAnimaticFallback") is True,
         shorts_mode=str(body.get("shortsMode") or "reframe_highlights"),
         project_title=str(body.get("projectTitle") or "Nursery Rhyme Project"),
+        use_clip_audio=body.get("useClipAudio") is True,
     )
 
     # Long job: wrap ffmpeg assembly in the watchable job lifecycle

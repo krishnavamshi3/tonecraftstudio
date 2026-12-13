@@ -129,3 +129,30 @@ test('10: cannot delete another owners audio', async () => {
   const s = owner('intruderUid');
   await assertFails(deleteObject(ref(s, ownPath('creatorUid'))));
 });
+
+// 11. Character gallery images: owner may upload image/* into characters/{uid}/**.
+const charPath = (uid) => `characters/${uid}/char_1/main.png`;
+const IMAGE = { contentType: 'image/png' };
+
+test('11: owner can upload a character image; others and non-images cannot', async () => {
+  await assertSucceeds(uploadBytes(ref(owner('creatorUid'), charPath('creatorUid')), BYTES, IMAGE));
+  await assertFails(uploadBytes(ref(owner('intruderUid'), charPath('creatorUid')), BYTES, IMAGE));
+  await assertFails(
+    uploadBytes(ref(owner('creatorUid'), charPath('creatorUid')), BYTES, { contentType: 'audio/mpeg' }),
+  );
+});
+
+test('12: character images must be png/jpeg/webp and at most 5 MB', async () => {
+  const s = owner('creatorUid');
+  const path = charPath('creatorUid');
+  for (const contentType of ['image/png', 'image/jpeg', 'image/webp']) {
+    await assertSucceeds(uploadBytes(ref(s, path), BYTES, { contentType }));
+  }
+  for (const contentType of ['image/gif', 'image/heic', 'image/svg+xml']) {
+    await assertFails(uploadBytes(ref(s, path), BYTES, { contentType }));
+  }
+  const tooBig = new Uint8Array(5 * 1024 * 1024 + 1);
+  await assertFails(uploadBytes(ref(s, path), tooBig, IMAGE));
+  const maxOk = new Uint8Array(5 * 1024 * 1024);
+  await assertSucceeds(uploadBytes(ref(s, path), maxOk, IMAGE));
+});

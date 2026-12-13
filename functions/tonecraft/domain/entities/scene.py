@@ -12,6 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from ..tags import make_tag
+
 
 class SectionType(StrEnum):
     OPENING_MUSIC = "Opening Music"
@@ -28,6 +30,7 @@ class LipSyncIntensity(StrEnum):
     FULL_SINGING = "full_singing"
     GENTLE_HUM = "gentle_hum"
     REACTION_ONLY = "reaction_only"
+    SPEAKING = "speaking"  # story flow: on-camera dialogue with lip sync
 
 
 @dataclass(frozen=True)
@@ -38,6 +41,11 @@ class CastMember:
     name: str
     role: str
     style_dna: str = ""
+    tag: str = ""  # '@Mimi'; derived from the name when absent
+
+    @property
+    def handle(self) -> str:
+        return self.tag or make_tag(self.name)
 
 
 @dataclass(frozen=True)
