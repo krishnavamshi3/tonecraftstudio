@@ -51,6 +51,7 @@ class ApiFrameGenerationRepository implements FrameGenerationRepository {
           'repromptInstruction': repromptInstruction,
         'useCurrentFrameAsBase': useCurrentFrameAsBase,
       },
+      receiveTimeout: const Duration(minutes: 5),
     );
 
     return res.flatMap((json) {

@@ -18,8 +18,20 @@ class ApiClient {
   Future<Result<Map<String, dynamic>>> postJson(
     String path, {
     Map<String, dynamic>? body,
+
+    /// Override the default receive timeout for long generations (frames,
+    /// video clips) that legitimately take minutes.
+    Duration? receiveTimeout,
   }) async {
-    return _asJson(() => _dio.post<dynamic>(path, data: body));
+    return _asJson(
+      () => _dio.post<dynamic>(
+        path,
+        data: body,
+        options: receiveTimeout == null
+            ? null
+            : Options(receiveTimeout: receiveTimeout),
+      ),
+    );
   }
 
   Future<Result<Map<String, dynamic>>> deleteJson(

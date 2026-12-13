@@ -944,6 +944,15 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     );
   }
 
+  void _setBatch(BatchRun? run) =>
+      ref.read(batchRunProvider.notifier).state = run;
+
+  void _setClipRun(String sceneId, FrameRun? run) {
+    final next = {...ref.read(clipRunsProvider)};
+    run == null ? next.remove(sceneId) : next[sceneId] = run;
+    ref.read(clipRunsProvider.notifier).state = next;
+  }
+
   void _setRun(String sceneId, FrameRun? run) {
     final next = {...ref.read(frameRunsProvider)};
     run == null ? next.remove(sceneId) : next[sceneId] = run;
@@ -1027,7 +1036,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     final res = await _frameGen.generate(
       tier: tier,
       scene: scene,
-      aspectRatio: project.deliverables.generate16x9 ? '16:9' : '9:16',
+      aspectRatio: primaryRatio(project),
       visualStyle: project.visualStyle,
       projectTitle: project.title,
       projectId: project.id,
@@ -1079,15 +1088,50 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     required List<Character> allCharacters,
     bool redo = false,
     void Function(int done, int total)? onProgress,
+  }) => _generateFrames(
+    tier: 'draft',
+    project: project,
+    scenes: scenes,
+    allCharacters: allCharacters,
+    redo: redo,
+    onProgress: onProgress,
+  );
+
+  /// Same as [generateDraftFrames] but for the final starting frames.
+  Future<Result<BatchFrameOutcome>> generateFinalFrames({
+    required Project project,
+    required List<Scene> scenes,
+    required List<Character> allCharacters,
+    bool redo = false,
+    void Function(int done, int total)? onProgress,
+  }) => _generateFrames(
+    tier: 'final',
+    project: project,
+    scenes: scenes,
+    allCharacters: allCharacters,
+    redo: redo,
+    onProgress: onProgress,
+  );
+
+  Future<Result<BatchFrameOutcome>> _generateFrames({
+    required String tier,
+    required Project project,
+    required List<Scene> scenes,
+    required List<Character> allCharacters,
+    bool redo = false,
+    void Function(int done, int total)? onProgress,
   }) {
+    bool has(Scene s) => tier == 'final' ? s.hasFinalFrame : s.hasDraftFrame;
     return _withState(() async {
       final todo = [
         for (final s in scenes)
-          if (redo || !s.hasDraftFrame) s.id,
+          if (redo || !has(s)) s.id,
       ];
       for (final id in todo) {
-        _setRun(id, const FrameRun(FrameRunStatus.queued, tier: 'draft'));
+        _setRun(id, FrameRun(FrameRunStatus.queued, tier: tier));
       }
+      final label = tier == 'final' ? 'final frames' : 'draft frames';
+      _setBatch(BatchRun(label: label, total: todo.length));
       var done = 0;
       var failed = 0;
       String? stoppedAt;
@@ -1103,7 +1147,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         final res = await _frameCore(
           scene: original,
           project: project,
-          tier: 'draft',
+          tier: tier,
           previousScene: previous,
           characters: sceneCastFor(original, project, allCharacters),
         );
@@ -1118,6 +1162,9 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
             // auth, rate-limit and connectivity problems would hit them all.
             if (_isBatchFatal(failure)) stoppedAt = failure.message;
         }
+        _setBatch(
+          ref.read(batchRunProvider)?.copyWith(done: done, failed: failed),
+        );
         if (stoppedAt != null) break;
       }
       // Scenes never reached because the run stopped early: no longer queued.
@@ -1127,6 +1174,16 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         }
       }
       onProgress?.call(done + failed, todo.length);
+      _setBatch(
+        ref
+            .read(batchRunProvider)
+            ?.copyWith(
+              done: done,
+              failed: failed,
+              finished: true,
+              stoppedReason: stoppedAt,
+            ),
+      );
       return Result.ok(
         BatchFrameOutcome(
           total: todo.length,
@@ -1219,6 +1276,34 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     List<Character> characters = const [],
     String? videoModel,
   }) async {
+    _setClipRun(scene.id, FrameRun(FrameRunStatus.running, tier: aspectRatio));
+    final res = await _clipCoreInner(
+      scene: scene,
+      project: project,
+      aspectRatio: aspectRatio,
+      previousScene: previousScene,
+      characters: characters,
+      videoModel: videoModel,
+    );
+    _setClipRun(scene.id, switch (res) {
+      Ok<Scene>() => FrameRun(FrameRunStatus.done, tier: aspectRatio),
+      Err<Scene>(:final failure) => FrameRun(
+        FrameRunStatus.failed,
+        tier: aspectRatio,
+        message: failure.message,
+      ),
+    });
+    return res;
+  }
+
+  Future<Result<Scene>> _clipCoreInner({
+    required Scene scene,
+    required Project project,
+    required String aspectRatio,
+    Scene? previousScene,
+    List<Character> characters = const [],
+    String? videoModel,
+  }) async {
     final tall = aspectRatio == '9:16';
     await ref.read(sceneVideoModelProvider(sceneKey(scene)).notifier).ready;
     final res = await _videoGen.generate(
@@ -1278,6 +1363,14 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
           for (final r in ratios)
             if (needs(s, r)) 1,
       ].length;
+      for (final sc in scenes) {
+        for (final r in ratios) {
+          if (needs(sc, r)) {
+            _setClipRun(sc.id, FrameRun(FrameRunStatus.queued, tier: r));
+          }
+        }
+      }
+      _setBatch(BatchRun(label: 'video clips', total: total));
       var done = 0;
       var failed = 0;
       String? stoppedAt;
@@ -1302,12 +1395,32 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
               failed++;
               if (_isBatchFatal(failure)) stoppedAt = failure.message;
           }
+          _setBatch(
+            ref.read(batchRunProvider)?.copyWith(done: done, failed: failed),
+          );
           if (stoppedAt != null) break;
         }
         prev = current;
         if (stoppedAt != null) break;
       }
+      // Clips never reached because the run stopped early: no longer queued.
+      for (final sc in scenes) {
+        if (ref.read(clipRunsProvider)[sc.id]?.status ==
+            FrameRunStatus.queued) {
+          _setClipRun(sc.id, null);
+        }
+      }
       onProgress?.call(done + failed, total);
+      _setBatch(
+        ref
+            .read(batchRunProvider)
+            ?.copyWith(
+              done: done,
+              failed: failed,
+              finished: true,
+              stoppedReason: stoppedAt,
+            ),
+      );
       return Result.ok(
         BatchFrameOutcome(
           total: total,
@@ -1700,11 +1813,18 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
   }
 }
 
-/// Aspect ratios "Direct all" renders. Regular projects are 16:9 only — vertical
-/// 9:16 is for YouTube Shorts (its own flow, locked to 9:16 frames), never a
-/// by-product of Direct all.
-List<String> directAllRatios(Project project) =>
-    (project.projectType?.isShort ?? false) ? const ['9:16'] : const ['16:9'];
+/// The one aspect ratio a project is built in: Shorts-targeted projects (a
+/// Shorts project type, or vertical-only deliverables) are 9:16; everything
+/// else is 16:9. Frames and "Direct" clips both follow it.
+String primaryRatio(Project project) {
+  if (project.projectType?.isShort ?? false) return '9:16';
+  return project.deliverables.generate16x9 ? '16:9' : '9:16';
+}
+
+/// Ratios "Direct" / "Direct all" render — just the project's primary ratio, so
+/// a regular video never gets an unwanted vertical cut (and a Short never a
+/// widescreen one).
+List<String> directAllRatios(Project project) => [primaryRatio(project)];
 
 enum FrameRunStatus { queued, running, done, failed }
 
@@ -1721,6 +1841,47 @@ class FrameRun {
 final frameRunsProvider = StateProvider<Map<String, FrameRun>>(
   (ref) => const {},
 );
+
+/// Clip generation progress per scene id (tier = the aspect ratio), shown on
+/// each scene card next to the frame status.
+final clipRunsProvider = StateProvider<Map<String, FrameRun>>(
+  (ref) => const {},
+);
+
+/// Progress of the batch action in flight (or just finished): frames or clips.
+class BatchRun {
+  const BatchRun({
+    required this.label,
+    required this.total,
+    this.done = 0,
+    this.failed = 0,
+    this.finished = false,
+    this.stoppedReason,
+  });
+
+  final String label;
+  final int total;
+  final int done;
+  final int failed;
+  final bool finished;
+  final String? stoppedReason;
+
+  BatchRun copyWith({
+    int? done,
+    int? failed,
+    bool? finished,
+    String? stoppedReason,
+  }) => BatchRun(
+    label: label,
+    total: total,
+    done: done ?? this.done,
+    failed: failed ?? this.failed,
+    finished: finished ?? this.finished,
+    stoppedReason: stoppedReason ?? this.stoppedReason,
+  );
+}
+
+final batchRunProvider = StateProvider<BatchRun?>((ref) => null);
 
 /// Outcome of "draft all frames".
 class BatchFrameOutcome {
