@@ -168,6 +168,7 @@ class Project extends Equatable {
     required this.targetAge,
     required this.castCharacterIds,
     this.castRoles = const {},
+    this.voiceCast = const {},
     required this.deliverables,
     required this.approvedForGeneration,
     required this.sceneCount,
@@ -201,6 +202,11 @@ class Project extends Equatable {
   /// Per-project role of each cast character (characterId -> role). A cast
   /// member without an entry has no assigned role.
   final Map<String, CastRole> castRoles;
+
+  /// Voice-over voice the creator picked per speaker (name -> TTS voice), so a
+  /// character sounds the same in every scene. Unlisted speakers get a stable
+  /// default (`projectVoiceCast`).
+  final Map<String, String> voiceCast;
   final double? creditBudget;
   final String? scriptText;
   final String? transcriptText;
@@ -227,6 +233,7 @@ class Project extends Equatable {
     EntryMethod? entryMethod,
     List<String>? castCharacterIds,
     Map<String, CastRole>? castRoles,
+    Map<String, String>? voiceCast,
     double? creditBudget,
     String? scriptText,
     String? transcriptText,
@@ -252,6 +259,7 @@ class Project extends Equatable {
       entryMethod: entryMethod ?? this.entryMethod,
       castCharacterIds: castCharacterIds ?? this.castCharacterIds,
       castRoles: castRoles ?? this.castRoles,
+      voiceCast: voiceCast ?? this.voiceCast,
       creditBudget: creditBudget ?? this.creditBudget,
       scriptText: scriptText ?? this.scriptText,
       transcriptText: transcriptText ?? this.transcriptText,
@@ -282,6 +290,7 @@ class Project extends Equatable {
     entryMethod,
     castCharacterIds,
     castRoles,
+    voiceCast,
     creditBudget,
     scriptText,
     transcriptText,

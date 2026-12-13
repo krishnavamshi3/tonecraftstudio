@@ -500,6 +500,37 @@ test('voiceover doc: owner writes the script only; cannot forge audio fields; ot
   await assertSucceeds(deleteDoc(ref(owner, 'scene_9')));
 });
 
+test('project accepts a voiceCast map; a non-map or oversize one is denied', async () => {
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  const base = validProject('creatorUid', 'proj_vc1');
+  await assertSucceeds(
+    setDoc(doc(db, 'projects', 'proj_vc1'), {
+      ...base,
+      voiceCast: { Narrator: 'Kore', Mimi: 'Puck' },
+    }),
+  );
+  await assertFails(
+    setDoc(doc(db, 'projects', 'proj_vc2'), {
+      ...validProject('creatorUid', 'proj_vc2'),
+      voiceCast: 'Kore',
+    }),
+  );
+  const many = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`S${i}`, 'Kore']));
+  await assertFails(
+    setDoc(doc(db, 'projects', 'proj_vc3'), {
+      ...validProject('creatorUid', 'proj_vc3'),
+      voiceCast: many,
+    }),
+  );
+  // An update that only changes voiceCast is allowed for the owner.
+  await assertSucceeds(
+    updateDoc(doc(db, 'projects', 'proj_vc1'), {
+      voiceCast: { Narrator: 'Fenrir' },
+      updatedAt: serverTimestamp(),
+    }),
+  );
+});
+
 test('project accepts a valid projectType and rejects an unknown one', async () => {
   const db = verified('creatorUid', 'creator@example.com').firestore();
   const ok = { ...validProject('creatorUid', 'proj_t1'), projectType: 'short_story' };

@@ -1,0 +1,581 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:tonecraft_core/tonecraft_core.dart';
+import 'package:tonecraft_domain/tonecraft_domain.dart';
+
+import '../../../design_system/confirm_dialog.dart';
+import '../../../design_system/media/media_viewer.dart';
+import '../../character_vault/presentation/character_providers.dart';
+import 'project_providers.dart';
+
+/// A scene's voice-over: who says what (every line names its speaker), a voice
+/// per speaker, and the generated audio. The creator edits only the script; the
+/// server writes the audio onto the scene's voice-over doc, so it is there when
+/// the app is reopened.
+class SceneVoiceoverBox extends ConsumerStatefulWidget {
+  const SceneVoiceoverBox({
+    super.key,
+    required this.scene,
+    required this.project,
+    required this.busy,
+  });
+
+  final Scene scene;
+  final Project project;
+  final bool busy;
+
+  @override
+  ConsumerState<SceneVoiceoverBox> createState() => _SceneVoiceoverBoxState();
+}
+
+class _SceneVoiceoverBoxState extends ConsumerState<SceneVoiceoverBox> {
+  late final TextEditingController _ctl;
+
+  /// The script last stored/synced; lets us tell a creator edit from a stream
+  /// update without clobbering what they are typing.
+  String _synced = '';
+
+  @override
+  void initState() {
+    super.initState();
+    final stored = ref
+        .read(voiceoversStreamProvider(widget.project.id))
+        .valueOrNull?[widget.scene.id]
+        ?.script;
+    _synced = stored ?? '';
+    _ctl = TextEditingController(text: _synced);
+    _ctl.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  List<Character> get _characters =>
+      ref.read(charactersStreamProvider).valueOrNull ?? const [];
+
+  List<String> get _cast =>
+      voiceoverCastNames(widget.scene, widget.project, _characters);
+
+  bool get _dirty => _ctl.text != _synced;
+
+  Future<void> _save() async {
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .saveVoiceoverScript(widget.scene, _ctl.text);
+    if (!mounted) return;
+    switch (res) {
+      case Ok<void>():
+        setState(() => _synced = _ctl.text);
+      case Err<void>(:final failure):
+        _toast(failure.message);
+    }
+  }
+
+  void _draft() {
+    final draft = draftVoiceoverScript(widget.scene);
+    if (draft.isEmpty) return;
+    _ctl.text = draft;
+  }
+
+  void _insertSpeaker(String name) {
+    final t = _ctl.text;
+    final sep = t.isEmpty || t.endsWith('\n') ? '' : '\n';
+    final next = '$t$sep$name: ';
+    _ctl.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: next.length),
+    );
+  }
+
+  Future<void> _generate({required bool force}) async {
+    final project = widget.project;
+    if (force) {
+      final ok = await confirmAction(
+        context,
+        title: 'Re-render this voice-over?',
+        message:
+            'Replaces scene ${widget.scene.index}\'s voice-over with a new '
+            'take. It uses credits again.',
+        confirmLabel: 'Re-render',
+        destructive: false,
+      );
+      if (!ok || !mounted) return;
+    }
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .generateSceneVoiceover(
+          project: project,
+          scene: widget.scene,
+          script: _ctl.text,
+          characters: _characters,
+          force: force,
+        );
+    if (!mounted) return;
+    switch (res) {
+      case Ok<GeneratedSceneVoiceover>(:final value):
+        setState(() => _synced = _ctl.text);
+        _toast(
+          value.alreadyReady
+              ? 'This script already has a voice-over — nothing was charged.'
+              : 'Voice-over ready (${value.creditsUsed} credits).',
+        );
+      case Err<GeneratedSceneVoiceover>():
+        break; // shown on the card via voiceoverRunsProvider
+    }
+  }
+
+  Future<void> _delete() async {
+    final ok = await confirmAction(
+      context,
+      title: 'Delete this voice-over?',
+      message:
+          'Removes scene ${widget.scene.index}\'s script and audio. '
+          'Generating it again uses credits.',
+      confirmLabel: 'Delete',
+    );
+    if (!ok || !mounted) return;
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .deleteVoiceover(widget.scene);
+    if (!mounted) return;
+    if (res case Ok<void>()) {
+      _ctl.clear();
+      setState(() => _synced = '');
+    } else if (res case Err<void>(:final failure)) {
+      _toast(failure.message);
+    }
+  }
+
+  void _toast(String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final project = widget.project;
+    final scene = widget.scene;
+
+    // Follow the server/other devices, but never overwrite what is being typed.
+    ref.listen(voiceoversStreamProvider(project.id), (_, next) {
+      final stored = next.valueOrNull?[scene.id]?.script ?? '';
+      if (stored != _synced) {
+        final untouched = _ctl.text == _synced;
+        _synced = stored;
+        if (untouched) _ctl.text = stored;
+      }
+    });
+
+    // Watch (not read) so the speaker list appears when the characters load.
+    ref.watch(charactersStreamProvider);
+    final vo = ref
+        .watch(voiceoversStreamProvider(project.id))
+        .valueOrNull?[scene.id];
+    final run = ref.watch(voiceoverRunsProvider)[scene.id];
+    final cast = _cast;
+    final parsed = _ctl.text.trim().isEmpty
+        ? null
+        : parseVoiceover(_ctl.text, cast);
+    final hasDraft = draftVoiceoverScript(scene).isNotEmpty;
+    final generating =
+        run?.status == FrameRunStatus.running ||
+        run?.status == FrameRunStatus.queued ||
+        (vo?.isGenerating() ?? false);
+    final canGenerate =
+        !widget.busy && !generating && (parsed?.isValid ?? false);
+    final outdated = vo?.isOutdated(cast) ?? false;
+    final hasAudio = vo?.hasAudio ?? false;
+    final voices = parsed != null && parsed.isValid
+        ? voicesForScene(project, scene, _characters, parsed.speakers)
+        : const <String, String>{};
+    final overrun =
+        hasAudio && (vo!.durationSec ?? 0) > scene.durationSec + 0.5;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 10),
+        const Divider(height: 1),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Icon(
+              Icons.record_voice_over_outlined,
+              size: 16,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 6),
+            Text('Voice-over', style: theme.textTheme.labelLarge),
+            const Spacer(),
+            if (hasDraft && _ctl.text.trim().isEmpty)
+              TextButton.icon(
+                key: ValueKey('voiceover-draft-${scene.id}'),
+                onPressed: _draft,
+                icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+                label: const Text('Draft from scene'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'One line per speaker — "Name: what they say". Use Narrator for the '
+          'off-screen voice; add [style] for delivery, e.g. Mimi [excited]: Yay!',
+          style: theme.textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            for (final name in [kNarrator, ...cast])
+              ActionChip(
+                key: ValueKey('voiceover-speaker-${scene.id}-$name'),
+                avatar: const Icon(Icons.add, size: 14),
+                label: Text(name),
+                onPressed: () => _insertSpeaker(name),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          key: ValueKey('voiceover-script-${scene.id}'),
+          controller: _ctl,
+          minLines: 2,
+          maxLines: 8,
+          maxLength: kMaxVoiceoverChars,
+          decoration: InputDecoration(
+            border: const OutlineInputBorder(),
+            hintText: 'Narrator: …\nMimi: …',
+            isDense: true,
+            errorText: parsed?.error,
+            errorMaxLines: 3,
+          ),
+        ),
+        if (voices.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final e in voices.entries)
+                _VoicePicker(
+                  key: ValueKey('voiceover-voice-${scene.id}-${e.key}'),
+                  speaker: e.key,
+                  voice: e.value,
+                  onChanged: (v) => ref
+                      .read(projectStudioControllerProvider.notifier)
+                      .setSpeakerVoice(project, e.key, v),
+                ),
+            ],
+          ),
+        ],
+        if (run?.status == FrameRunStatus.failed)
+          _Banner(
+            text: 'Failed: ${run!.message ?? 'Voice-over failed.'}',
+            error: true,
+            onRetry: canGenerate ? () => _generate(force: false) : null,
+          )
+        else if (generating)
+          const _Banner(text: 'Generating the voice-over…', busy: true),
+        if (outdated && !generating)
+          const _Banner(
+            text:
+                'The script changed since this was voiced — generate again to '
+                'update the audio.',
+          ),
+        if (overrun)
+          _Banner(
+            text:
+                'The voice-over is ${vo.durationSec!.toStringAsFixed(1)}s but the clip is '
+                '${scene.durationSec}s — shorten the lines or it will be sped up '
+                'to fit.',
+          ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (_dirty)
+              TextButton(
+                key: ValueKey('voiceover-save-${scene.id}'),
+                onPressed: widget.busy ? null : _save,
+                child: const Text('Save script'),
+              ),
+            FilledButton.tonalIcon(
+              key: ValueKey('voiceover-generate-${scene.id}'),
+              onPressed: canGenerate
+                  ? () => _generate(force: hasAudio && !outdated)
+                  : null,
+              icon: Icon(
+                hasAudio && !outdated
+                    ? Icons.refresh
+                    : Icons.record_voice_over_outlined,
+                size: 18,
+              ),
+              label: Text(
+                hasAudio && !outdated
+                    ? 'Re-render voice-over'
+                    : 'Generate voice-over',
+              ),
+            ),
+            if (parsed != null && parsed.isValid)
+              Text(
+                '≈ ${voiceoverCredits(parsed.speakers.length)} credits',
+                style: theme.textTheme.bodySmall,
+              ),
+            if (hasAudio) ...[
+              TextButton.icon(
+                key: ValueKey('voiceover-play-${scene.id}'),
+                onPressed: () => showVideoViewer(
+                  context,
+                  url: vo.url!,
+                  aspectRatio: 16 / 9,
+                  title: 'Scene ${scene.index} voice-over',
+                ),
+                icon: const Icon(Icons.play_circle_outline, size: 18),
+                label: Text(
+                  'Play · ${(vo!.durationSec ?? 0).toStringAsFixed(1)}s',
+                ),
+              ),
+            ],
+            if (vo != null && (hasAudio || vo.script.isNotEmpty))
+              IconButton(
+                key: ValueKey('voiceover-delete-${scene.id}'),
+                tooltip: 'Delete voice-over',
+                onPressed: widget.busy || generating ? null : _delete,
+                icon: const Icon(Icons.delete_outline, size: 20),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _VoicePicker extends StatelessWidget {
+  const _VoicePicker({
+    super.key,
+    required this.speaker,
+    required this.voice,
+    required this.onChanged,
+  });
+
+  final String speaker;
+  final String voice;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text('$speaker  ', style: Theme.of(context).textTheme.bodySmall),
+        DropdownButton<String>(
+          value: voice,
+          isDense: true,
+          underline: const SizedBox.shrink(),
+          items: [
+            for (final v in kVoices) DropdownMenuItem(value: v, child: Text(v)),
+          ],
+          onChanged: (v) {
+            if (v != null && v != voice) onChanged(v);
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _Banner extends StatelessWidget {
+  const _Banner({
+    required this.text,
+    this.error = false,
+    this.busy = false,
+    this.onRetry,
+  });
+
+  final String text;
+  final bool error;
+  final bool busy;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: error ? scheme.errorContainer : scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          if (busy)
+            const SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          else
+            Icon(
+              error ? Icons.error_outline : Icons.info_outline,
+              size: 16,
+              color: error ? scheme.error : scheme.onSurfaceVariant,
+            ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: error ? scheme.onErrorContainer : null,
+              ),
+            ),
+          ),
+          if (onRetry != null)
+            TextButton(onPressed: onRetry, child: const Text('Retry')),
+        ],
+      ),
+    );
+  }
+}
+
+/// Header actions for the whole timeline: draft every scene's script from its
+/// narrator lines, and voice whatever is still missing — one scene after
+/// another, skipping scenes that already have audio for their current script.
+class VoiceoverBatchBar extends ConsumerWidget {
+  const VoiceoverBatchBar({
+    super.key,
+    required this.project,
+    required this.scenes,
+    required this.busy,
+  });
+
+  final Project project;
+  final List<Scene> scenes;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final voiceovers =
+        ref.watch(voiceoversStreamProvider(project.id)).valueOrNull ??
+        const <String, SceneVoiceover>{};
+    final characters =
+        ref.watch(charactersStreamProvider).valueOrNull ?? const [];
+    final remaining = remainingVoiceoverScenes(
+      project: project,
+      scenes: scenes,
+      voiceovers: voiceovers,
+      allCharacters: characters,
+    );
+    final draftable = [
+      for (final s in scenes)
+        if ((voiceovers[s.id]?.script ?? '').trim().isEmpty &&
+            draftVoiceoverScript(s).isNotEmpty)
+          s,
+    ];
+    final credits = [
+      for (final s in remaining)
+        voiceoverCredits(
+          parseVoiceover(
+            voiceovers[s.id]!.script,
+            voiceoverCastNames(s, project, characters),
+          ).speakers.length,
+        ),
+    ].fold<int>(0, (a, b) => a + b);
+
+    Future<void> draftAll() async {
+      final res = await ref
+          .read(projectStudioControllerProvider.notifier)
+          .draftAllVoiceoverScripts(scenes: scenes, voiceovers: voiceovers);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(switch (res) {
+            Ok<int>(:final value) =>
+              'Drafted $value voice-over script(s) — review them below.',
+            Err<int>(:final failure) => failure.message,
+          }),
+        ),
+      );
+    }
+
+    Future<void> generateRemaining() async {
+      final ok = await confirmAction(
+        context,
+        title: 'Generate ${remaining.length} voice-over(s)?',
+        message:
+            'Voices the ${remaining.length} scene(s) that still need one, in '
+            'order — about $credits credits. Scenes that already have audio '
+            'for their script are skipped.',
+        confirmLabel: 'Generate',
+        destructive: false,
+      );
+      if (!ok || !context.mounted) return;
+      final res = await ref
+          .read(projectStudioControllerProvider.notifier)
+          .generateRemainingVoiceovers(
+            project: project,
+            scenes: scenes,
+            voiceovers: voiceovers,
+            allCharacters: characters,
+          );
+      if (!context.mounted) return;
+      if (res case Ok<BatchFrameOutcome>(:final value)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              value.stoppedReason != null
+                  ? 'Stopped: ${value.stoppedReason}'
+                  : value.failed > 0
+                  ? '${value.done} voice-over(s) done, ${value.failed} failed — '
+                        'see the scenes marked failed.'
+                  : '${value.done} voice-over(s) done.',
+            ),
+          ),
+        );
+      }
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Icon(
+            Icons.record_voice_over_outlined,
+            size: 18,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+          Text('Voice-overs', style: theme.textTheme.labelLarge),
+          OutlinedButton(
+            key: const ValueKey('voiceover-draft-all'),
+            onPressed: busy || draftable.isEmpty ? null : draftAll,
+            child: Text(
+              draftable.isEmpty
+                  ? 'Scripts drafted'
+                  : 'Draft ${draftable.length} script(s)',
+            ),
+          ),
+          FilledButton.tonal(
+            key: const ValueKey('voiceover-generate-all'),
+            onPressed: busy || remaining.isEmpty ? null : generateRemaining,
+            child: Text(
+              remaining.isEmpty
+                  ? 'No voice-overs to generate'
+                  : 'Generate ${remaining.length} remaining voice-over(s)',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

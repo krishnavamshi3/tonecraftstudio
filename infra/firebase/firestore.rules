@@ -248,7 +248,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerId', 'title', 'concept', 'visualStyle', 'targetAge', 'vocalMode',
           'productionFlow', 'projectType', 'entryMethod',
-          'castCharacterIds', 'castRoles', 'creditBudget', 'agentMemory', 'scriptText', 'transcriptText',
+          'castCharacterIds', 'castRoles', 'voiceCast', 'creditBudget', 'agentMemory', 'scriptText', 'transcriptText',
           'audio', 'deliverables',
           'approvedForGeneration', 'approvedAt', 'outputs', 'sceneCount', 'createdAt', 'updatedAt'
         ])
@@ -265,6 +265,7 @@ service cloud.firestore {
         && (!('entryMethod' in data) || data.entryMethod in ['from_script', 'from_song'])
         && isValidStringList(data.castCharacterIds, 20)
         && (!('castRoles' in data) || isValidCastRoles(data.castRoles))
+        && (!('voiceCast' in data) || (data.voiceCast is map && data.voiceCast.size() <= 20))
         && isOptionalNumberRange(data, 'creditBudget', 0, 1000000)
         && (!('agentMemory' in data) || isValidAgentMemory(data.agentMemory))
         && isOptionalString(data, 'scriptText', 12000)
@@ -499,7 +500,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'concept', 'visualStyle', 'targetAge', 'vocalMode',
           'productionFlow', 'projectType', 'entryMethod',
-          'castCharacterIds', 'castRoles', 'creditBudget', 'agentMemory', 'scriptText', 'transcriptText',
+          'castCharacterIds', 'castRoles', 'voiceCast', 'creditBudget', 'agentMemory', 'scriptText', 'transcriptText',
           'audio', 'deliverables',
           'approvedForGeneration', 'approvedAt', 'outputs',
           'sceneCount', 'updatedAt'

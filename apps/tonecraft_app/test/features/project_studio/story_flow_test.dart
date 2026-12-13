@@ -241,6 +241,9 @@ void main() {
           authStateProvider.overrideWith((ref) => Stream.value(tUser)),
           projectRepositoryProvider.overrideWithValue(repo),
           sceneRepositoryProvider.overrideWithValue(scenes),
+          voiceoverRepositoryProvider.overrideWithValue(
+            FakeVoiceoverRepository(),
+          ),
           formatValidationRepositoryProvider.overrideWithValue(fmt),
           assemblyRepositoryProvider.overrideWithValue(assembly),
         ],

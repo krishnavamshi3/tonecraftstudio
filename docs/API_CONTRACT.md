@@ -78,6 +78,12 @@ lipSyncStyle,accentColor,referenceImages,referenceImageViews,usedInProjects,upda
   an *optional, legacy* key on character docs only so old documents stay updatable (the client deletes it
   on next save). Function request bodies still carry `characters[].role`; the client fills it from the
   project's `castRoles` (empty when unassigned).
+- **Voice cast (Shorts voice-over):** `projects.voiceCast` = `{ speakerName: voice }` (optional map, ≤20
+  entries; voice ∈ Kore | Puck | Zephyr | Charon | Fenrir) — the voice the creator picked for each speaker,
+  so a character sounds the same in every scene. Unlisted speakers get a stable project-wide default; the
+  client sends the scene's resolved `voices` to `generate_scene_voiceover` and the server keeps each scene's
+  speakers distinct. The per-scene script + generated audio live in `projects/{p}/voiceovers/{sceneId}`
+  (`script` creator-writable; `status|url|durationSec|text|errorMessage` server-only).
 - **Image gallery:** `referenceImages` = URLs (max 5, **main first**); `referenceImageViews` = parallel
   tags (`main|back|left|right|front`), same length. Docs without views: first image is main. Client uploads
   go to Storage `characters/{uid}/{characterId}/**` (owner-only).

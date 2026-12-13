@@ -31,6 +31,8 @@ import '../data/api_cast_suggestion_repository.dart';
 import '../data/api_script_generation_repository.dart';
 import '../data/api_transcription_repository.dart';
 import '../data/api_video_generation_repository.dart';
+import '../data/api_scene_voiceover_repository.dart';
+import '../data/firestore_voiceover_repository.dart';
 import '../data/firebase_audio_uploader.dart';
 import '../data/firestore_ledger_repository.dart';
 import '../data/firestore_project_repository.dart';
@@ -131,6 +133,26 @@ final videoGenerationRepositoryProvider = Provider<VideoGenerationRepository>((
     ref.watch(locationSupplierProvider),
   );
 });
+
+final voiceoverRepositoryProvider = Provider<VoiceoverRepository>((ref) {
+  return FirestoreVoiceoverRepository(FirebaseFirestore.instance);
+});
+
+final sceneVoiceoverGenerationRepositoryProvider =
+    Provider<SceneVoiceoverGenerationRepository>((ref) {
+      return ApiSceneVoiceoverRepository(ref.watch(apiClientProvider));
+    });
+
+/// Live per-scene voice-overs for a project, keyed by scene id.
+final voiceoversStreamProvider = StreamProvider.autoDispose
+    .family<Map<String, SceneVoiceover>, String>((ref, projectId) {
+      final uid = ref.watch(authStateProvider).valueOrNull?.uid;
+      if (uid == null) return Stream.value(const {});
+      return ref
+          .watch(voiceoverRepositoryProvider)
+          .watchVoiceovers(projectId, uid)
+          .map((list) => {for (final v in list) v.sceneId: v});
+    });
 
 final assemblyRepositoryProvider = Provider<AssemblyRepository>((ref) {
   return ApiAssemblyRepository(ref.watch(apiClientProvider));
@@ -240,6 +262,9 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
   VideoGenerationRepository get _videoGen =>
       ref.read(videoGenerationRepositoryProvider);
   AssemblyRepository get _assembly => ref.read(assemblyRepositoryProvider);
+  VoiceoverRepository get _voiceovers => ref.read(voiceoverRepositoryProvider);
+  SceneVoiceoverGenerationRepository get _voiceGen =>
+      ref.read(sceneVoiceoverGenerationRepositoryProvider);
 
   /// Create a new project from the minimum a creator supplies; the rest falls
   /// back to studio defaults (matching the legacy POST /api/projects shape).
@@ -620,6 +645,9 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       if (saved case Err<void>(:final failure)) {
         return Result.err(failure);
       }
+      // The timeline was replaced (a confirmed action): the old scenes' voice-
+      // overs no longer belong to these scenes (ids are reused), so clear them.
+      await _voiceovers.deleteAll(project.id, uid);
       await _repo.updateProject(project.copyWith(sceneCount: scenes.length));
       return Result.ok(scenes);
     });
@@ -786,6 +814,9 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       if (saved case Err<void>(:final failure)) {
         return Result.err(failure);
       }
+      // The timeline was replaced (a confirmed action): the old scenes' voice-
+      // overs no longer belong to these scenes (ids are reused), so clear them.
+      await _voiceovers.deleteAll(project.id, uid);
       // Sync sceneCount + persist the director's memory onto the project, so
       // frame generation gets world-bible continuity across sessions. The
       // timeline stream remains the source of truth for the scenes themselves.
@@ -829,6 +860,9 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       if (saved case Err<void>(:final failure)) {
         return Result.err(failure);
       }
+      // The timeline was replaced (a confirmed action): the old scenes' voice-
+      // overs no longer belong to these scenes (ids are reused), so clear them.
+      await _voiceovers.deleteAll(project.id, uid);
       await _repo.updateProject(project.copyWith(sceneCount: scenes.length));
       return Result.ok(scenes);
     });
@@ -1842,6 +1876,190 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     return _withState(() => _repo.deleteProject(id));
   }
 
+  void _setVoiceRun(String sceneId, FrameRun? run) {
+    final next = {...ref.read(voiceoverRunsProvider)};
+    run == null ? next.remove(sceneId) : next[sceneId] = run;
+    ref.read(voiceoverRunsProvider.notifier).state = next;
+  }
+
+  /// Save the creator's voice-over script for [scene] (no generation, no
+  /// credits). Only the script is writable by the client; audio is server-owned.
+  Future<Result<void>> saveVoiceoverScript(Scene scene, String script) async {
+    final uid = ref.read(authStateProvider).valueOrNull?.uid;
+    if (uid == null) return const Result.err(AuthFailure('Sign in first.'));
+    return _voiceovers.saveScript(scene.projectId, uid, scene.id, script);
+  }
+
+  /// Delete every voice-over in [project] — part of "delete all generated content".
+  Future<Result<void>> deleteAllVoiceovers(Project project) {
+    final uid = ref.read(authStateProvider).valueOrNull?.uid;
+    if (uid == null) {
+      return Future.value(const Result.err(AuthFailure('Sign in first.')));
+    }
+    return _voiceovers.deleteAll(project.id, uid);
+  }
+
+  /// Delete one scene's voice-over (script + audio) — a deliberate user action.
+  Future<Result<void>> deleteVoiceover(Scene scene) =>
+      _voiceovers.deleteVoiceover(scene.projectId, scene.id);
+
+  /// Remember the voice picked for [speaker] so it sounds the same in every scene.
+  Future<Result<Project>> setSpeakerVoice(
+    Project project,
+    String speaker,
+    String voice,
+  ) {
+    final next = {...project.voiceCast}
+      ..removeWhere((k, _) => k.toLowerCase() == speaker.toLowerCase())
+      ..[speaker] = voice;
+    return _repo.updateProject(project.copyWith(voiceCast: next));
+  }
+
+  /// Validate, save and generate one scene's voice-over. The server attaches the
+  /// audio to the scene's voice-over doc itself (so a closed app can't lose it);
+  /// the live stream then shows it. Progress lands in [voiceoverRunsProvider].
+  Future<Result<GeneratedSceneVoiceover>> generateSceneVoiceover({
+    required Project project,
+    required Scene scene,
+    required String script,
+    List<Character> characters = const [],
+    bool force = false,
+  }) async {
+    final cast = voiceoverCastNames(scene, project, characters);
+    final parsed = parseVoiceover(script, cast);
+    if (!parsed.isValid) {
+      return Result.err(ValidationFailure(parsed.error!));
+    }
+    _setVoiceRun(
+      scene.id,
+      const FrameRun(FrameRunStatus.running, tier: 'voiceover'),
+    );
+    // Keep the script even if generation fails, so nothing typed is lost.
+    final saved = await saveVoiceoverScript(scene, script);
+    if (saved case Err<void>(:final failure)) {
+      _setVoiceRun(
+        scene.id,
+        FrameRun(
+          FrameRunStatus.failed,
+          tier: 'voiceover',
+          message: failure.message,
+        ),
+      );
+      return Result.err(failure);
+    }
+    final res = await _voiceGen.generate(
+      projectId: project.id,
+      sceneId: scene.id,
+      script: script,
+      cast: cast,
+      voices: voicesForScene(project, scene, characters, parsed.speakers),
+      sceneDurationSec: scene.durationSec,
+      mood: sceneMood(scene),
+      title: project.title,
+      force: force,
+    );
+    _setVoiceRun(scene.id, switch (res) {
+      Ok<GeneratedSceneVoiceover>() => null, // the live doc shows the result
+      Err<GeneratedSceneVoiceover>(:final failure) => FrameRun(
+        FrameRunStatus.failed,
+        tier: 'voiceover',
+        message: failure.message,
+      ),
+    });
+    return res;
+  }
+
+  /// Draft a script from the narrator lines for every scene that has none, so the
+  /// creator can review them. Scenes that already have a script are left alone.
+  Future<Result<int>> draftAllVoiceoverScripts({
+    required List<Scene> scenes,
+    required Map<String, SceneVoiceover> voiceovers,
+  }) async {
+    var drafted = 0;
+    for (final sc in scenes) {
+      if ((voiceovers[sc.id]?.script ?? '').trim().isNotEmpty) continue;
+      final draft = draftVoiceoverScript(sc);
+      if (draft.isEmpty) continue;
+      final res = await saveVoiceoverScript(sc, draft);
+      if (res case Err<void>(:final failure)) return Result.err(failure);
+      drafted++;
+    }
+    return Result.ok(drafted);
+  }
+
+  /// Generate every voice-over that is still missing (or whose script changed
+  /// since it was voiced), in scene order. Scenes with no valid script, or one
+  /// already being generated, are skipped. Stops on a budget/auth/network/rate
+  /// limit; a failure on one scene doesn't stop the rest.
+  Future<Result<BatchFrameOutcome>> generateRemainingVoiceovers({
+    required Project project,
+    required List<Scene> scenes,
+    required Map<String, SceneVoiceover> voiceovers,
+    required List<Character> allCharacters,
+  }) {
+    return _withState(() async {
+      final todo = remainingVoiceoverScenes(
+        project: project,
+        scenes: scenes,
+        voiceovers: voiceovers,
+        allCharacters: allCharacters,
+      );
+      for (final sc in todo) {
+        _setVoiceRun(
+          sc.id,
+          const FrameRun(FrameRunStatus.queued, tier: 'voiceover'),
+        );
+      }
+      _setBatch(BatchRun(label: 'voice-overs', total: todo.length));
+      var done = 0;
+      var failed = 0;
+      String? stoppedAt;
+      for (final sc in todo) {
+        final res = await generateSceneVoiceover(
+          project: project,
+          scene: sc,
+          script: voiceovers[sc.id]!.script,
+          characters: sceneCastFor(sc, project, allCharacters),
+        );
+        switch (res) {
+          case Ok<GeneratedSceneVoiceover>():
+            done++;
+          case Err<GeneratedSceneVoiceover>(:final failure):
+            failed++;
+            if (_isBatchFatal(failure)) stoppedAt = failure.message;
+        }
+        _setBatch(
+          ref.read(batchRunProvider)?.copyWith(done: done, failed: failed),
+        );
+        if (stoppedAt != null) break;
+      }
+      for (final sc in todo) {
+        if (ref.read(voiceoverRunsProvider)[sc.id]?.status ==
+            FrameRunStatus.queued) {
+          _setVoiceRun(sc.id, null);
+        }
+      }
+      _setBatch(
+        ref
+            .read(batchRunProvider)
+            ?.copyWith(
+              done: done,
+              failed: failed,
+              finished: true,
+              stoppedReason: stoppedAt,
+            ),
+      );
+      return Result.ok(
+        BatchFrameOutcome(
+          total: todo.length,
+          done: done,
+          failed: failed,
+          stoppedReason: stoppedAt,
+        ),
+      );
+    });
+  }
+
   Future<Result<T>> _withState<T>(Future<Result<T>> Function() action) async {
     // Auto-dispose notifiers are only `read` by sheets/buttons, so nothing
     // listens during the await; hold the provider alive until state is written.
@@ -1894,6 +2112,78 @@ final frameRunsProvider = StateProvider<Map<String, FrameRun>>(
 final clipRunsProvider = StateProvider<Map<String, FrameRun>>(
   (ref) => const {},
 );
+
+/// Voice-over generation progress per scene id (tier = 'voiceover').
+final voiceoverRunsProvider = StateProvider<Map<String, FrameRun>>(
+  (ref) => const {},
+);
+
+/// Names a scene's voice-over may use besides the Narrator: the characters on
+/// its cast list (or the project's cast when it has none), as the frames and
+/// clips use them.
+List<String> voiceoverCastNames(
+  Scene scene,
+  Project project,
+  List<Character> all,
+) => [
+  for (final c in sceneCastFor(scene, project, all))
+    if (c.name.trim().isNotEmpty) c.name.trim(),
+];
+
+/// The voice for each of [speakers] in [scene]: the project-wide cast (creator
+/// picks + stable defaults), so a character sounds the same in every scene.
+Map<String, String> voicesForScene(
+  Project project,
+  Scene scene,
+  List<Character> all,
+  List<String> speakers,
+) {
+  final names = <String>{
+    kNarrator,
+    ...voiceoverCastNames(scene, project, all),
+    ...speakers,
+  }.toList();
+  final cast = projectVoiceCast(names, chosen: project.voiceCast);
+  return {for (final sp in speakers) sp: cast[sp] ?? kVoices.first};
+}
+
+/// Voice-overs are part of the Shorts flow for now (voiceover + music under the
+/// clips); regular long-form projects keep their existing audio path.
+bool voiceoverEnabled(Project project) => primaryRatio(project) == '9:16';
+
+/// Scenes whose voice-over still has to be generated: a valid saved script and
+/// either no audio yet or a script edited since it was voiced. Scenes with no
+/// script, an invalid one (unknown speaker…), or one being generated right now
+/// are left out — the server would refuse a second concurrent run anyway.
+List<Scene> remainingVoiceoverScenes({
+  required Project project,
+  required List<Scene> scenes,
+  required Map<String, SceneVoiceover> voiceovers,
+  required List<Character> allCharacters,
+}) {
+  final out = <Scene>[];
+  for (final sc in scenes) {
+    final v = voiceovers[sc.id];
+    final script = (v?.script ?? '').trim();
+    if (script.isEmpty || (v?.isGenerating() ?? false)) continue;
+    final cast = voiceoverCastNames(sc, project, allCharacters);
+    if (!parseVoiceover(script, cast).isValid) continue;
+    if (v != null && v.hasAudio && !v.isOutdated(cast)) continue;
+    out.add(sc);
+  }
+  return out;
+}
+
+/// Estimated credits to voice [speakers] speakers' lines in one scene (mirrors
+/// the server: one voice = 2, two or more = one multi-speaker call = 4).
+int voiceoverCredits(int speakers) => speakers >= 2 ? 4 : 2;
+
+/// The scene's mood ("Mood: joyful, celebratory."), used as the default delivery.
+String? sceneMood(Scene scene) {
+  final m = RegExp(r'Mood:\s*([^.\n]+)').firstMatch(scene.visualPrompt);
+  final v = m?.group(1)?.trim();
+  return (v == null || v.isEmpty) ? null : v;
+}
 
 /// Progress of the batch action in flight (or just finished): frames or clips.
 class BatchRun {

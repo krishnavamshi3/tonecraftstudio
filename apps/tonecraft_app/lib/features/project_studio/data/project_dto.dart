@@ -33,6 +33,10 @@ class ProjectDto {
       castRoles: _castRolesFromMap(
         (data['castRoles'] as Map?)?.cast<String, dynamic>(),
       ),
+      voiceCast: {
+        for (final e in (data['voiceCast'] as Map? ?? const {}).entries)
+          if (e.value is String) e.key as String: e.value as String,
+      },
       creditBudget: (data['creditBudget'] as num?)?.toDouble(),
       scriptText: data['scriptText'] as String?,
       transcriptText: data['transcriptText'] as String?,
@@ -107,6 +111,7 @@ class ProjectDto {
     if (p.projectType != null) map['projectType'] = p.projectType!.wire;
     if (p.entryMethod != null) map['entryMethod'] = p.entryMethod!.wire;
     // Written only when non-empty: the rules validate it as an optional map.
+    if (p.voiceCast.isNotEmpty) map['voiceCast'] = p.voiceCast;
     if (p.castRoles.isNotEmpty) {
       map['castRoles'] = {
         for (final e in p.castRoles.entries) e.key: e.value.wire,
