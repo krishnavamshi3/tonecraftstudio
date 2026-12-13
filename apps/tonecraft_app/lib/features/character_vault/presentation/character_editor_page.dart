@@ -357,6 +357,7 @@ class _CharacterEditorPageState extends ConsumerState<CharacterEditorPage> {
           imageUrl: _imageUrl,
           aiGenerated: _aiGenerated,
           parentCharacterId: _parent?.id,
+          memberCharacterIds: [for (final m in _members) m.id],
         );
     if (!mounted) return;
     setState(() => _busy = false);

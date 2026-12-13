@@ -211,6 +211,22 @@ test('7b2: character variant: parentCharacterId on create, immutable on update',
   );
 });
 
+// 7b3. A group character lists its members (<= 5) at creation; immutable after.
+test('7b3: group character: memberCharacterIds on create, immutable on update', async () => {
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  const group = { ...validCharacter('creatorUid', 'char_g1'), memberCharacterIds: ['char_1', 'char_2'] };
+  await assertSucceeds(setDoc(doc(db, 'characters', 'char_g1'), group));
+  await assertFails(
+    setDoc(doc(db, 'characters', 'char_g2'), {
+      ...validCharacter('creatorUid', 'char_g2'),
+      memberCharacterIds: ['a', 'b', 'c', 'd', 'e', 'f'],
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(db, 'characters', 'char_g1'), { memberCharacterIds: [], updatedAt: serverTimestamp() }),
+  );
+});
+
 // 7c. Image gallery: main + angles, views parallel to URLs, max 5.
 test('7c: character image gallery (main + back) validates views', async () => {
   const db = verified('creatorUid', 'creator@example.com').firestore();

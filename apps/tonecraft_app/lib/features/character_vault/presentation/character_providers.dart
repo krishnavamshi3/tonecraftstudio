@@ -193,6 +193,7 @@ class CharacterVaultController extends AutoDisposeAsyncNotifier<void> {
     required String? imageUrl,
     required bool aiGenerated,
     String? parentCharacterId,
+    List<String> memberCharacterIds = const [],
   }) async {
     final uid = ref.read(authStateProvider).valueOrNull?.uid;
     if (uid == null) {
@@ -250,6 +251,7 @@ class CharacterVaultController extends AutoDisposeAsyncNotifier<void> {
           ownerId: uid,
           projectId: projectId,
           parentCharacterId: parentCharacterId,
+          memberCharacterIds: memberCharacterIds,
           name: trimmed,
           tag: tag,
           source: aiGenerated

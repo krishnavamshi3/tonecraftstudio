@@ -580,10 +580,18 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
           ),
         );
       }
+      // Groups this project can use (Global or its own), by id -> member ids.
+      final all = ref.read(charactersStreamProvider).valueOrNull ?? const [];
+      final groups = {
+        for (final c in [...cast, ...all])
+          if (c.isGroup && (c.isGlobal || c.projectId == project.id))
+            c.id: c.memberCharacterIds,
+      };
       final scenes = scenesFromScript(
         projectId: project.id,
         ownerId: uid,
         scenes: report.scenes,
+        groups: groups,
         // Scripts may name a character by display name or by '@Tag' (the
         // validator reports the bare tag, e.g. 'MimiKitchen'): accept both.
         characterIdsByName: {

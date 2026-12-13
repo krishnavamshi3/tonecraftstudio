@@ -152,7 +152,7 @@ service cloud.firestore {
           'referenceImages', 'usedInProjects', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerId', 'projectId', 'parentCharacterId', 'name', 'tag', 'role', 'source',
+          'id', 'ownerId', 'projectId', 'parentCharacterId', 'memberCharacterIds', 'name', 'tag', 'role', 'source',
           'styleDna', 'lipSyncStyle', 'accentColor',
           'referenceImages', 'referenceImageViews', 'usedInProjects', 'createdAt', 'updatedAt'
         ])
@@ -162,6 +162,7 @@ service cloud.firestore {
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
         && isOptionalString(data, 'projectId', 128)
         && isOptionalString(data, 'parentCharacterId', 128)
+        && (!('memberCharacterIds' in data) || isValidStringList(data.memberCharacterIds, 5))
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && (!('role' in data) || isCastRole(data.role))
         && data.source in ['uploaded', 'ai_generated', 'starter_vault', 'google_flow']
