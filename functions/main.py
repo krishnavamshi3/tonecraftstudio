@@ -260,7 +260,7 @@ def direct_scenes(req: https_fn.Request) -> https_fn.Response:
     )
 
 
-@https_fn.on_request(timeout_sec=300)
+@https_fn.on_request(timeout_sec=300, memory=options.MemoryOption.GB_1)
 def generate_frame(req: https_fn.Request) -> https_fn.Response:
     """POST generate_frame — scene starting keyframe (docs/API_CONTRACT.md).
 
@@ -275,7 +275,8 @@ def generate_frame(req: https_fn.Request) -> https_fn.Response:
     )
 
 
-@https_fn.on_request(timeout_sec=540)
+# 1 GiB: a video response + extracted last frame exceeded the 256 MiB default (OOM -> 503).
+@https_fn.on_request(timeout_sec=540, memory=options.MemoryOption.GB_1)
 def generate_scene(req: https_fn.Request) -> https_fn.Response:
     """POST generate_scene — per-scene video clip (docs/API_CONTRACT.md).
 
