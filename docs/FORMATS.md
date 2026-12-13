@@ -55,3 +55,11 @@ Each scene maps 1:1 to a generated clip: visual prompt (Setting/Action/Mood), au
 
 The legacy duration-free `lyric`/`storyscript` text from `/generate-script` is **not** valid TCS v1;
 the AI script generator is updated to emit TCS in the story-flow slice.
+
+### @Tags and locations (TCS v1 extension)
+Every character and location has a stable `@Tag` derived from its name (`Mimi` → `@Mimi`,
+`Living Room` → `@LivingRoom`; case-insensitive). In a script, `@Mimi` and `Mimi` are the same
+character in `Cast`, `Characters`, Dialogue speakers and Action lines. New optional scene field
+`Location: @LivingRoom`. When the caller supplies its libraries (project + global), any `Location:`
+or inline `@Tag` mention (Setting, Dialogue, Action) that is not in them is a validation issue
+("unknown tag '@X'" / "unknown location '@X'") so the creator fixes it before scenes are generated.

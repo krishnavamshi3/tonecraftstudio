@@ -31,6 +31,7 @@ from ...domain.entities.scene import (
     SectionType,
 )
 from ...domain.failures import ProviderFailure, ValidationFailure
+from ...domain.locations import LocationRef, locations_block
 from ...domain.ports import (
     LedgerPort,
     SceneRedirectorPort,
@@ -56,6 +57,7 @@ class DirectScenesRequest:
     target_scene_id: str | None = None
     custom_instruction: str = ""
     cast: tuple[CastMember, ...] = ()
+    locations: tuple[LocationRef, ...] = ()
     existing_memory: ProjectMemory | None = None
     title: str = "Nursery Rhyme Project"
     visual_style: str = _DEFAULT_STYLE
@@ -233,7 +235,7 @@ def _cast_manifest(active_cast: list[CastMember]) -> str:
     if not active_cast:
         return "(No cast characters selected — describe child-friendly storybook characters clearly)"
     return "\n".join(
-        f'- id: "{c.id}", name: "{c.name}", role: "{c.role}", visualDna: "{c.style_dna[:180]}"'
+        f'- id: "{c.id}", tag: "{c.handle}", name: "{c.name}", role: "{c.role}", visualDna: "{c.style_dna[:180]}"'
         for c in active_cast
     )
 
@@ -289,8 +291,10 @@ PROJECT BRIEF:
 - Global Vocal Mode: {request.vocal_mode} (if offscreen_singer, set singingCharacterId="" and lipSyncIntensity="action_response" unless instrumental "reaction_only")
 - Story Concept: {request.concept or "Joyful nursery rhyme"}
 
-CAST ROSTER (ONLY use these characterIds):
+CAST ROSTER (ONLY use these characterIds; characters may be written as @Tag):
 {_cast_manifest(list(request.cast))}
+
+{locations_block(request.locations)}
 
 CURRENT PROJECT MEMORY FILE (v{memory.version}):
 - World Bible: {memory.world_bible or "(none yet)"}

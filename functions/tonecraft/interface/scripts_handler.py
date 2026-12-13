@@ -7,6 +7,7 @@ from typing import Any
 from ..application.scripts.generate_script_use_case import (
     CastMember,
     GenerateScriptRequest,
+    LocationInfo,
 )
 from ..container import Container
 from ..domain.entities.script import ScriptDocType
@@ -38,6 +39,7 @@ def handle_generate_script(
         current_script=_opt_str(body.get("currentScript")),
         cast=cast,
         project_id=_opt_str(body.get("projectId")),
+        locations=_locations_from(body.get("locations")),
     )
 
     result = container.generate_script_use_case().execute(request, user)
@@ -61,8 +63,25 @@ def _cast_from(value: Any) -> list[CastMember]:
                 name=name,
                 role=str(item.get("role") or "Character"),
                 style_dna=str(item.get("styleDna") or ""),
+                tag=str(item.get("tag") or ""),
             )
         )
+    return out
+
+
+def _locations_from(value: Any) -> list[LocationInfo]:
+    if not isinstance(value, list):
+        return []
+    out: list[LocationInfo] = []
+    for item in value:
+        if isinstance(item, dict) and str(item.get("name") or "").strip():
+            out.append(
+                LocationInfo(
+                    name=str(item["name"]).strip(),
+                    description=str(item.get("description") or ""),
+                    tag=str(item.get("tag") or ""),
+                )
+            )
     return out
 
 

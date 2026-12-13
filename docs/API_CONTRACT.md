@@ -249,7 +249,7 @@ Phase 3).
 (Remaining contracts are filled in as each capability is ported — Definition of Done step 1.)
 
 ## validate_format  *(Flows slice 2)*
-`POST validate_format` — body `{ kind: 'script'|'transcript', text, characters?: [names] }` →
+`POST validate_format` — body `{ kind: 'script'|'transcript', text, characters?: [names or @tags], locations?: [names or @tags] }` →
 `{ kind, valid, issues: [{line, message}], summary }`. Free (no model call, no credits). Formats: [FORMATS.md](./FORMATS.md).
 - `transcribe_song` response gains `tctText` (ToneCraft Transcript Format) alongside the legacy `transcriptText`.
 - `generate_script` with `docType: 'storyscript'` now emits TCS v1 (durations, mood, camera, actions) and the
@@ -265,3 +265,17 @@ Phase 3).
 - `assemble_video` body gains `useClipAudio: true` (story flow): no `audio.url` needed; each clip's own
   generated speech is kept (silence padded for short/silent clips). Animatic stills are refused in this mode.
 - TCS scene `Duration` is 1–15 s (one video clip).
+- `generate_script` body also accepts `characters[].tag` and `locations?: [{ name, description, tag? }]`; the prompt lists each as `@Tag = name: description` and the returned `issues` flag unknown tags.
+
+## @Tags + Locations  *(character/location consistency)*
+- **Tags:** every character and location has a unique `@Tag` (owner-wide, case-insensitive) derived from its name
+  (`Mimi` → `@Mimi`); stored as `tag` on `/characters/{id}` (optional on legacy docs → derived) and `/locations/{id}`.
+- **`/locations/{id}`** (Firestore-direct, owner-only, rules `isValidLocation`): `id, ownerId, projectId?, name, tag,
+  description, referenceImages[≤5], createdAt, updatedAt`. `projectId == null` ⇒ Global. Images: Storage `locations/{uid}/**`.
+- Function bodies for `recommend_scenes`, `direct_scenes`, `generate_frame`, `generate_scene_video` accept
+  `locations?: [{ name, tag?, description, referenceImages: [url] }]`; characters accept `tag`. Scenes accept `locationTag`.
+  The server also resolves any `@Tag` written in a scene's `visualPrompt`: tagged characters are added to the scene's
+  roster (frames) and the tagged location's description (+ first reference image for frames) joins the prompt.
+- `characters_generate` also accepts `kind: 'location'` (location prompt template, 16:9) and **edit mode**:
+  `baseImageUrl` + `editInstruction` attach the current image and apply only the requested change (`prompt` may be blank).
+  Ledger action reads "Edited …" in edit mode.

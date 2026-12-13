@@ -26,6 +26,7 @@ from ...domain.entities.authenticated_user import AuthenticatedUser
 from ...domain.entities.ledger import LedgerEntry
 from ...domain.entities.media import FetchedMedia
 from ...domain.failures import ProviderFailure, ValidationFailure
+from ...domain.locations import LocationRef, find_location
 from ...domain.ports import (
     LedgerPort,
     MediaFetchPort,
@@ -35,6 +36,7 @@ from ...domain.ports import (
     VideoStoragePort,
 )
 from ...domain.result import Err, Ok, Result
+from ...domain.tags import make_tag
 from ...infrastructure.ai.models import (
     clamp_video_duration,
     select_video_model,
@@ -56,6 +58,11 @@ class SceneCharacter:
     style_dna: str = ""
     lip_sync_style: str = ""
     reference_image_url: str = ""
+    tag: str = ""
+
+    @property
+    def handle(self) -> str:
+        return self.tag or make_tag(self.name)
 
 
 @dataclass(frozen=True)
@@ -88,6 +95,8 @@ class GenerateSceneRequest:
     prev_clip_url_16x9: str | None = None
     prev_clip_url_9x16: str | None = None
     project_id: str | None = None
+    locations: tuple[LocationRef, ...] = ()
+    location_tag: str | None = None
 
 
 @dataclass(frozen=True)
@@ -230,6 +239,12 @@ def build_scene_prompt(
         lines.append(f"World Bible Continuity: {request.world_bible[:350]}")
     if ref_notes:
         lines.append("Strict Visual References:\n" + "\n".join(ref_notes))
+    loc = find_location(request.locations, request.location_tag or "", request.visual_prompt)
+    if loc is not None:
+        lines.append(
+            f"Location ({loc.handle}, {loc.name}): {loc.description[:300]} Keep this "
+            "place's layout, palette and props consistent."
+        )
     lines.append(f"Scene Action: {request.visual_prompt}")
     if request.ideation_notes.strip():
         lines.append(f"Creator Direction Notes: {request.ideation_notes.strip()}")

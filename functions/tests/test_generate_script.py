@@ -28,7 +28,7 @@ def test_build_cast_list_text_defaults_when_empty():
 def test_build_cast_list_text_truncates_style_dna():
     long = CastMember(name="Luna", role="Lead Character", style_dna="x" * 300)
     text = build_cast_list_text([long])
-    assert text.startswith("Luna (Lead Character: ")
+    assert text.startswith("@Luna = Luna (Lead Character: ")
     # 120-char cap on styleDna
     assert "x" * 120 in text
     assert "x" * 121 not in text

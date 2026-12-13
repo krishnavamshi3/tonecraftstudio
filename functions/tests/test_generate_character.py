@@ -101,3 +101,52 @@ def test_provider_error_maps_to_provider_failure_and_no_billing():
     assert isinstance(result.failure, ProviderFailure)
     assert storage.saved == []
     assert ledger.entries == []
+
+
+def test_location_kind_uses_location_template_and_16x9():
+    use_case, image, _, ledger = _build()
+    result = use_case.execute(
+        GenerateCharacterRequest(name="Lawn", prompt="green lawn, picket fence", kind="location"),
+        USER,
+    )
+    assert isinstance(result, Ok)
+    assert "LOCATION reference" in image.last_request.prompt
+    assert image.last_request.aspect_ratio == "16:9"
+    assert 'location "Lawn"' in ledger.entries[0].action
+
+
+def test_edit_mode_attaches_base_image_and_allows_blank_prompt():
+    from tonecraft.infrastructure.media.fakes import InMemoryMediaFetch
+
+    image, storage, ledger = FakeImageGenerator(), InMemoryImageStorage(), InMemoryLedger()
+    media = InMemoryMediaFetch(data=b"png", mime_type="image/png")
+    use_case = GenerateCharacterImageUseCase(image, storage, ledger, media_fetch=media)
+    result = use_case.execute(
+        GenerateCharacterRequest(
+            name="Mimi",
+            prompt="",
+            base_image_url="https://x/mimi.png",
+            edit_instruction="change the eyes to grey",
+        ),
+        USER,
+    )
+    assert isinstance(result, Ok)
+    assert media.last_url == "https://x/mimi.png"
+    assert len(image.last_request.reference_images) == 1
+    assert "change the eyes to grey" in image.last_request.prompt
+    assert ledger.entries[0].action.startswith("Edited")
+
+
+def test_edit_without_base_image_or_fetch_fails_validation():
+    use_case, *_ = _build()
+    no_base = use_case.execute(
+        GenerateCharacterRequest(name="Mimi", prompt="", edit_instruction="x"), USER
+    )
+    assert isinstance(no_base.failure, ValidationFailure)
+    no_fetch = use_case.execute(
+        GenerateCharacterRequest(
+            name="Mimi", prompt="", edit_instruction="x", base_image_url="https://x/a.png"
+        ),
+        USER,
+    )
+    assert isinstance(no_fetch.failure, ValidationFailure)

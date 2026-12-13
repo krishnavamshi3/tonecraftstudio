@@ -30,5 +30,13 @@ def handle_validate_format(
         if isinstance(cast_raw, list)
         else None
     )
-    report = container.validate_format_use_case().execute(FormatKind(kind_raw), text, cast or None)
+    loc_raw = body.get("locations")
+    locations = (
+        tuple(str(c).strip() for c in loc_raw if str(c).strip())
+        if isinstance(loc_raw, list)
+        else None
+    )
+    report = container.validate_format_use_case().execute(
+        FormatKind(kind_raw), text, cast or None, locations
+    )
     return 200, report.to_contract()

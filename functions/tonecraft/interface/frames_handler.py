@@ -12,6 +12,7 @@ from ..application.frames.generate_frame_use_case import (
 from ..container import Container
 from ..domain.entities.job import JobType
 from ..domain.result import Err
+from .parsing import locations_from
 from .responses import error_response
 
 
@@ -72,6 +73,8 @@ def handle_generate_frame(
         prev_draft_frame_url=_opt_str(prev.get("draftFrameUrl")),
         prev_final_frame_url=_opt_str(prev.get("finalFrameUrl")),
         characters=characters,
+        locations=locations_from(body.get("locations")),
+        location_tag=_opt_str(scene.get("locationTag")),
         project_id=_opt_str(body.get("projectId")),
     )
 
@@ -105,6 +108,7 @@ def _to_character(c: dict[str, Any]) -> FrameCharacter:
         style_dna=str(c.get("styleDna") or ""),
         reference_image_url=first_ref,
         reference_image_urls=all_refs,
+        tag=str(c.get("tag") or ""),
     )
 
 

@@ -31,6 +31,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from ..tags import normalize_tag, unresolved_tags
 from .transcript_format import FormatIssue
 
 TCS_VERSION = 1
@@ -38,7 +39,7 @@ NARRATOR = "narrator"
 MAX_SCENE_SEC = 15.0  # a fresh video clip is at most 15s
 _SCENE = re.compile(r"^\[\s*Scene\s+(\d+)\s*:\s*(.+?)\s*\]$", re.IGNORECASE)
 _RANGE = re.compile(r"\[\s*(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*\]\s*$")
-_FIELDS = {"duration", "mood", "setting", "characters", "camera", "audio"}
+_FIELDS = {"duration", "mood", "setting", "location", "characters", "camera", "audio"}
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,7 @@ class TcsScene:
     audio: str
     dialogue: tuple[DialogueLine, ...]
     actions: tuple[ActionLine, ...]
+    location: str = ""  # '@LivingRoom' tag (optional); validated against known locations
 
 
 @dataclass(frozen=True)
@@ -93,12 +95,23 @@ class TcsParseResult:
 
 
 def _names(value: str) -> tuple[str, ...]:
-    return tuple(n.strip() for n in value.split(",") if n.strip())
+    # '@Mimi' and 'Mimi' are the same character: the bare name is canonical.
+    return tuple(n.strip().lstrip("@").strip() for n in value.split(",") if n.strip().lstrip("@"))
 
 
-def parse_script(text: str, known_characters: tuple[str, ...] | None = None) -> TcsParseResult:
-    """Parse + validate. `known_characters` (the project's cast) is checked when
-    given; otherwise the script's own `Cast:` header is the roster."""
+def _who(value: str) -> str:
+    return value.strip().lstrip("@").strip()
+
+
+def parse_script(
+    text: str,
+    known_characters: tuple[str, ...] | None = None,
+    known_locations: tuple[str, ...] | None = None,
+) -> TcsParseResult:
+    """Parse + validate. `known_characters` (project + global cast, names or
+    '@Tags') is checked when given; otherwise the script's own `Cast:` header is
+    the roster. `known_locations` (project + global) validates `Location:` and
+    inline '@Tag' mentions when given."""
     issues: list[FormatIssue] = []
     header: dict[str, str] = {}
     header_line: dict[str, int] = {}
@@ -166,6 +179,10 @@ def parse_script(text: str, known_characters: tuple[str, ...] | None = None) -> 
     cast = _names(header.get("cast", ""))
     roster = {c.lower() for c in (known_characters if known_characters is not None else cast)}
     roster.add(NARRATOR)
+    roster = {normalize_tag(r) for r in roster}
+    loc_roster = {normalize_tag(x) for x in (known_locations or ())}
+    # Inline @Tag mentions are only checkable when the caller supplied the libraries.
+    tag_roster = roster | loc_roster if known_locations is not None else None
     scenes: list[TcsScene] = []
     for i, rs in enumerate(raw_scenes, start=1):
         f, fl, n = rs["f"], rs["fl"], rs["number"]
@@ -200,6 +217,22 @@ def parse_script(text: str, known_characters: tuple[str, ...] | None = None) -> 
                         fl.get("characters", rs["no"]), f"Scene {n}: unknown character '{c}'"
                     )
                 )
+        location = f.get("location", "").strip()
+        if location and known_locations is not None:
+            if normalize_tag(location) not in loc_roster:
+                issues.append(
+                    FormatIssue(
+                        fl.get("location", rs["no"]),
+                        f"Scene {n}: unknown location '{location}' — add it to the project "
+                        "or global Locations, or fix the tag",
+                    )
+                )
+        if tag_roster is not None:
+            for key, text_value in (("setting", f.get("setting", "")),):
+                for t in unresolved_tags(text_value, tag_roster):
+                    issues.append(
+                        FormatIssue(fl.get(key, rs["no"]), f"Scene {n}: unknown tag '{t}'")
+                    )
         present = {c.lower() for c in chars} | {NARRATOR}
         if not rs["dialogue"] and not rs["action"]:
             issues.append(
@@ -207,15 +240,20 @@ def parse_script(text: str, known_characters: tuple[str, ...] | None = None) -> 
             )
         dialogue = []
         for no, who, said in rs["dialogue"]:
+            who = _who(who)
             if who.lower() not in present:
                 issues.append(
                     FormatIssue(no, f"Scene {n}: speaker '{who}' is not listed in Characters")
                 )
             if not said.strip('"“” '):
                 issues.append(FormatIssue(no, f"Scene {n}: empty dialogue for '{who}'"))
+            if tag_roster is not None:
+                for t in unresolved_tags(said, tag_roster):
+                    issues.append(FormatIssue(no, f"Scene {n}: unknown tag '{t}'"))
             dialogue.append(DialogueLine(who, said.strip().strip('"“”')))
         actions = []
         for no, who, what in rs["action"]:
+            who = _who(who)
             if who.lower() not in present or who.lower() == NARRATOR:
                 issues.append(
                     FormatIssue(
@@ -237,6 +275,9 @@ def parse_script(text: str, known_characters: tuple[str, ...] | None = None) -> 
                     )
             if not what:
                 issues.append(FormatIssue(no, f"Scene {n}: empty action for '{who}'"))
+            if tag_roster is not None:
+                for t in unresolved_tags(what, tag_roster):
+                    issues.append(FormatIssue(no, f"Scene {n}: unknown tag '{t}'"))
             actions.append(ActionLine(who, what, start, end))
         scenes.append(
             TcsScene(
@@ -250,6 +291,7 @@ def parse_script(text: str, known_characters: tuple[str, ...] | None = None) -> 
                 f.get("audio", ""),
                 tuple(dialogue),
                 tuple(actions),
+                location,
             )
         )
 

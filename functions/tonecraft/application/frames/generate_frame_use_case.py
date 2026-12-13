@@ -11,6 +11,7 @@ from ...domain.entities.authenticated_user import AuthenticatedUser
 from ...domain.entities.ledger import LedgerEntry
 from ...domain.entities.media import FetchedMedia
 from ...domain.failures import ProviderFailure, ValidationFailure
+from ...domain.locations import LocationRef
 from ...domain.ports import (
     ImageGenerationPort,
     ImageGenerationRequest,
@@ -19,6 +20,7 @@ from ...domain.ports import (
     MediaFetchPort,
 )
 from ...domain.result import Err, Ok, Result
+from ...domain.tags import extract_tags, make_tag, normalize_tag
 from ...infrastructure.ai.models import (
     frame_credits,
     select_frame_model,
@@ -41,6 +43,11 @@ class FrameCharacter:
     reference_image_url: str = ""
     # Every gallery view (main first). Falls back to `reference_image_url`.
     reference_image_urls: tuple[str, ...] = ()
+    tag: str = ""  # '@Mimi'; derived from the name when absent
+
+    @property
+    def handle(self) -> str:
+        return self.tag or make_tag(self.name)
 
     def reference_urls(self) -> tuple[str, ...]:
         if self.reference_image_urls:
@@ -75,6 +82,10 @@ class GenerateFrameRequest:
     prev_final_frame_url: str | None = None
     characters: tuple[FrameCharacter, ...] = ()
     project_id: str | None = None
+    # Library of places; the scene's own location is `location_tag` plus any
+    # '@Tag' mentioned in `visual_prompt`.
+    locations: tuple[LocationRef, ...] = ()
+    location_tag: str | None = None
 
 
 @dataclass(frozen=True)
@@ -97,7 +108,25 @@ class FrameResult:
 
 
 def scene_characters(request: GenerateFrameRequest) -> list[FrameCharacter]:
-    return [c for c in request.characters if c.id in request.character_ids]
+    """Characters picked for the scene, plus any referenced as '@Tag' in its prompt."""
+    mentioned = {normalize_tag(t) for t in extract_tags(request.visual_prompt)}
+    return [
+        c
+        for c in request.characters
+        if c.id in request.character_ids or normalize_tag(c.handle) in mentioned
+    ]
+
+
+def scene_location(request: GenerateFrameRequest) -> LocationRef | None:
+    """The scene's location: the explicit tag first, else the first '@Tag' in the prompt."""
+    wanted = [request.location_tag or "", *extract_tags(request.visual_prompt)]
+    for tag in wanted:
+        if not tag:
+            continue
+        for loc in request.locations:
+            if normalize_tag(loc.handle) == normalize_tag(tag):
+                return loc
+    return None
 
 
 def build_frame_prompt(
@@ -122,6 +151,13 @@ def build_frame_prompt(
             "redesign, restyle, swap or invent characters, and ignore any text "
             "description that contradicts a reference image. "
             f"The only characters in this frame are: {names}."
+        )
+    loc = scene_location(request)
+    if loc is not None:
+        lines.append(
+            f"LOCATION CONSISTENCY: this scene takes place in {loc.name} ({loc.handle}). "
+            f"{loc.description[:300]} Keep the same architecture, layout, palette and "
+            "props as the location reference image when one is provided."
         )
     lines.append(
         f'Scene {request.scene_index}: "{request.scene_title}" ({request.section_type}).'
@@ -301,6 +337,14 @@ class GenerateFrameUseCase:
                 f"is the {view} of character {ch.name} ({ch.role}): "
                 f"{ch.style_dna[:160]} - draw {ch.name} exactly like this image.",
                 character=True,
+            )
+
+        loc = scene_location(request)
+        if loc is not None and loc.reference_image_urls:
+            add(
+                loc.reference_image_urls[0],
+                f"is the LOCATION reference for {loc.name} ({loc.handle}) - match this "
+                "place's layout, palette and props.",
             )
 
         prev = request.prev_final_frame_url or request.prev_draft_frame_url or ""

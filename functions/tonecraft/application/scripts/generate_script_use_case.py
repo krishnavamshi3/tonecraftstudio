@@ -18,6 +18,7 @@ from ...domain.failures import ProviderFailure
 from ...domain.formats.script_format import parse_script
 from ...domain.ports import LedgerPort, TextGenerationPort
 from ...domain.result import Err, Ok, Result
+from ...domain.tags import make_tag
 from ...infrastructure.ai.models import (
     agent_credits,
     select_agent_model,
@@ -36,6 +37,24 @@ class CastMember:
     name: str
     role: str
     style_dna: str = ""
+    tag: str = ""  # '@Mimi'; derived from the name when absent
+
+    @property
+    def handle(self) -> str:
+        return self.tag or make_tag(self.name)
+
+
+@dataclass(frozen=True)
+class LocationInfo:
+    """A reusable place ('@LivingRoom') the script may be set in."""
+
+    name: str
+    description: str = ""
+    tag: str = ""
+
+    @property
+    def handle(self) -> str:
+        return self.tag or make_tag(self.name)
 
 
 @dataclass(frozen=True)
@@ -53,12 +72,27 @@ class GenerateScriptRequest:
     current_script: str | None = None
     cast: list[CastMember] = field(default_factory=list)
     project_id: str | None = None
+    locations: list[LocationInfo] = field(default_factory=list)
 
 
 def build_cast_list_text(cast: list[CastMember]) -> str:
     if not cast:
         return _DEFAULT_CAST
-    return "\n- ".join(f"{c.name} ({c.role}: {c.style_dna[:120]})" for c in cast)
+    return "\n- ".join(
+        f"{c.handle} = {c.name} ({c.role}: {c.style_dna[:120]})" for c in cast
+    )
+
+
+def build_locations_text(locations: list[LocationInfo]) -> str:
+    """Prompt block listing the usable '@Location' tags ('' when there are none)."""
+    if not locations:
+        return ""
+    lines = "\n- ".join(f"{loc.handle} = {loc.name}: {loc.description[:160]}" for loc in locations)
+    return (
+        "- Locations (reuse these; tag them as @Tag):\n- " + lines + "\n"
+        "- Tagging: refer to cast as @Tag and places as @Tag in Characters, Location, "
+        "Dialogue and Action. Never invent a tag that is not listed above.\n"
+    )
 
 
 def clean_script_text(raw: str) -> str:
@@ -100,7 +134,7 @@ PROJECT DETAILS:
 - Cast Characters:
 - {cast_list}
 {notes}
-
+{build_locations_text(request.locations)}
 REQUIRED OUTPUT FORMAT (plain text only - NO markdown code fences):
 Type: storyscript
 Version: 1
@@ -113,6 +147,7 @@ Cast: {cast_names}
 Duration: 10
 Mood: calm, wondering
 Setting: Where and when the scene takes place
+Location: @LocationTag (optional; only when Locations are listed above)
 Characters: Name1, Name2
 Camera: slow push-in, eye level
 Audio: soft ukulele, crickets
@@ -218,7 +253,8 @@ class GenerateScriptUseCase:
         issues: list[str] = []
         if is_story:
             known = tuple(c.name for c in request.cast) or None
-            issues = [str(i) for i in parse_script(script_text, known).issues]
+            known_locs = tuple(loc.handle for loc in request.locations) if request.locations else None
+            issues = [str(i) for i in parse_script(script_text, known, known_locs).issues]
         self._ledger.append(
             LedgerEntry(
                 owner_id=user.uid,

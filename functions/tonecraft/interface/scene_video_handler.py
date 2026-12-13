@@ -13,6 +13,7 @@ from ..application.scenes.generate_scene_use_case import (
 from ..container import Container
 from ..domain.entities.job import JobType
 from ..domain.result import Err
+from .parsing import locations_from
 from .responses import error_response
 
 
@@ -69,6 +70,8 @@ def handle_generate_scene(
         project_title=str(body.get("projectTitle") or "Nursery Rhyme Project"),
         world_bible=world_bible,
         characters=characters,
+        locations=locations_from(body.get("locations")),
+        location_tag=_opt_str(scene.get("locationTag")),
         prev_interaction_id_16x9=_opt_str(prev.get("videoInteractionId16x9")),
         prev_interaction_id_9x16=_opt_str(prev.get("videoInteractionId9x16")),
         prev_clip_url_16x9=_opt_str(prev.get("clip16x9Url")),
@@ -100,6 +103,7 @@ def _to_character(c: dict[str, Any]) -> SceneCharacter:
         style_dna=str(c.get("styleDna") or ""),
         lip_sync_style=str(c.get("lipSyncStyle") or ""),
         reference_image_url=first_ref,
+        tag=str(c.get("tag") or ""),
     )
 
 

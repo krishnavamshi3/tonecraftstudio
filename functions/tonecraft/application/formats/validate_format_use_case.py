@@ -43,6 +43,7 @@ def _scene_contract(s: TcsScene) -> dict[str, object]:
         "durationSec": s.duration_sec,
         "mood": s.mood,
         "setting": s.setting,
+        "location": s.location,
         "characters": list(s.characters),
         "camera": s.camera,
         "audio": s.audio,
@@ -65,12 +66,13 @@ class ValidateFormatUseCase:
         kind: FormatKind,
         text: str,
         known_characters: tuple[str, ...] | None = None,
+        known_locations: tuple[str, ...] | None = None,
     ) -> ValidationReport:
         if len(text) > MAX_FORMAT_CHARS:
             issue = {"line": 0, "message": f"File is too large (max {MAX_FORMAT_CHARS} chars)"}
             return ValidationReport(kind, False, [issue], {})
         if kind is FormatKind.script:
-            sres = parse_script(text, known_characters)
+            sres = parse_script(text, known_characters, known_locations)
             sdoc = sres.document
             return ValidationReport(
                 kind,

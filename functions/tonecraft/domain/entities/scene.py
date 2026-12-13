@@ -12,6 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from ..tags import make_tag
+
 
 class SectionType(StrEnum):
     OPENING_MUSIC = "Opening Music"
@@ -39,6 +41,11 @@ class CastMember:
     name: str
     role: str
     style_dna: str = ""
+    tag: str = ""  # '@Mimi'; derived from the name when absent
+
+    @property
+    def handle(self) -> str:
+        return self.tag or make_tag(self.name)
 
 
 @dataclass(frozen=True)

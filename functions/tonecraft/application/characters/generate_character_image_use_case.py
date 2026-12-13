@@ -7,13 +7,14 @@ from dataclasses import dataclass
 
 from ...domain.entities.authenticated_user import AuthenticatedUser
 from ...domain.entities.ledger import LedgerEntry
-from ...domain.entities.media import GeneratedCharacterResult
+from ...domain.entities.media import FetchedMedia, GeneratedCharacterResult
 from ...domain.failures import ProviderFailure, ValidationFailure
 from ...domain.ports import (
     ImageGenerationPort,
     ImageGenerationRequest,
     ImageStoragePort,
     LedgerPort,
+    MediaFetchPort,
 )
 from ...domain.result import Err, Ok, Result
 from ...infrastructure.ai.models import select_image_model, usd_for_credits
@@ -28,6 +29,17 @@ _PROMPT_TEMPLATE = (
 )
 
 
+_LOCATION_TEMPLATE = (
+    "Children's animation production LOCATION reference, wide establishing shot with "
+    "no characters, clear layout, consistent props and palette for multi-scene video "
+    "continuity, no text, no watermark: {prompt}"
+)
+_EDIT_TEMPLATE = (
+    "Edit the attached reference image. Apply ONLY this change and keep everything "
+    "else (identity, style, pose, framing, background) identical: {instruction}"
+)
+
+
 @dataclass(frozen=True)
 class GenerateCharacterRequest:
     name: str
@@ -37,6 +49,11 @@ class GenerateCharacterRequest:
     quality: str | None = None
     project_id: str | None = None
     project_title: str | None = None
+    kind: str = "character"  # 'character' | 'location'
+    # Edit mode (Flow-style "What do you want to change?"): the current image +
+    # the requested change; `prompt` may then be blank.
+    base_image_url: str | None = None
+    edit_instruction: str | None = None
 
 
 class GenerateCharacterImageUseCase:
@@ -47,7 +64,9 @@ class GenerateCharacterImageUseCase:
         ledger: LedgerPort,
         budget: BudgetGuard | None = None,
         rate_limiter: RateLimitGuard | None = None,
+        media_fetch: MediaFetchPort | None = None,
     ) -> None:
+        self._media = media_fetch
         self._image = image
         self._storage = storage
         self._ledger = ledger
@@ -59,10 +78,20 @@ class GenerateCharacterImageUseCase:
     ) -> Result[GeneratedCharacterResult]:
         name = request.name.strip()
         prompt = request.prompt.strip()
-        if not name or not prompt:
-            return Err(
-                ValidationFailure("Character name and visual description are required.")
-            )
+        instruction = (request.edit_instruction or "").strip()
+        is_location = request.kind == "location"
+        noun = "Location" if is_location else "Character"
+        editing = bool(instruction)
+        if editing and not request.base_image_url:
+            return Err(ValidationFailure("Editing needs the current image."))
+        if not name or (not prompt and not editing):
+            return Err(ValidationFailure(f"{noun} name and visual description are required."))
+        base_refs: tuple[FetchedMedia, ...] = ()
+        if editing:
+            fetched = self._fetch_base(request.base_image_url or "")
+            if fetched is None:
+                return Err(ValidationFailure("Could not load the current image to edit."))
+            base_refs = (fetched,)
 
         selection = select_image_model(
             request.image_model, request.image_size, quality=request.quality
@@ -87,10 +116,17 @@ class GenerateCharacterImageUseCase:
         try:
             image = self._image.generate(
                 ImageGenerationRequest(
-                    prompt=_PROMPT_TEMPLATE.format(prompt=prompt),
+                    prompt=(
+                        _EDIT_TEMPLATE.format(instruction=instruction)
+                        if editing
+                        else (_LOCATION_TEMPLATE if is_location else _PROMPT_TEMPLATE).format(
+                            prompt=prompt
+                        )
+                    ),
                     model=selection.model_id,
-                    aspect_ratio="1:1",
+                    aspect_ratio="16:9" if is_location else "1:1",
                     image_size=selection.image_size,
+                    reference_images=base_refs,
                 )
             )
         except Exception:  # noqa: BLE001 - map any provider error to a domain failure
@@ -111,7 +147,8 @@ class GenerateCharacterImageUseCase:
                     else "Global Character Vault"
                 ),
                 action=(
-                    f'Generated {"project" if scoped else "global"} character '
+                    f'{"Edited" if editing else "Generated"} '
+                    f'{"project" if scoped else "global"} {noun.lower()} '
                     f'"{name}" ({selection.image_size})'
                 ),
                 model=selection.model_id,
@@ -127,3 +164,11 @@ class GenerateCharacterImageUseCase:
                 style_dna=prompt,
             )
         )
+
+    def _fetch_base(self, url: str) -> FetchedMedia | None:
+        if self._media is None:
+            return None
+        try:
+            return self._media.fetch(url)
+        except Exception:  # noqa: BLE001 - surfaced as a validation error
+            return None

@@ -217,7 +217,12 @@ class Container:
     def generate_character_use_case(self) -> GenerateCharacterImageUseCase:
         image: ImageGenerationPort = self._registry.resolve("image", "gemini")
         return GenerateCharacterImageUseCase(
-            image, self._storage, self._ledger, self._budget, self._rate_limiter
+            image,
+            self._storage,
+            self._ledger,
+            self._budget,
+            self._rate_limiter,
+            self._media_fetch,
         )
 
     def manage_allowlist_use_case(self) -> ManageAllowlistUseCase:

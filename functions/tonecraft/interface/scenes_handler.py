@@ -12,6 +12,7 @@ from ..application.scenes.recommend_scenes_use_case import (
 from ..container import Container
 from ..domain.entities.scene import CastMember
 from ..domain.result import Err
+from .parsing import locations_from
 from .responses import error_response
 
 
@@ -50,6 +51,7 @@ def handle_recommend_scenes(
         target_age=str(body.get("targetAge") or "Toddlers 2–5 yrs"),
         vocal_mode=str(body.get("vocalMode") or "mixed"),
         cast=tuple(active_cast),
+        locations=locations_from(body.get("locations")),
         title=str(body.get("title") or "ToneCraft Video"),
         agent_model=_opt_str(body.get("agentModel")),
         project_id=_opt_str(body.get("projectId")),
@@ -67,6 +69,7 @@ def _to_cast(c: dict[str, Any]) -> CastMember:
         name=str(c.get("name") or ""),
         role=str(c.get("role") or ""),
         style_dna=str(c.get("styleDna") or ""),
+        tag=str(c.get("tag") or ""),
     )
 
 
