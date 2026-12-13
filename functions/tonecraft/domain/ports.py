@@ -18,7 +18,7 @@ from .entities.job import Job
 from .entities.ledger import LedgerEntry
 from .entities.media import FetchedMedia, GeneratedImage, GeneratedVideo
 from .entities.scene import RawDirectorResult, RawSceneRecommendation
-from .entities.scene_media import ClipClaim, ClipSnapshot
+from .entities.scene_media import ClipClaim, ClipSnapshot, VoiceoverClaim
 from .entities.studio_status import StudioModels
 from .entities.transcript import RawTranscription
 
@@ -210,6 +210,36 @@ class ScenePersistencePort(ABC):
         *,
         message: str,
     ) -> None: ...
+
+    @abstractmethod
+    def claim_voiceover(
+        self,
+        owner_id: str,
+        project_id: str,
+        scene_id: str,
+        *,
+        script: str,
+        force: bool,
+    ) -> VoiceoverClaim:
+        """Atomically decide + mark the voice-over `generating` when CLAIMED."""
+
+    @abstractmethod
+    def save_voiceover(
+        self,
+        owner_id: str,
+        project_id: str,
+        scene_id: str,
+        *,
+        url: str,
+        duration_sec: float,
+        text: str,
+    ) -> None: ...
+
+    @abstractmethod
+    def fail_voiceover(
+        self, owner_id: str, project_id: str, scene_id: str, *, message: str
+    ) -> None:
+        """Release a claim: back to `ready` if one exists, else `error`."""
 
 
 # --- AI capabilities ----------------------------------------------------------

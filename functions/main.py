@@ -22,6 +22,7 @@ from tonecraft.interface.admin_handler import handle_admin_allowlist
 from tonecraft.interface.assembly_handler import handle_assemble_video
 from tonecraft.interface.audio_handler import (
     handle_audio_probe,
+    handle_generate_scene_voiceover,
     handle_generate_song,
     handle_generate_voiceover,
 )
@@ -226,6 +227,23 @@ def generate_voiceover(req: https_fn.Request) -> https_fn.Response:
         "generate_voiceover",
         req,
         lambda body: handle_generate_voiceover(build_container(), bearer_token(req.headers), body),
+    )
+
+
+@https_fn.on_request(timeout_sec=120, memory=options.MemoryOption.MB_512)
+def generate_scene_voiceover(req: https_fn.Request) -> https_fn.Response:
+    """POST generate_scene_voiceover — one scene's multi-voice voice-over, attached
+    to the scene server-side (docs/API_CONTRACT.md).
+
+    Body: { projectId, sceneId, script, cast[], voices{}, sceneDurationSec?, mood?,
+    title?, force? }.
+    """
+    return _run(
+        "generate_scene_voiceover",
+        req,
+        lambda body: handle_generate_scene_voiceover(
+            build_container(), bearer_token(req.headers), body
+        ),
     )
 
 

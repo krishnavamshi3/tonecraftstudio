@@ -11,8 +11,10 @@ from ...domain.entities.scene_media import (
     ClaimOutcome,
     ClipClaim,
     ClipSnapshot,
+    VoiceoverClaim,
     clip_keys,
     decide_clip_claim,
+    decide_voiceover_claim,
     frame_keys,
     ready_snapshot,
 )
@@ -116,6 +118,7 @@ class InMemoryScenePersistence(ScenePersistencePort):
 
     def __init__(self, *, now: float = 1000.0) -> None:
         self.docs: dict[tuple[str, str], dict[str, Any]] = {}
+        self._voiceovers: dict[tuple[str, str], dict[str, Any]] = {}
         self.now = now
         self.fail_saves = False
 
@@ -244,3 +247,74 @@ class InMemoryScenePersistence(ScenePersistencePort):
         url_key, status_key = frame_keys(tier)
         doc[status_key] = "ready" if doc.get(url_key) else "error"
         doc["errorMessage"] = message
+
+
+    # Voice-overs live in their own doc per scene (mirrors the Firestore adapter).
+    @property
+    def voiceovers(self) -> dict[tuple[str, str], dict[str, Any]]:
+        return self._voiceovers
+
+    def claim_voiceover(
+        self,
+        owner_id: str,
+        project_id: str,
+        scene_id: str,
+        *,
+        script: str,
+        force: bool,
+    ) -> VoiceoverClaim:
+        scene = self.docs.get((project_id, scene_id))
+        if scene is None:
+            return VoiceoverClaim(ClaimOutcome.NOT_FOUND)
+        if scene.get("ownerId") != owner_id:
+            return VoiceoverClaim(ClaimOutcome.FORBIDDEN)
+        key = (project_id, scene_id)
+        doc = self._voiceovers.get(key, {"ownerId": owner_id})
+        claim = decide_voiceover_claim(
+            doc,
+            owner_id=owner_id,
+            script=script,
+            force=force,
+            now=self.now,
+            updated_at=doc.get("updatedAt"),
+        )
+        if claim.outcome is ClaimOutcome.CLAIMED:
+            fresh = key not in self._voiceovers
+            doc = self._voiceovers.setdefault(key, {"ownerId": owner_id})
+            doc["status"] = "generating"
+            doc["updatedAt"] = self.now
+            if fresh:
+                doc["script"] = script
+        return claim
+
+    def save_voiceover(
+        self,
+        owner_id: str,
+        project_id: str,
+        scene_id: str,
+        *,
+        url: str,
+        duration_sec: float,
+        text: str,
+    ) -> None:
+        if self.fail_saves:
+            raise RuntimeError("firestore down")
+        if self._doc(owner_id, project_id, scene_id) is None:
+            return
+        self._voiceovers.setdefault((project_id, scene_id), {"ownerId": owner_id}).update(
+            url=url,
+            status="ready",
+            durationSec=round(duration_sec, 2),
+            text=text,
+            updatedAt=self.now,
+        )
+
+    def fail_voiceover(
+        self, owner_id: str, project_id: str, scene_id: str, *, message: str
+    ) -> None:
+        if self._doc(owner_id, project_id, scene_id) is None:
+            return
+        doc = self._voiceovers.setdefault((project_id, scene_id), {"ownerId": owner_id})
+        doc["status"] = "ready" if doc.get("url") else "error"
+        doc["errorMessage"] = message[:500]
+        doc["updatedAt"] = self.now

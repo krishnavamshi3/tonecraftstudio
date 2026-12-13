@@ -35,6 +35,7 @@ see [ENV_SETUP.md](./ENV_SETUP.md)) and disabled by default. Design: [ADR-0008](
 | 15 | POST | `/api/projects/:id/generate-script` | script gen | 2 |
 | 16 | POST | `/api/projects/:id/generate-song` | music gen (Lyria) | 2 |
 | 17 | POST | `/api/projects/:id/generate-voiceover` | TTS | 2 |
+| 17b | POST | `generate_scene_voiceover` | per-scene multi-voice voice-over (new) | — |
 | 18 | POST | `/api/projects/:id/transcribe-song` | transcription | 2 |
 | 19 | POST | `/api/projects/:id/recommend-scenes` | scene plan | 3 |
 | 20 | POST | `/api/projects/:id/agent-direct` | re‑prompt scene/timeline | 3 |
@@ -157,6 +158,26 @@ The client uploads the audio file straight to Cloud Storage, then calls these (a
   `[{ text, speaker, style? }]` — supplying ≥2 `speakers` + `turns` auto-selects the multi-speaker model.
   `mimeType` ∈ {audio/mp3 (default), audio/ogg_opus, audio/wav, audio/l16, audio/alaw, audio/mulaw}. There is
   no discrete pitch field — pitch/mood/expression are driven by the per-span `style` text.
+- `generate_scene_voiceover` — **one scene's voice-over, every line attributed to a speaker** (Bearer ID token).
+  request `{ projectId, sceneId, script, cast: [name], voices?: { "<speaker>": "<voice>" }, sceneDurationSec?,`
+  `mood?, title?, force? }` → `{ audio: { url, mimeType, durationSec }, voices: { "<speaker>": "<voice>" },`
+  `fitsScene, alreadyReady, modelUsed, creditsUsed }`.
+  - `script` is plain text, one spoken line per row: `Speaker: text`, optionally `Speaker [style]: text`
+    (style = mood/expression for that line). **Every non-blank line must name its speaker** (no guessing);
+    a speaker is `Narrator` or a name in `cast` (the scene's characters), matched case-insensitively. An unknown
+    speaker / a line with no speaker / an empty or >2000-char script → `400 validation` naming the problem.
+  - **Voices:** each speaker gets a **distinct** voice within the scene (Kore, Puck, Zephyr, Charon, Fenrir → at
+    most 5 speakers per scene). A valid, still-free `voices` entry is honoured; otherwise the next free voice.
+  - 1 speaker → single-voice TTS (2 credits); 2+ speakers → one multi-speaker call (4 credits) so the exchange
+    keeps its order and timing.
+  - **Server-side attach:** the result is written to `projects/{p}/voiceovers/{sceneId}` (`status`, `url`,
+    `durationSec`, `text`) by the backend — a closed app cannot lose it. The creator writes **only** that doc's
+    `script` (firestore.rules); the media fields are server-only.
+  - **Never pay twice:** the same canonical script already `ready` → returns it, `alreadyReady: true`, 0 credits;
+    a changed script regenerates; `force: true` re-renders. A second request while one runs → `409 in_progress`;
+    a run stuck >10 min is reclaimable. A failure releases the claim (`error`, or back to `ready` if one exists).
+  - `fitsScene` is `false` when the audio is longer than `sceneDurationSec` (+0.5 s) — the UI warns; assembly
+    fits it to the clip.
 
 ## AI Director — recommend scenes (Phase 3)
 

@@ -8,6 +8,9 @@ import os
 
 from .application.admin.manage_allowlist_use_case import ManageAllowlistUseCase
 from .application.assembly.assemble_video_use_case import AssembleVideoUseCase
+from .application.audio.generate_scene_voiceover_use_case import (
+    GenerateSceneVoiceoverUseCase,
+)
 from .application.audio.generate_song_use_case import GenerateSongUseCase
 from .application.audio.generate_voiceover_use_case import (
     GenerateVoiceoverUseCase,
@@ -275,6 +278,11 @@ class Container:
             self._ledger,
             self._budget,
             self._rate_limiter,
+        )
+
+    def generate_scene_voiceover_use_case(self) -> GenerateSceneVoiceoverUseCase:
+        return GenerateSceneVoiceoverUseCase(
+            self.generate_voiceover_use_case(), self._scene_media
         )
 
     def recommend_scenes_use_case(self) -> RecommendScenesUseCase:

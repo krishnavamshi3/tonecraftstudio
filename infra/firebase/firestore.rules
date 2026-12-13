@@ -545,6 +545,51 @@ service cloud.firestore {
           && isOwner(existing().ownerId)
           && ownsExistingProject(projectId);
       }
+
+      // --- Subcollection: /projects/{projectId}/voiceovers/{sceneId} ---
+      // A scene's voice-over: the creator writes ONLY the `script` (who says
+      // what); url / status / duration / text are written by the server (Admin
+      // SDK bypasses rules), so a client can never forge generated audio. Kept
+      // out of the scene doc, whose rule is already at the 1000-expression limit.
+      match /voiceovers/{sceneId} {
+        allow get: if isApprovedUser()
+          && isValidId(projectId)
+          && isValidId(sceneId)
+          && (resource == null || isOwner(existing().ownerId))
+          && ownsExistingProject(projectId);
+
+        allow list: if isApprovedUser()
+          && isValidId(projectId)
+          && existing().ownerId == request.auth.uid
+          && ownsExistingProject(projectId);
+
+        allow create: if isApprovedUser()
+          && isValidId(projectId)
+          && isValidId(sceneId)
+          && incoming().keys().hasOnly(['ownerId', 'projectId', 'sceneId', 'script', 'updatedAt'])
+          && incoming().ownerId == request.auth.uid
+          && incoming().projectId == projectId
+          && incoming().sceneId == sceneId
+          && incoming().script is string && incoming().script.size() <= 2000
+          && incoming().updatedAt == request.time
+          && ownsExistingProject(projectId);
+
+        allow update: if isApprovedUser()
+          && isValidId(projectId)
+          && isValidId(sceneId)
+          && isOwner(existing().ownerId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['script', 'updatedAt'])
+          && incoming().script is string && incoming().script.size() <= 2000
+          && incoming().updatedAt == request.time
+          && ownsExistingProject(projectId);
+
+        allow delete: if isApprovedUser()
+          && isValidId(projectId)
+          && isValidId(sceneId)
+          && resource != null
+          && isOwner(existing().ownerId)
+          && ownsExistingProject(projectId);
+      }
     }
 
     // --- Collection: /creditLedger/{entryId} ---
