@@ -118,3 +118,23 @@ def test_scene_prompt_and_director_blocks_carry_location():
     assert "Location (@Lawn, Lawn): green, picket fence" in prompt
     assert '@Lawn: "Lawn" — green, picket fence' in locations_block((loc,))
     assert locations_block(()) == ""
+
+
+def test_explicit_scene_location_tag_selects_location_without_prompt_mention():
+    from tonecraft.application.frames.generate_frame_use_case import (
+        GenerateFrameRequest,
+        scene_location,
+    )
+    from tonecraft.domain.locations import LocationRef
+
+    req = GenerateFrameRequest(
+        scene_id="s",
+        scene_index=1,
+        scene_title="t",
+        section_type="verse",
+        visual_prompt="a quiet moment",
+        locations=(LocationRef("Living Room"), LocationRef("Lawn")),
+        location_tag="@lawn",
+    )
+    assert scene_location(req).name == "Lawn"
+    assert scene_location(GenerateFrameRequest("s", 1, "t", "v", "no tags")) is None

@@ -279,3 +279,8 @@ Phase 3).
 - `characters_generate` also accepts `kind: 'location'` (location prompt template, 16:9) and **edit mode**:
   `baseImageUrl` + `editInstruction` attach the current image and apply only the requested change (`prompt` may be blank).
   Ledger action reads "Edited …" in edit mode.
+- **Scene `locationTag`** (optional `'@Tag'` string on `/projects/{id}/scenes/{sceneId}`, rules-validated, null ok): the
+  library location the scene is set in. Set from the script's `Location:` field when scenes are built from a script, or
+  via the scene card's location picker. The client sends it as `scene.locationTag` to `generate_frame` /
+  `generate_scene_video` / `direct_scenes`; frames then attach the location's reference image + description.
+  An explicit `locationTag` wins over an `@Tag` mentioned in `visualPrompt`.
