@@ -39,6 +39,13 @@ class FrameCharacter:
     role: str
     style_dna: str = ""
     reference_image_url: str = ""
+    # Every gallery view (main first). Falls back to `reference_image_url`.
+    reference_image_urls: tuple[str, ...] = ()
+
+    def reference_urls(self) -> tuple[str, ...]:
+        if self.reference_image_urls:
+            return self.reference_image_urls
+        return (self.reference_image_url,) if self.reference_image_url else ()
 
 
 @dataclass(frozen=True)
@@ -104,6 +111,18 @@ def build_frame_prompt(
         lines.append(f"Project World Bible: {request.world_bible[:450]}")
     if ref_notes:
         lines.append("Visual References:\n" + "\n".join(ref_notes))
+    roster = [c for c in scene_characters(request)]
+    if roster:
+        names = ", ".join(c.name for c in roster)
+        lines.append(
+            "CHARACTER CONSISTENCY (highest priority): the character reference "
+            "images are the ONLY source of truth for how each character looks. "
+            "Draw each character EXACTLY as in its reference image - same species, "
+            "face, body shape, proportions, colors, markings and outfit. Do NOT "
+            "redesign, restyle, swap or invent characters, and ignore any text "
+            "description that contradicts a reference image. "
+            f"The only characters in this frame are: {names}."
+        )
     lines.append(
         f'Scene {request.scene_index}: "{request.scene_title}" ({request.section_type}).'
     )
@@ -255,20 +274,41 @@ class GenerateFrameUseCase:
                 "reprompt instructions.",
             )
 
-        for ch in scene_characters(request)[:4]:
-            if len(images) >= 4:
+        has_prev = bool(
+            request.prev_final_frame_url or request.prev_draft_frame_url
+        )
+        # Reserve one slot for the previous keyframe; characters fill the rest.
+        budget = max(1, (_MAX_PARTS - 1) - len(images) - (1 if has_prev else 0))
+        roster = scene_characters(request)[:4]
+        queue: list[tuple[FrameCharacter, str, int]] = []
+        # Round-robin so every character gets its main image first, then extra
+        # views (back/side) while budget remains.
+        depth = 0
+        while len(queue) < budget:
+            added = False
+            for ch in roster:
+                urls = ch.reference_urls()
+                if depth < len(urls) and len(queue) < budget:
+                    queue.append((ch, urls[depth], depth))
+                    added = True
+            if not added:
                 break
+            depth += 1
+        for ch, url, depth in queue:
+            view = "main reference" if depth == 0 else f"alternate view #{depth}"
             add(
-                ch.reference_image_url,
-                f"is character {ch.name} ({ch.role}): {ch.style_dna[:160]}",
+                url,
+                f"is the {view} of character {ch.name} ({ch.role}): "
+                f"{ch.style_dna[:160]} - draw {ch.name} exactly like this image.",
                 character=True,
             )
 
         prev = request.prev_final_frame_url or request.prev_draft_frame_url or ""
         add(
             prev,
-            f"is the PREVIOUS SCENE ({request.prev_scene_title}) keyframe — match "
-            "the world palette, lighting, and character scale for continuity.",
+            f"is the PREVIOUS SCENE ({request.prev_scene_title}) keyframe — use it "
+            "ONLY for world palette, lighting and scale continuity; do not copy "
+            "its characters if they differ from the character references.",
         )
         return images, notes
 

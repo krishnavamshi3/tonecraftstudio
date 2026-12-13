@@ -1,6 +1,7 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../../../design_system/app_shell.dart';
+import '../../../design_system/confirm_dialog.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tonecraft_core/tonecraft_core.dart';
@@ -532,6 +533,80 @@ Future<String?> _askDirectorInstruction(
 /// Scene timeline: the AI director's plan, surfaced live from Firestore with a
 /// per-scene review gate (approval + frame status build in the next slice).
 class _ScenesSection extends ConsumerWidget {
+  Future<void> _draftAll(
+    BuildContext context,
+    WidgetRef ref,
+    List<Scene> scenes,
+  ) async {
+    final redo = scenes.isNotEmpty && scenes.every((s) => s.hasDraftFrame);
+    final count = redo
+        ? scenes.length
+        : scenes.where((s) => !s.hasDraftFrame).length;
+    if (count == 0) return;
+    final ok = await confirmAction(
+      context,
+      title: redo ? 'Redraft all frames?' : 'Draft $count frame(s)?',
+      message:
+          'This generates $count draft starting frame(s), one after another, '
+          'using each character\'s images for consistency. Each frame uses '
+          'credits.',
+      confirmLabel: 'Generate',
+    );
+    if (!ok || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final chars = ref.read(charactersStreamProvider).valueOrNull ?? const [];
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .generateDraftFrames(
+          project: project,
+          scenes: scenes,
+          allCharacters: chars,
+          redo: redo,
+        );
+    switch (res) {
+      case Ok<BatchFrameOutcome>(:final value):
+        messenger.showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 8),
+            content: Text(
+              value.stoppedReason == null
+                  ? '${value.done} draft frame(s) ready.'
+                  : '${value.done} of ${value.total} draft frame(s) ready. '
+                        'Stopped: ${value.stoppedReason}',
+            ),
+          ),
+        );
+      case Err<BatchFrameOutcome>(:final failure):
+        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
+  }
+
+  Future<void> _approveAll(
+    BuildContext context,
+    WidgetRef ref,
+    List<Scene> scenes,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final res = await ref
+        .read(projectStudioControllerProvider.notifier)
+        .approveAllFrames(scenes);
+    switch (res) {
+      case Ok<int>(:final value):
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              value == 0
+                  ? 'Nothing to approve — generate frames first, or all are '
+                        'already approved.'
+                  : 'Approved $value scene(s).',
+            ),
+          ),
+        );
+      case Err<int>(:final failure):
+        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+    }
+  }
+
   const _ScenesSection({
     required this.project,
     required this.busy,
@@ -597,6 +672,44 @@ class _ScenesSection extends ConsumerWidget {
                 onPressed: canPlan ? onRecommend : null,
                 icon: const Icon(Icons.auto_awesome_outlined),
                 label: Text(hasScenes ? 'Re-plan (AI)' : 'Recommend scenes'),
+              ),
+            if (hasScenes)
+              Tooltip(
+                message:
+                    'Generate a low-res draft starting frame for every scene '
+                    'that has none, in order',
+                child: FilledButton.tonalIcon(
+                  onPressed: busy
+                      ? null
+                      : () => _draftAll(
+                          context,
+                          ref,
+                          scenesAsync.valueOrNull ?? const [],
+                        ),
+                  icon: const Icon(Icons.image_outlined),
+                  label: Text(
+                    (scenesAsync.valueOrNull ?? const []).every(
+                          (s) => s.hasDraftFrame,
+                        )
+                        ? 'Redraft all frames'
+                        : 'Draft all frames',
+                  ),
+                ),
+              ),
+            if (hasScenes)
+              Tooltip(
+                message: 'Approve every scene that has a frame',
+                child: FilledButton.tonalIcon(
+                  onPressed: busy
+                      ? null
+                      : () => _approveAll(
+                          context,
+                          ref,
+                          scenesAsync.valueOrNull ?? const [],
+                        ),
+                  icon: const Icon(Icons.done_all_rounded),
+                  label: const Text('Approve all'),
+                ),
               ),
             if (hasScenes)
               Tooltip(
@@ -825,10 +938,8 @@ class _SceneTile extends ConsumerWidget {
     );
   }
 
-  List<Character> _sceneCharacters() {
-    final ids = scene.characterIds.toSet();
-    return allCharacters.where((c) => ids.contains(c.id)).toList();
-  }
+  List<Character> _sceneCharacters() =>
+      sceneCastFor(scene, project, allCharacters);
 
   Future<void> _frame(
     BuildContext context,

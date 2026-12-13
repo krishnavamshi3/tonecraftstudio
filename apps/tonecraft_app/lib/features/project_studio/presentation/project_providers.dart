@@ -735,46 +735,152 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     Scene? previousScene,
     List<Character> characters = const [],
     String? repromptInstruction,
+  }) {
+    return _withState(
+      () => _frameCore(
+        scene: scene,
+        project: project,
+        tier: tier,
+        previousScene: previousScene,
+        characters: characters,
+        repromptInstruction: repromptInstruction,
+      ),
+    );
+  }
+
+  Future<Result<Scene>> _frameCore({
+    required Scene scene,
+    required Project project,
+    required String tier,
+    Scene? previousScene,
+    List<Character> characters = const [],
+    String? repromptInstruction,
   }) async {
     final isFinal = tier == 'final';
     final reprompting = repromptInstruction != null && scene.hasDraftFrame;
-    return _withState(() async {
-      final res = await _frameGen.generate(
-        tier: tier,
-        scene: scene,
-        aspectRatio: project.deliverables.generate16x9 ? '16:9' : '9:16',
-        visualStyle: project.visualStyle,
-        projectTitle: project.title,
-        projectId: project.id,
-        worldBible: project.agentMemory?.worldBible ?? '',
-        previousScene: previousScene,
-        characters: characters,
-        castRoles: project.castRoles,
-        imageModel: project.deliverables.imageModel,
-        imageSize: project.deliverables.imageSize,
-        repromptInstruction: repromptInstruction,
-        useCurrentFrameAsBase: reprompting,
+    // The character image is what keeps a character consistent; without one
+    // the model invents a look, so refuse before spending credits.
+    final imageless = [
+      for (final c in characters)
+        if (c.images.isEmpty) c.name,
+    ];
+    if (imageless.isNotEmpty) {
+      return Result.err(
+        ValidationFailure(
+          'Scene ${scene.index}: add an image for ${imageless.join(', ')} '
+          'first — the character image is used to keep them consistent in '
+          'every frame and video.',
+        ),
       );
-      if (res case Err<GeneratedFrame>(:final failure)) {
-        return Result.err(failure);
+    }
+    final res = await _frameGen.generate(
+      tier: tier,
+      scene: scene,
+      aspectRatio: project.deliverables.generate16x9 ? '16:9' : '9:16',
+      visualStyle: project.visualStyle,
+      projectTitle: project.title,
+      projectId: project.id,
+      worldBible: project.agentMemory?.worldBible ?? '',
+      previousScene: previousScene,
+      characters: characters,
+      castRoles: project.castRoles,
+      imageModel: project.deliverables.imageModel,
+      imageSize: project.deliverables.imageSize,
+      repromptInstruction: repromptInstruction,
+      useCurrentFrameAsBase: reprompting,
+    );
+    if (res case Err<GeneratedFrame>(:final failure)) {
+      return Result.err(failure);
+    }
+    final frame = (res as Ok<GeneratedFrame>).value;
+    final history = reprompting
+        ? scene.repromptHistoryCount + 1
+        : scene.repromptHistoryCount;
+    final updated = isFinal
+        ? scene.copyWith(
+            finalFrameUrl: frame.frameUrl,
+            finalFrameStatus: 'ready',
+            finalFrameSize: frame.imageSize,
+            repromptHistoryCount: history,
+          )
+        : scene.copyWith(
+            draftFrameUrl: frame.frameUrl,
+            draftFrameStatus: 'ready',
+            repromptHistoryCount: history,
+          );
+    return _scenes.updateScene(updated);
+  }
+
+  /// Generate draft starting frames for every scene in [scenes], one after the
+  /// other (each frame uses the previous scene's keyframe for continuity).
+  /// Scenes that already have a draft are skipped unless [redo]. Stops at the
+  /// first failure (budget, rate limit, missing character image…) and reports
+  /// how far it got.
+  Future<Result<BatchFrameOutcome>> generateDraftFrames({
+    required Project project,
+    required List<Scene> scenes,
+    required List<Character> allCharacters,
+    bool redo = false,
+    void Function(int done, int total)? onProgress,
+  }) {
+    return _withState(() async {
+      final todo = [
+        for (final s in scenes)
+          if (redo || !s.hasDraftFrame) s.id,
+      ];
+      var done = 0;
+      String? stoppedAt;
+      Scene? prev;
+      for (final original in scenes) {
+        // The previous scene as it is now (just regenerated, or as stored).
+        final previous = prev;
+        if (!todo.contains(original.id)) {
+          prev = original;
+          continue;
+        }
+        onProgress?.call(done, todo.length);
+        final res = await _frameCore(
+          scene: original,
+          project: project,
+          tier: 'draft',
+          previousScene: previous,
+          characters: sceneCastFor(original, project, allCharacters),
+        );
+        switch (res) {
+          case Ok<Scene>(:final value):
+            done++;
+            prev = value;
+          case Err<Scene>(:final failure):
+            stoppedAt = failure.message;
+        }
+        if (stoppedAt != null) break;
       }
-      final frame = (res as Ok<GeneratedFrame>).value;
-      final history = reprompting
-          ? scene.repromptHistoryCount + 1
-          : scene.repromptHistoryCount;
-      final updated = isFinal
-          ? scene.copyWith(
-              finalFrameUrl: frame.frameUrl,
-              finalFrameStatus: 'ready',
-              finalFrameSize: frame.imageSize,
-              repromptHistoryCount: history,
-            )
-          : scene.copyWith(
-              draftFrameUrl: frame.frameUrl,
-              draftFrameStatus: 'ready',
-              repromptHistoryCount: history,
-            );
-      return _scenes.updateScene(updated);
+      onProgress?.call(done, todo.length);
+      return Result.ok(
+        BatchFrameOutcome(
+          total: todo.length,
+          done: done,
+          stoppedReason: stoppedAt,
+        ),
+      );
+    });
+  }
+
+  /// Approve every scene that has a frame and is not approved yet. Returns how
+  /// many were approved.
+  Future<Result<int>> approveAllFrames(List<Scene> scenes) {
+    return _withState(() async {
+      var count = 0;
+      for (final s in scenes) {
+        final hasFrame = s.hasDraftFrame || s.hasFinalFrame;
+        if (!hasFrame || s.sceneApproved) continue;
+        final res = await _scenes.updateScene(s.copyWith(sceneApproved: true));
+        if (res case Err<Scene>(:final failure)) {
+          return Result.err(failure);
+        }
+        count++;
+      }
+      return Result.ok(count);
     });
   }
 
@@ -910,6 +1016,36 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       link.close();
     }
   }
+}
+
+/// Outcome of "draft all frames".
+class BatchFrameOutcome {
+  const BatchFrameOutcome({
+    required this.total,
+    required this.done,
+    this.stoppedReason,
+  });
+
+  final int total;
+  final int done;
+
+  /// Why it stopped early (null = every scene was processed).
+  final String? stoppedReason;
+}
+
+/// Characters to send for [scene]'s frames/clips: the ones on its character
+/// list, or — when the list is empty — the project's own cast, so a scene never
+/// goes to the model without character references.
+List<Character> sceneCastFor(
+  Scene scene,
+  Project project,
+  List<Character> all,
+) {
+  final ids = scene.characterIds.toSet();
+  final onScene = all.where((c) => ids.contains(c.id)).toList();
+  if (onScene.isNotEmpty) return onScene;
+  final cast = project.castCharacterIds.toSet();
+  return all.where((c) => cast.contains(c.id)).toList();
 }
 
 final projectStudioControllerProvider =

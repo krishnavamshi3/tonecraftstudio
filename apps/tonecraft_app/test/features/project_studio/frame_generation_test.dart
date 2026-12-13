@@ -27,6 +27,7 @@ Scene _scene({
   int index = 0,
   String? draftFrameUrl,
   bool approved = false,
+  List<String> ids = const ['char_luna'],
 }) => Scene(
   id: id,
   projectId: 'proj_abc123',
@@ -38,7 +39,7 @@ Scene _scene({
   durationSec: 8,
   lyrics: 'la',
   sectionType: 'Verse',
-  characterIds: const ['char_luna'],
+  characterIds: ids,
   lipSyncIntensity: 'full_singing',
   visualPrompt: 'A cozy scene.',
   cameraMotion: 'push in',
@@ -63,6 +64,7 @@ ProviderContainer _container({
 }
 
 void main() {
+  batchTests();
   test('generateFrame (draft) persists the draft url + ready status', () async {
     final scenes = FakeSceneRepository();
     final frames = FakeFrameGenerationRepository();
@@ -189,5 +191,153 @@ void main() {
         .toggleSceneApproval(_scene(approved: false));
 
     expect(scenes.updated.single.sceneApproved, isTrue);
+  });
+}
+
+Character _luna({bool withImage = true}) => Character(
+  id: 'char_luna',
+  ownerId: 'uid-1',
+  name: 'Luna',
+  source: CharacterSource.uploaded,
+  styleDna: 'owl',
+  lipSyncStyle: '',
+  accentColor: '#2563EB',
+  images: withImage
+      ? const [
+          CharacterImage(
+            url: 'https://img/luna.png',
+            view: CharacterImageView.main,
+          ),
+        ]
+      : const [],
+  usedInProjects: 0,
+  createdAt: DateTime(2026),
+  updatedAt: DateTime(2026),
+);
+
+void batchTests() {
+  group('character consistency + batch actions', () {
+    test('a character without an image blocks frame generation', () async {
+      final scenes = FakeSceneRepository();
+      final frames = FakeFrameGenerationRepository();
+      final c = _container(scenes: scenes, frames: frames);
+      addTearDown(c.dispose);
+      await c.read(authStateProvider.future);
+
+      final r = await c
+          .read(projectStudioControllerProvider.notifier)
+          .generateFrame(
+            scene: _scene(),
+            project: _project(),
+            tier: 'draft',
+            characters: [_luna(withImage: false)],
+          );
+
+      expect(r.isErr, isTrue);
+      expect(
+        r.fold((f) => f.message, (_) => ''),
+        contains('add an image for Luna'),
+      );
+      expect(frames.tiers, isEmpty); // no credits spent
+    });
+
+    test(
+      'sceneCastFor falls back to the project cast when a scene lists none',
+      () {
+        final p = _project().copyWith(castCharacterIds: ['char_luna']);
+        final bare = _scene(ids: const []);
+        expect(sceneCastFor(bare, p, [_luna()]).map((c) => c.id), [
+          'char_luna',
+        ]);
+        expect(sceneCastFor(_scene(), p, [_luna()]).map((c) => c.id), [
+          'char_luna',
+        ]);
+        expect(sceneCastFor(bare, _project(), [_luna()]), isEmpty);
+      },
+    );
+
+    test(
+      'draft all: skips scenes that already have a draft, in order',
+      () async {
+        final scenes = FakeSceneRepository();
+        final frames = FakeFrameGenerationRepository();
+        final c = _container(scenes: scenes, frames: frames);
+        addTearDown(c.dispose);
+        await c.read(authStateProvider.future);
+        final list = [
+          _scene(id: 'scene_1', index: 1),
+          _scene(id: 'scene_2', index: 2, draftFrameUrl: 'https://x/old.png'),
+          _scene(id: 'scene_3', index: 3),
+        ];
+
+        final r = await c
+            .read(projectStudioControllerProvider.notifier)
+            .generateDraftFrames(
+              project: _project(),
+              scenes: list,
+              allCharacters: [_luna()],
+            );
+
+        final out = (r as Ok<BatchFrameOutcome>).value;
+        expect((out.total, out.done, out.stoppedReason), (2, 2, null));
+        expect(scenes.updated.map((s) => s.id), ['scene_1', 'scene_3']);
+        // scene_3's previous scene is scene_2 (kept as stored).
+        expect(frames.lastPreviousScene?.id, 'scene_2');
+        expect(frames.lastCharacterCount, 1);
+      },
+    );
+
+    test('draft all stops at the first failure and reports progress', () async {
+      final scenes = FakeSceneRepository();
+      final frames = FakeFrameGenerationRepository(
+        result: const Result.err(ServerFailure('Budget exceeded')),
+      );
+      final c = _container(scenes: scenes, frames: frames);
+      addTearDown(c.dispose);
+      await c.read(authStateProvider.future);
+
+      final r = await c
+          .read(projectStudioControllerProvider.notifier)
+          .generateDraftFrames(
+            project: _project(),
+            scenes: [
+              _scene(id: 'scene_1', index: 1),
+              _scene(id: 'scene_2', index: 2),
+            ],
+            allCharacters: [_luna()],
+          );
+
+      final out = (r as Ok<BatchFrameOutcome>).value;
+      expect((out.done, out.total), (0, 2));
+      expect(out.stoppedReason, 'Budget exceeded');
+      expect(frames.tiers, hasLength(1)); // did not continue
+    });
+
+    test('approve all approves only framed, unapproved scenes', () async {
+      final scenes = FakeSceneRepository();
+      final c = _container(
+        scenes: scenes,
+        frames: FakeFrameGenerationRepository(),
+      );
+      addTearDown(c.dispose);
+      await c.read(authStateProvider.future);
+
+      final r = await c
+          .read(projectStudioControllerProvider.notifier)
+          .approveAllFrames([
+            _scene(id: 'a', index: 1, draftFrameUrl: 'https://x/a.png'),
+            _scene(id: 'b', index: 2), // no frame
+            _scene(
+              id: 'c',
+              index: 3,
+              draftFrameUrl: 'https://x/c.png',
+              approved: true,
+            ),
+          ]);
+
+      expect((r as Ok<int>).value, 1);
+      expect(scenes.updated.single.id, 'a');
+      expect(scenes.updated.single.sceneApproved, isTrue);
+    });
   });
 }
