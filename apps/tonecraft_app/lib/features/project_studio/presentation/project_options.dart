@@ -184,24 +184,34 @@ class FrameTargetDropdown extends StatelessWidget {
     super.key,
     required this.value,
     required this.onChanged,
+    this.locked = false,
   });
 
   final FrameTarget value;
   final ValueChanged<FrameTarget> onChanged;
 
+  /// Shorts project types are 9:16 only, so the picker is shown but disabled.
+  final bool locked;
+
   @override
   Widget build(BuildContext context) {
     return DropdownButtonFormField<FrameTarget>(
+      key: ValueKey(value),
       initialValue: value,
       isExpanded: true,
-      decoration: const InputDecoration(labelText: 'Target video frames'),
+      decoration: InputDecoration(
+        labelText: 'Target video frames',
+        helperText: locked ? 'Shorts are always vertical 9:16' : null,
+      ),
       items: [
         for (final t in FrameTarget.values)
           DropdownMenuItem(value: t, child: Text(t.label)),
       ],
-      onChanged: (v) {
-        if (v != null) onChanged(v);
-      },
+      onChanged: locked
+          ? null
+          : (v) {
+              if (v != null) onChanged(v);
+            },
     );
   }
 }

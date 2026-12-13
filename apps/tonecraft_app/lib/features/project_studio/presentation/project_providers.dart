@@ -387,12 +387,17 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
 
   /// Check a story script against the ToneCraft Script Format and the project's
   /// cast (free, no model call). Nothing is saved.
-  Future<Result<FormatReport>> checkScript(String text, List<Character> cast) {
+  Future<Result<FormatReport>> checkScript(
+    String text,
+    List<Character> cast, {
+    ProjectType? projectType,
+  }) {
     return ref
         .read(formatValidationRepositoryProvider)
         .validate(
           kind: FormatKind.script,
           text: text,
+          projectType: projectType,
           // Names AND '@Tags' both resolve (server normalizes the '@').
           characters: [
             for (final c in cast) ...[c.name, c.handle],
@@ -410,7 +415,11 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     String text,
     List<Character> cast,
   ) async {
-    final report = await checkScript(text, cast);
+    final report = await checkScript(
+      text,
+      cast,
+      projectType: project.projectType,
+    );
     if (report case Ok<FormatReport>(:final value) when value.valid) {
       final saved = await _withState(
         () => _repo.updateProject(project.copyWith(scriptText: text.trim())),
@@ -466,7 +475,11 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       );
     }
     return _withState(() async {
-      final res = await checkScript(script, cast);
+      final res = await checkScript(
+        script,
+        cast,
+        projectType: project.projectType,
+      );
       if (res case Err<FormatReport>(:final failure)) {
         return Result.err(failure);
       }

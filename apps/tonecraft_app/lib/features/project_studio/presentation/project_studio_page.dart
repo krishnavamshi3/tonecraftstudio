@@ -316,7 +316,10 @@ class _CreateProjectSheetState extends ConsumerState<_CreateProjectSheet> {
           const SizedBox(height: 12),
           ProjectTypeDropdown(
             value: _type,
-            onChanged: (v) => setState(() => _type = v),
+            onChanged: (v) => setState(() {
+              _type = v;
+              if (v.isShort) _frames = FrameTarget.short;
+            }),
           ),
           const SizedBox(height: 12),
           ConceptField(controller: _concept),
@@ -336,6 +339,7 @@ class _CreateProjectSheetState extends ConsumerState<_CreateProjectSheet> {
           ),
           const SizedBox(height: 12),
           FrameTargetDropdown(
+            locked: _type.isShort,
             value: _frames,
             onChanged: (v) => setState(() => _frames = v),
           ),

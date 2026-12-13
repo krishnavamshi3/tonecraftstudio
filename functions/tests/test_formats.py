@@ -190,3 +190,27 @@ def test_speaking_is_an_accepted_lip_sync_value() -> None:
     assert d._coerce_lip("speaking", LipSyncIntensity.ACTION_RESPONSE) is (
         LipSyncIntensity.SPEAKING
     )
+
+
+def test_shorts_project_types_enforce_20_to_60_second_scripts() -> None:
+    from tonecraft.application.formats.validate_format_use_case import (
+        FormatKind,
+        ValidateFormatUseCase,
+    )
+
+    uc = ValidateFormatUseCase()
+    # SCRIPT is a single 12 s scene: fine for a normal story, too short for a Short.
+    assert uc.execute(FormatKind.script, SCRIPT, project_type="short_story").valid
+    short = uc.execute(FormatKind.script, SCRIPT, project_type="story_short")
+    assert not short.valid and "20-60" in str(short.issues[0]["message"])
+    head, scene = SCRIPT.split("\n\n", 1)
+
+    def script_of(n: int) -> str:
+        return head + "\n\n" + "\n".join(
+            scene.replace("Scene 1", f"Scene {k}") for k in range(1, n + 1)
+        )
+
+    # Three 12 s scenes = 36 s (in range); six = 72 s (too long).
+    assert uc.execute(FormatKind.script, script_of(3), project_type="story_short").valid
+    long_ = uc.execute(FormatKind.script, script_of(6), project_type="rhyme_short")
+    assert not long_.valid and "72s" in str(long_.issues[0]["message"])
