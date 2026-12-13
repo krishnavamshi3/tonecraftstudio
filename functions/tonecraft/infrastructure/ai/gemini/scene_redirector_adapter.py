@@ -38,6 +38,7 @@ _DIRECTOR_SCHEMA = {
                     "visualPrompt": {"type": "STRING"},
                     "cameraMotion": {"type": "STRING"},
                     "shortReason": {"type": "STRING"},
+                    "locationTag": {"type": "STRING"},
                 },
                 "required": ["sceneId"],
             },
@@ -78,6 +79,7 @@ def _to_patch(item: dict[str, object]) -> RawScenePatch:
         visual_prompt=_opt_str(item, "visualPrompt"),
         camera_motion=_opt_str(item, "cameraMotion"),
         short_reason=_opt_str(item, "shortReason"),
+        location_tag=_opt_str(item, "locationTag"),
     )
 
 

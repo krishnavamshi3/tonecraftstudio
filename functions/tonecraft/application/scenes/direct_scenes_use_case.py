@@ -31,7 +31,7 @@ from ...domain.entities.scene import (
     SectionType,
 )
 from ...domain.failures import ProviderFailure, ValidationFailure
-from ...domain.locations import LocationRef, locations_block
+from ...domain.locations import LocationRef, locations_block, resolve_location_tag
 from ...domain.ports import (
     LedgerPort,
     SceneRedirectorPort,
@@ -111,6 +111,7 @@ def merge_scenes(
     vocal_mode: str,
     scope: str,
     target_index: int,
+    locations: tuple[LocationRef, ...] = (),
 ) -> list[ScenePlan]:
     valid_cast_ids = {c.id for c in active_cast}
     first_cast_id = active_cast[0].id if active_cast else None
@@ -169,9 +170,19 @@ def merge_scenes(
         else:
             next_extend = sc.extend_previous_scene
 
+        next_visual = _keep_text(patch.visual_prompt, sc.visual_prompt, 2000)
+        # Keep the current location unless the model names a known one; a scene
+        # with none yet can pick one up from an @Tag in its refined prompt.
+        next_location = (
+            resolve_location_tag(patch.location_tag, locations)
+            if patch.location_tag and patch.location_tag.strip()
+            else None
+        ) or sc.location_tag or resolve_location_tag(None, locations, next_visual)
+
         out.append(
             replace(
                 sc,
+                location_tag=next_location,
                 title=_keep_text(patch.title, sc.title, 200),
                 section_type=next_section,
                 character_ids=next_chars[:10],
@@ -179,7 +190,7 @@ def merge_scenes(
                 lip_sync_intensity=next_lip,
                 extend_previous_scene=next_extend,
                 reuse_source_scene_id=None if next_extend else sc.reuse_source_scene_id,
-                visual_prompt=_keep_text(patch.visual_prompt, sc.visual_prompt, 2000),
+                visual_prompt=next_visual,
                 camera_motion=_keep_text(patch.camera_motion, sc.camera_motion, 400),
                 short_reason=_keep_text(patch.short_reason, sc.short_reason, 400),
             )
@@ -255,6 +266,7 @@ def _compact_rows(scenes: tuple[ScenePlan, ...]) -> list[dict[str, object]]:
             "lipSyncIntensity": s.lip_sync_intensity.value,
             "extendPreviousScene": s.extend_previous_scene,
             "currentVisualPrompt": s.visual_prompt[:260],
+            "currentLocationTag": s.location_tag or "",
         }
         for s in scenes
     ]
@@ -387,6 +399,7 @@ class DirectScenesUseCase:
             request.vocal_mode,
             scope,
             target_index,
+            request.locations,
         )
         memory = build_next_memory(raw, existing, request.custom_instruction)
 

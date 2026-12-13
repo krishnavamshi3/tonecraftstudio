@@ -138,3 +138,79 @@ def test_explicit_scene_location_tag_selects_location_without_prompt_mention():
     )
     assert scene_location(req).name == "Lawn"
     assert scene_location(GenerateFrameRequest("s", 1, "t", "v", "no tags")) is None
+
+
+def test_resolve_location_tag_validates_against_library():
+    from tonecraft.domain.locations import LocationRef, resolve_location_tag
+
+    locs = (LocationRef("Living Room"), LocationRef("Lawn"))
+    assert resolve_location_tag("@livingroom", locs) == "@LivingRoom"  # canonical casing
+    assert resolve_location_tag("LivingRoom", locs) == "@LivingRoom"  # '@' optional
+    assert resolve_location_tag("@Moon", locs) is None  # hallucinated -> dropped
+    assert resolve_location_tag("", locs) is None
+    assert resolve_location_tag(None, locs, "Mimi plays on the @lawn") == "@Lawn"
+    assert resolve_location_tag("@Moon", locs, "on the @Lawn") == "@Lawn"
+    assert resolve_location_tag("@Lawn", ()) is None
+
+
+def _raw(**kw):
+    from tonecraft.domain.entities.scene import RawScene
+
+    return RawScene(title="t", start_sec=0, end_sec=8, visual_prompt="v", camera_motion="c", **kw)
+
+
+def test_recommend_normalize_keeps_only_known_location_tags():
+    from tonecraft.application.scenes.recommend_scenes_use_case import normalize_scenes
+    from tonecraft.domain.locations import LocationRef
+
+    locs = (LocationRef("Lawn"),)
+    out = normalize_scenes(
+        [_raw(location_tag="@lawn"), _raw(location_tag="@Moon"), _raw()],
+        24,
+        [],
+        True,
+        "mixed",
+        locs,
+    )
+    assert [s.location_tag for s in out] == ["@Lawn", None, None]
+    assert out[0].to_contract()["locationTag"] == "@Lawn"
+    # no library -> never assigned
+    bare = normalize_scenes([_raw(location_tag="@Lawn")], 8, [], True, "mixed")
+    assert bare[0].location_tag is None
+
+
+def _plan(i, loc=None, visual="old"):
+    from tonecraft.domain.entities.scene import LipSyncIntensity, ScenePlan, SectionType
+
+    return ScenePlan(
+        id=f"scene_{i}", index=i, title="t", start_sec=0, end_sec=8, duration_sec=8,
+        lyrics="", section_type=SectionType.VERSE, character_ids=[], singing_character_id=None,
+        lip_sync_intensity=LipSyncIntensity.ACTION_RESPONSE, visual_prompt=visual,
+        camera_motion="c", extend_previous_scene=False, is_recommended_short=False,
+        short_reason="", include_in_short=False, reuse_source_scene_id=None, location_tag=loc,
+    )
+
+
+def test_direct_merge_sets_keeps_and_infers_location():
+    from tonecraft.application.scenes.direct_scenes_use_case import merge_scenes
+    from tonecraft.domain.entities.scene import RawScenePatch
+    from tonecraft.domain.locations import LocationRef
+
+    locs = (LocationRef("Lawn"), LocationRef("Living Room"))
+    scenes = (_plan(1), _plan(2, loc="@LivingRoom"), _plan(3, loc="@LivingRoom"), _plan(4))
+    patches = [
+        RawScenePatch("scene_1", location_tag="@lawn"),  # sets (canonical casing)
+        RawScenePatch("scene_2"),  # omitted -> keeps
+        RawScenePatch("scene_3", location_tag="@Moon"),  # unknown -> keeps current
+        RawScenePatch("scene_4", visual_prompt="Mimi on the @Lawn"),  # infers from new prompt
+    ]
+    out = merge_scenes(scenes, patches, [], "mixed", "all", 0, locs)
+    assert [s.location_tag for s in out] == ["@Lawn", "@LivingRoom", "@LivingRoom", "@Lawn"]
+
+
+def test_direct_handler_round_trips_scene_location_tag():
+    from tonecraft.interface.direct_scenes_handler import _to_scene_plan
+
+    s = _to_scene_plan({"id": "scene_1", "index": 1, "locationTag": "@Lawn"})
+    assert s.location_tag == "@Lawn"
+    assert _to_scene_plan({"id": "scene_2", "index": 2}).location_tag is None

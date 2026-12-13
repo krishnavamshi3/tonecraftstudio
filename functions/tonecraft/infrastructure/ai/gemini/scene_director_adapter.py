@@ -36,6 +36,7 @@ _SCENE_SCHEMA = {
                     "isRecommendedShort": {"type": "BOOLEAN"},
                     "shortReason": {"type": "STRING"},
                     "reuseSourceSceneIndex": {"type": "INTEGER"},
+                    "locationTag": {"type": "STRING"},
                 },
                 "required": [
                     "title",
@@ -91,6 +92,7 @@ def _to_raw_scene(item: dict[str, object]) -> RawScene:
         is_recommended_short=bool(item.get("isRecommendedShort") or False),
         short_reason=str(item.get("shortReason") or ""),
         reuse_source_scene_index=int(_num(item.get("reuseSourceSceneIndex"))),
+        location_tag=str(item.get("locationTag") or ""),
     )
 
 
