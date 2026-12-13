@@ -80,11 +80,13 @@ class ProjectOverview extends StatelessWidget {
         return n == 0 ? step.blurb : '$n character${n == 1 ? '' : 's'} cast';
       case ProjectStep.scenes:
         final n = project.sceneCount;
-        return n == 0 ? step.blurb : '$n scene${n == 1 ? '' : 's'} planned';
+        return n == 0
+            ? progress.blurb(step)
+            : '$n scene${n == 1 ? '' : 's'} planned';
+      case ProjectStep.artifacts:
+      case ProjectStep.music:
       case ProjectStep.export:
-        final o = project.outputs;
-        final n = (o.long16x9 != null ? 1 : 0) + (o.short9x16 != null ? 1 : 0);
-        return n == 0 ? step.blurb : '$n video${n == 1 ? '' : 's'} exported';
+        return progress.blurb(step);
     }
   }
 }
@@ -104,7 +106,7 @@ class _Hero extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    final total = progress.steps.length;
+    final total = progress.totalCount;
     final done = progress.doneCount;
 
     return Container(

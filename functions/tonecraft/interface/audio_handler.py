@@ -16,6 +16,10 @@ from ..application.audio.generate_voiceover_use_case import (
     VoiceoverTurnInput,
 )
 from ..application.audio.probe_audio_use_case import ProbeAudioRequest
+from ..application.publishing.draft_youtube_metadata_use_case import (
+    DraftYoutubeMetadataRequest,
+    SceneSummary,
+)
 from ..container import Container
 from ..domain.result import Err
 from .responses import error_response
@@ -236,3 +240,52 @@ def _parse_speaker_voices(raw: Any) -> tuple[tuple[str, str], ...]:
         if label_s and voice_s:
             pairs.append((label_s, voice_s))
     return tuple(pairs)
+
+
+def handle_draft_youtube_metadata(
+    container: Container, bearer: str | None, body: dict[str, Any]
+) -> tuple[int, dict[str, object]]:
+    auth = container.authorize_use_case().authorize(bearer)
+    if isinstance(auth, Err):
+        return error_response(auth.failure)
+    user = auth.value
+
+    project_raw = body.get("project")
+    project: dict[str, Any] = project_raw if isinstance(project_raw, dict) else {}
+    scenes_raw = body.get("scenes")
+    scenes = (
+        [_scene_summary(s) for s in scenes_raw if isinstance(s, dict)]
+        if isinstance(scenes_raw, list)
+        else []
+    )
+    characters_raw = project.get("characters")
+    total = project.get("totalSeconds")
+    request = DraftYoutubeMetadataRequest(
+        title=str(project.get("title") or ""),
+        concept=str(project.get("concept") or ""),
+        target_age=str(project.get("targetAge") or ""),
+        visual_style=str(project.get("visualStyle") or ""),
+        is_short=project.get("isShort") is True,
+        total_seconds=int(total) if isinstance(total, int | float) else 0,
+        characters=(
+            [str(c) for c in characters_raw if isinstance(c, str)]
+            if isinstance(characters_raw, list)
+            else []
+        ),
+        scenes=scenes,
+        agent_model=_opt_str(body.get("agentModel")),
+        project_id=_opt_str(body.get("projectId")),
+    )
+    result = container.draft_youtube_metadata_use_case().execute(request, user)
+    if isinstance(result, Err):
+        return error_response(result.failure)
+    return 200, result.value.to_contract()
+
+
+def _scene_summary(raw: dict[str, Any]) -> SceneSummary:
+    index = raw.get("index")
+    return SceneSummary(
+        index=int(index) if isinstance(index, int | float) else 0,
+        title=str(raw.get("title") or ""),
+        text=str(raw.get("text") or ""),
+    )

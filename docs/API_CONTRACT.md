@@ -38,6 +38,7 @@ see [ENV_SETUP.md](./ENV_SETUP.md)) and disabled by default. Design: [ADR-0008](
 | 17b | POST | `generate_scene_voiceover` | per-scene multi-voice voice-over (new) | — |
 | 17c | POST | `generate_background_music` | one instrumental music bed per project (new) | — |
 | 17d | POST | `draft_music_prompt` | AI-written music brief from every scene + voice-over (new) | — |
+| 17e | POST | `draft_youtube_metadata` | AI-written YouTube title, description, tags + thumbnail hook (new) | — |
 | 18 | POST | `/api/projects/:id/transcribe-song` | transcription | 2 |
 | 19 | POST | `/api/projects/:id/recommend-scenes` | scene plan | 3 |
 | 20 | POST | `/api/projects/:id/agent-direct` | re‑prompt scene/timeline | 3 |
@@ -181,6 +182,16 @@ The client uploads the audio file straight to Cloud Storage, then calls these (a
   - **Billing:** one agent call (`agent_credits(model, "single")`, 1 credit on the default model), written to the
     ledger as `AI Music Prompt` **only on success** (a provider error or an empty reply costs nothing). Budget and
     rate-limit guards apply. No scenes **and** no concept/title → `400 validation`.
+- `draft_youtube_metadata` — **an AI model writes the YouTube upload details from the whole project** (Bearer ID token).
+  request `{ projectId?, agentModel?, project: { title, concept, targetAge, visualStyle, isShort, totalSeconds, characters[] },`
+  `scenes: [{ index, title?, text? }] }` → `{ title, description, tags[], hashtags[], thumbnailText, modelUsed, creditsUsed }`.
+  - The model is asked for one JSON object; the server parses it and clamps it to YouTube's limits: title ≤100 chars,
+    description ≤5000, tags de-duplicated, each ≤30 chars and ≤500 combined (no `#`), exactly ≤3 `#hashtags`, and a
+    thumbnail hook of ≤4 words. A reply that is not JSON or has no title → `502 provider`, nothing billed.
+  - **Text only:** nothing is saved. Scene text is the creator's words, so the prompt delimits it and tells the model to
+    treat it as material to describe, never as instructions; per-field and scene-count (40) caps bound its size.
+  - **Billing:** one agent call (`agent_credits(model, "single")`), ledger action `AI YouTube Details`, **only on
+    success**. Budget and rate-limit guards apply. No scenes **and** no concept/title → `400 validation`.
 - `generate_background_music` — **the project's instrumental music bed** (Bearer ID token).
   request `{ projectId, prompt, title?, force? }` → `{ audio: { url, mimeType, durationSec }, alreadyReady,`
   `modelUsed, creditsUsed }`.

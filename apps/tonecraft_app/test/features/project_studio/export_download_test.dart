@@ -10,6 +10,8 @@ import 'package:tonecraft_app/features/project_studio/presentation/project_steps
 import 'package:tonecraft_core/tonecraft_core.dart';
 import 'package:tonecraft_domain/tonecraft_domain.dart';
 
+import '../../support/fakes.dart';
+
 Scene _scene(int i, {String? c16, String? c9}) => Scene(
   id: 'scene_$i',
   projectId: 'p1',
@@ -78,6 +80,9 @@ void main() {
     expect(prog.current, ProjectStep.cast);
     expect(prog.isEnabled(ProjectStep.export), isTrue);
     expect(prog.isEnabled(ProjectStep.scenes), isFalse);
+    // Artifacts and music need scenes to work from.
+    expect(prog.isEnabled(ProjectStep.artifacts), isFalse);
+    expect(prog.isEnabled(ProjectStep.music), isFalse);
   });
 
   Future<_FakeDownloader> pump(
@@ -97,6 +102,11 @@ void main() {
             (ref) => Stream.value(const []),
           ),
           clipDownloaderProvider.overrideWithValue(dl),
+          textFileSaverProvider.overrideWithValue(FakeTextFileSaver()),
+          voiceoversStreamProvider(
+            'p1',
+          ).overrideWith((ref) => Stream.value(const {})),
+          musicStreamProvider('p1').overrideWith((ref) => Stream.value(null)),
         ],
         child: MaterialApp(
           home: ProjectStepPage(projectId: 'p1', slug: slug),
@@ -123,22 +133,24 @@ void main() {
     expect(dl.calls.last.single.filename, 'the_sleepy_moon_scene02_9x16.mp4');
   });
 
-  testWidgets('with no clips: nothing to download, stitching still optional', (
+  testWidgets('with no clips: nothing to download, and nothing is stitched', (
     tester,
   ) async {
     await pump(tester, [_scene(1)]);
     expect(find.textContaining('No generated clips yet'), findsOneWidget);
     expect(find.textContaining('Download all'), findsNothing);
-    expect(find.text('Stitch final video (optional)'), findsOneWidget);
+    // Joining video and audio is left to the creator's own editor.
+    expect(find.textContaining('Stitch'), findsNothing);
+    expect(find.textContaining('Export 16:9'), findsNothing);
   });
 
-  testWidgets('a scene card offers a download only once its clip exists', (
+  testWidgets('an artifact card offers a download only once its clip exists', (
     tester,
   ) async {
     final dl = await pump(tester, [
       _scene(1, c16: 'https://x/1.mp4', c9: 'https://x/1b.mp4'),
       _scene(2), // no clip yet
-    ], slug: 'scenes');
+    ], slug: 'artifacts');
     expect(find.byTooltip('Download scene 1 clip'), findsOneWidget);
     expect(find.byTooltip('Download scene 2 clip'), findsNothing);
 

@@ -25,14 +25,31 @@ enum ProjectStep {
   scenes(
     path: 'scenes',
     title: 'Scenes',
-    blurb: 'Plan the timeline, direct and generate every scene.',
+    blurb:
+        'Plan the timeline and write each scene\'s prompts — then draw and '
+        'approve its first frame.',
     icon: Icons.movie_creation_rounded,
+  ),
+  artifacts(
+    path: 'artifacts',
+    title: 'Artifacts',
+    blurb:
+        'Generate each scene\'s video clip, one by one or all at once — '
+        'review, tweak the animation and camera, regenerate.',
+    icon: Icons.video_library_rounded,
+  ),
+  music(
+    path: 'music',
+    title: 'Background music',
+    blurb: 'Write a prompt from your scenes and make the music bed.',
+    icon: Icons.library_music_rounded,
   ),
   export(
     path: 'export',
     title: 'Download & export',
     blurb:
-        'Download your generated clips any time, or stitch the final videos.',
+        'Download every clip and audio file, the subtitles (.srt), and get '
+        'the YouTube title, description, tags and thumbnail.',
     icon: Icons.ios_share_rounded,
   );
 
@@ -74,6 +91,12 @@ bool isStoryFlow(Project project) {
 }
 
 /// Pure progress logic for the overview, kept widget-free so it is unit-tested.
+/// Mirrors `voiceoverEnabled` (project_providers.dart): the Shorts flow, where
+/// voice-overs and background music exist.
+bool _isShortsLike(Project project) =>
+    (project.projectType?.isShort ?? false) ||
+    !project.deliverables.generate16x9;
+
 class ProjectProgress {
   const ProjectProgress(this.project);
 
@@ -85,25 +108,45 @@ class ProjectProgress {
   bool get storyFlow => isStoryFlow(project);
 
   List<ProjectStep> get steps {
+    final shorts = _isShortsLike(project);
     if (storyFlow) {
       // Cast first so the script can be validated against the real cast.
-      return const [
+      return [
         ProjectStep.cast,
         ProjectStep.script,
         ProjectStep.scenes,
+        ProjectStep.artifacts,
+        if (shorts) ProjectStep.music,
         ProjectStep.export,
       ];
     }
     return [
       for (final s in ProjectStep.values)
-        if (s != ProjectStep.transcript || songFlow) s,
+        if ((s != ProjectStep.transcript || songFlow) &&
+            (s != ProjectStep.music || shorts))
+          s,
     ];
   }
+
+  /// Artifacts, music and export are the generate-and-collect stages: always
+  /// open once there are scenes, and never block (or count towards) progress,
+  /// because the creator can stop after any clip and take what exists.
+  static const _optional = {
+    ProjectStep.artifacts,
+    ProjectStep.music,
+    ProjectStep.export,
+  };
+
+  /// The steps that must be completed in order (everything before Artifacts).
+  List<ProjectStep> get requiredSteps => [
+    for (final s in steps)
+      if (!_optional.contains(s)) s,
+  ];
 
   String title(ProjectStep step) {
     if (step == ProjectStep.script && songFlow) return 'Lyrics & audio';
     if (step == ProjectStep.script && storyFlow) return 'Script';
-    if (step == ProjectStep.scenes && storyFlow) return 'Scenes & video';
+    if (step == ProjectStep.scenes && storyFlow) return 'Scenes';
     return step.title;
   }
 
@@ -116,8 +159,16 @@ class ProjectProgress {
           'before scenes are made.';
     }
     if (step == ProjectStep.scenes && storyFlow) {
-      return 'Build scenes from the script, adjust them, then generate each '
-          'scene\'s video with speech and lip sync.';
+      return 'Build scenes from the script, adjust their prompts, then draw '
+          'and approve each first frame.';
+    }
+    if (step == ProjectStep.artifacts && _isShortsLike(project)) {
+      return 'Generate each scene\'s video clip and voice-over, one by one or '
+          'all at once — review, tweak the animation and camera, regenerate.';
+    }
+    if (step == ProjectStep.export && _isShortsLike(project)) {
+      return 'Download every clip, voice-over and the music, the subtitles '
+          '(.srt), and get the YouTube title, description, tags and thumbnail.';
     }
     return step.blurb;
   }
@@ -137,14 +188,16 @@ class ProjectProgress {
         return project.castCharacterIds.isNotEmpty;
       case ProjectStep.scenes:
         return project.sceneCount > 0;
+      case ProjectStep.artifacts:
+      case ProjectStep.music:
       case ProjectStep.export:
-        return !project.outputs.isEmpty;
+        return false; // optional stages — they never gate or complete progress
     }
   }
 
   /// The first step not yet completed, or null when everything is done.
   ProjectStep? get current {
-    for (final s in steps) {
+    for (final s in requiredSteps) {
       if (!isDone(s)) return s;
     }
     return null;
@@ -152,16 +205,22 @@ class ProjectProgress {
 
   /// A step is open when it is done or is the current one; later ones are locked.
   ///
-  /// Export is the exception: it is optional and never locked, so the creator
-  /// can always download whatever clips are ready (and edit them elsewhere),
-  /// even when generation stops part-way or the stitched export is unavailable.
+  /// Export is the exception: it is never locked, so the creator can always
+  /// download whatever is ready (and edit it elsewhere), even when generation
+  /// stops part-way. Artifacts and music open as soon as there are scenes.
   bool isEnabled(ProjectStep step) {
     if (step == ProjectStep.export) return true;
+    if (step == ProjectStep.artifacts || step == ProjectStep.music) {
+      return isDone(ProjectStep.scenes);
+    }
     final cur = current;
     return cur == null || isDone(step) || step == cur;
   }
 
-  int get doneCount => steps.where(isDone).length;
+  int get doneCount => requiredSteps.where(isDone).length;
+
+  /// How many steps progress is measured over (the required ones).
+  int get totalCount => requiredSteps.length;
 
   /// Why a locked step is locked (names the step the user must finish first).
   String lockedReason(ProjectStep step) {

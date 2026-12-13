@@ -6,6 +6,8 @@ import 'package:tonecraft_domain/tonecraft_domain.dart';
 import '../../../design_system/confirm_dialog.dart';
 import '../../../design_system/media/media_viewer.dart';
 import '../../character_vault/presentation/character_providers.dart';
+import '../data/clip_downloader.dart' show ClipFile;
+import 'export_clips.dart';
 import 'project_providers.dart';
 
 /// A scene's voice-over: who says what (every line names its speaker), a voice
@@ -18,11 +20,16 @@ class SceneVoiceoverBox extends ConsumerStatefulWidget {
     required this.scene,
     required this.project,
     required this.busy,
+    this.promptOnly = false,
   });
 
   final Scene scene;
   final Project project;
   final bool busy;
+
+  /// Scenes step: only the script (the voice-over *prompt*) is edited. The audio
+  /// itself is made in the Artifacts step, so generate/play/delete are hidden.
+  final bool promptOnly;
 
   @override
   ConsumerState<SceneVoiceoverBox> createState() => _SceneVoiceoverBoxState();
@@ -207,7 +214,10 @@ class _SceneVoiceoverBoxState extends ConsumerState<SceneVoiceoverBox> {
               color: theme.colorScheme.onSurfaceVariant,
             ),
             const SizedBox(width: 6),
-            Text('Voice-over', style: theme.textTheme.labelLarge),
+            Text(
+              widget.promptOnly ? 'Voice-over prompt' : 'Voice-over',
+              style: theme.textTheme.labelLarge,
+            ),
             const Spacer(),
             if (hasDraft && _ctl.text.trim().isEmpty)
               TextButton.icon(
@@ -253,7 +263,7 @@ class _SceneVoiceoverBoxState extends ConsumerState<SceneVoiceoverBox> {
             errorMaxLines: 3,
           ),
         ),
-        if (voices.isNotEmpty) ...[
+        if (!widget.promptOnly && voices.isNotEmpty) ...[
           const SizedBox(height: 6),
           Wrap(
             spacing: 12,
@@ -272,21 +282,21 @@ class _SceneVoiceoverBoxState extends ConsumerState<SceneVoiceoverBox> {
             ],
           ),
         ],
-        if (run?.status == FrameRunStatus.failed)
+        if (!widget.promptOnly && run?.status == FrameRunStatus.failed)
           _Banner(
             text: 'Failed: ${run!.message ?? 'Voice-over failed.'}',
             error: true,
             onRetry: canGenerate ? () => _generate(force: false) : null,
           )
-        else if (generating)
+        else if (!widget.promptOnly && generating)
           const _Banner(text: 'Generating the voice-over…', busy: true),
-        if (outdated && !generating)
+        if (!widget.promptOnly && outdated && !generating)
           const _Banner(
             text:
                 'The script changed since this was voiced — generate again to '
                 'update the audio.',
           ),
-        if (overrun)
+        if (!widget.promptOnly && overrun)
           _Banner(
             text:
                 'The voice-over is ${vo.durationSec!.toStringAsFixed(1)}s but the clip is '
@@ -305,29 +315,30 @@ class _SceneVoiceoverBoxState extends ConsumerState<SceneVoiceoverBox> {
                 onPressed: widget.busy ? null : _save,
                 child: const Text('Save script'),
               ),
-            FilledButton.tonalIcon(
-              key: ValueKey('voiceover-generate-${scene.id}'),
-              onPressed: canGenerate
-                  ? () => _generate(force: hasAudio && !outdated)
-                  : null,
-              icon: Icon(
-                hasAudio && !outdated
-                    ? Icons.refresh
-                    : Icons.record_voice_over_outlined,
-                size: 18,
+            if (!widget.promptOnly)
+              FilledButton.tonalIcon(
+                key: ValueKey('voiceover-generate-${scene.id}'),
+                onPressed: canGenerate
+                    ? () => _generate(force: hasAudio && !outdated)
+                    : null,
+                icon: Icon(
+                  hasAudio && !outdated
+                      ? Icons.refresh
+                      : Icons.record_voice_over_outlined,
+                  size: 18,
+                ),
+                label: Text(
+                  hasAudio && !outdated
+                      ? 'Re-render voice-over'
+                      : 'Generate voice-over',
+                ),
               ),
-              label: Text(
-                hasAudio && !outdated
-                    ? 'Re-render voice-over'
-                    : 'Generate voice-over',
-              ),
-            ),
-            if (parsed != null && parsed.isValid)
+            if (!widget.promptOnly && parsed != null && parsed.isValid)
               Text(
                 '≈ ${voiceoverCredits(parsed.speakers.length)} credits',
                 style: theme.textTheme.bodySmall,
               ),
-            if (hasAudio) ...[
+            if (!widget.promptOnly && hasAudio) ...[
               TextButton.icon(
                 key: ValueKey('voiceover-play-${scene.id}'),
                 onPressed: () => showVideoViewer(
@@ -341,8 +352,25 @@ class _SceneVoiceoverBoxState extends ConsumerState<SceneVoiceoverBox> {
                   'Play · ${(vo!.durationSec ?? 0).toStringAsFixed(1)}s',
                 ),
               ),
+              IconButton(
+                key: ValueKey('voiceover-download-${scene.id}'),
+                tooltip: 'Download voice-over',
+                onPressed: () => _downloadAudio(
+                  context,
+                  ref,
+                  readyAudioFiles(
+                    scenes: [scene],
+                    voiceovers: {scene.id: vo},
+                    music: null,
+                    projectTitle: project.title,
+                  ).single,
+                ),
+                icon: const Icon(Icons.download_rounded, size: 20),
+              ),
             ],
-            if (vo != null && (hasAudio || vo.script.isNotEmpty))
+            if (!widget.promptOnly &&
+                vo != null &&
+                (hasAudio || vo.script.isNotEmpty))
               IconButton(
                 key: ValueKey('voiceover-delete-${scene.id}'),
                 tooltip: 'Delete voice-over',
@@ -454,11 +482,15 @@ class VoiceoverBatchBar extends ConsumerWidget {
     required this.project,
     required this.scenes,
     required this.busy,
+    this.promptsOnly = false,
   });
 
   final Project project;
   final List<Scene> scenes;
   final bool busy;
+
+  /// Scenes step: only drafting the scripts. Generating the audio is Artifacts.
+  final bool promptsOnly;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -555,7 +587,10 @@ class VoiceoverBatchBar extends ConsumerWidget {
             size: 18,
             color: theme.colorScheme.onSurfaceVariant,
           ),
-          Text('Voice-overs', style: theme.textTheme.labelLarge),
+          Text(
+            promptsOnly ? 'Voice-over prompts' : 'Voice-overs',
+            style: theme.textTheme.labelLarge,
+          ),
           OutlinedButton(
             key: const ValueKey('voiceover-draft-all'),
             onPressed: busy || draftable.isEmpty ? null : draftAll,
@@ -565,15 +600,16 @@ class VoiceoverBatchBar extends ConsumerWidget {
                   : 'Draft ${draftable.length} script(s)',
             ),
           ),
-          FilledButton.tonal(
-            key: const ValueKey('voiceover-generate-all'),
-            onPressed: busy || remaining.isEmpty ? null : generateRemaining,
-            child: Text(
-              remaining.isEmpty
-                  ? 'No voice-overs to generate'
-                  : 'Generate ${remaining.length} remaining voice-over(s)',
+          if (!promptsOnly)
+            FilledButton.tonal(
+              key: const ValueKey('voiceover-generate-all'),
+              onPressed: busy || remaining.isEmpty ? null : generateRemaining,
+              child: Text(
+                remaining.isEmpty
+                    ? 'No voice-overs to generate'
+                    : 'Generate ${remaining.length} remaining voice-over(s)',
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -959,6 +995,22 @@ class _MusicCardState extends ConsumerState<MusicCard> {
                     'Play · ${(music?.durationSec ?? 0).toStringAsFixed(0)}s',
                   ),
                 ),
+              if (hasAudio)
+                IconButton(
+                  key: const ValueKey('music-download'),
+                  tooltip: 'Download music',
+                  onPressed: () => _downloadAudio(
+                    context,
+                    ref,
+                    readyAudioFiles(
+                      scenes: const [],
+                      voiceovers: const {},
+                      music: music,
+                      projectTitle: widget.project.title,
+                    ).single,
+                  ),
+                  icon: const Icon(Icons.download_rounded, size: 20),
+                ),
               if (music != null && (hasAudio || music.prompt.isNotEmpty))
                 IconButton(
                   key: const ValueKey('music-delete'),
@@ -971,5 +1023,19 @@ class _MusicCardState extends ConsumerState<MusicCard> {
         ],
       ),
     );
+  }
+}
+
+/// Save one generated audio file (a voice-over or the music) through the same
+/// downloader the clips use; a failure is reported in a snackbar.
+Future<void> _downloadAudio(
+  BuildContext context,
+  WidgetRef ref,
+  ClipFile file,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final res = await ref.read(clipDownloaderProvider).save([file]);
+  if (res case Err<void>(:final failure)) {
+    messenger.showSnackBar(SnackBar(content: Text(failure.message)));
   }
 }
