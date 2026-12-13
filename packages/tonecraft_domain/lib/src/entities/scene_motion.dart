@@ -53,8 +53,6 @@ String cameraOrDefault(String camera) {
   return t.isEmpty ? kDefaultCamera : t;
 }
 
-String _t(double v) => v == v.roundToDouble() ? '${v.round()}' : '$v';
-
 /// One line of speech for [buildAnimationPrompt].
 typedef AnimationSpeech = ({String speaker, String text, bool isNarrator});
 
