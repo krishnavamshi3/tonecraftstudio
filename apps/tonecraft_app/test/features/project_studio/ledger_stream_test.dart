@@ -23,6 +23,32 @@ CreditLedgerEntry _entry({
 );
 
 void main() {
+  test(
+    'accountLedgerStreamProvider returns all of the owner\'s entries',
+    () async {
+      final ledger = FakeLedgerRepository(
+        entries: [
+          _entry(id: 'led_1', projectId: 'proj_abc123'),
+          _entry(id: 'led_2', projectId: 'vault'),
+        ],
+      );
+      final container = ProviderContainer(
+        overrides: [
+          authStateProvider.overrideWith((ref) => Stream.value(tUser)),
+          ledgerRepositoryProvider.overrideWithValue(ledger),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(authStateProvider.future);
+
+      final entries = await container.read(accountLedgerStreamProvider.future);
+
+      expect(entries.map((e) => e.id), ['led_1', 'led_2']);
+      expect(ledger.lastProjectId, isNull);
+      expect(ledger.lastOwnerId, 'uid-1');
+    },
+  );
+
   test('projectLedgerStreamProvider scopes to owner + project', () async {
     final ledger = FakeLedgerRepository(
       entries: [
