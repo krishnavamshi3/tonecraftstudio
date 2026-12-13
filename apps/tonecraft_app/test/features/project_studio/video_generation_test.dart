@@ -27,6 +27,8 @@ Scene _scene({
   int index = 0,
   String? finalFrameUrl = 'https://fake.store/scene_1_final.png',
   String? videoInteractionId16x9,
+  int durationSec = 8,
+  bool extendPreviousScene = false,
 }) => Scene(
   id: id,
   projectId: 'proj_abc123',
@@ -35,7 +37,8 @@ Scene _scene({
   title: 'Scene ${index + 1}',
   startSec: index * 8,
   endSec: index * 8 + 8,
-  durationSec: 8,
+  durationSec: durationSec,
+  extendPreviousScene: extendPreviousScene,
   lyrics: 'la',
   sectionType: 'Verse',
   characterIds: const ['char_luna'],
@@ -63,6 +66,84 @@ ProviderContainer _container({
 }
 
 void main() {
+  test('generateScene refuses a scene with no final starting frame', () async {
+    final scenes = FakeSceneRepository();
+    final videos = FakeVideoGenerationRepository();
+    final container = _container(scenes: scenes, videos: videos);
+    addTearDown(container.dispose);
+    await container.read(authStateProvider.future);
+
+    final result = await container
+        .read(projectStudioControllerProvider.notifier)
+        .generateScene(
+          scene: _scene(finalFrameUrl: null),
+          project: _project(),
+          aspectRatio: '16:9',
+        );
+
+    expect(result.isOk, isFalse);
+    expect(videos.aspectRatios, isEmpty); // never reached the server
+    expect(scenes.updated, isEmpty);
+  });
+
+  test(
+    'Direct all is 16:9 only, even if 9:16 is enabled (Shorts are 9:16)',
+    () {
+      final both = _project(
+        deliverables: const Deliverables(
+          generate16x9: true,
+          generate9x16: true,
+        ),
+      );
+      expect(directAllRatios(both), ['16:9']);
+      expect(
+        directAllRatios(both.copyWith(projectType: ProjectType.rhymeShort)),
+        ['9:16'],
+      );
+    },
+  );
+
+  test('clipCredits mirrors the server clamp (3..15, extension 3..10)', () {
+    Scene s({int d = 8, bool ext = false, int i = 0}) =>
+        _scene(index: i, durationSec: d, extendPreviousScene: ext);
+    expect(clipCredits(s(), '720p'), 32);
+    expect(clipCredits(s(d: 1), '720p'), 12); // floor 3 s
+    expect(clipCredits(s(d: 30), '720p'), 60); // fresh cap 15 s
+    expect(clipCredits(s(d: 30, ext: true, i: 1), '720p'), 40); // ext cap 10 s
+  });
+
+  test(
+    'generateAllClips renders scenes in order, chaining each from the last',
+    () async {
+      final scenes = FakeSceneRepository();
+      final videos = FakeVideoGenerationRepository();
+      final container = _container(scenes: scenes, videos: videos);
+      addTearDown(container.dispose);
+      await container.read(authStateProvider.future);
+
+      final out = await container
+          .read(projectStudioControllerProvider.notifier)
+          .generateAllClips(
+            project: _project(),
+            scenes: [
+              _scene(id: 'scene_1', index: 0),
+              _scene(id: 'scene_2', index: 1, finalFrameUrl: null), // skipped
+              _scene(id: 'scene_3', index: 2),
+            ],
+            allCharacters: const [],
+          );
+
+      final outcome = (out as Ok<BatchFrameOutcome>).value;
+      expect(outcome.total, 2);
+      expect(outcome.done, 2);
+      expect(videos.aspectRatios, ['16:9', '16:9']);
+      expect(scenes.updated.map((s) => s.id), ['scene_1', 'scene_3']);
+      // Each scene is handed the scene before it (scene 2 was skipped, so it
+      // has no clip and an extension from it falls to the server's guard).
+      expect(videos.lastPreviousScene?.id, 'scene_2');
+    },
+  );
+
   test(
     'generateScene (16:9) persists clip url + interaction id + status',
     () async {

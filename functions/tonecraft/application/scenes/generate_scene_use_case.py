@@ -1,32 +1,31 @@
-"""Generate a per-scene video clip (gemini-omni), from the approved starting
-keyframe, with character references, lip-sync performance direction, and
-seamless multi-turn extension of the previous scene.
-Ported from legacy POST /api/projects/:id/generate-scene.
+"""Generate a per-scene video clip (gemini-omni) with lip-sync performance
+direction. Ported from legacy POST /api/projects/:id/generate-scene.
 
-Extension continuity is resolved in two tiers, mirroring the legacy pipeline:
-1. **Native chaining** (preferred) — ``previous_interaction_id`` extends the
-   previous shot inside the model, pixel-for-pixel.
-2. **Last-frame fallback** (Phase G) — when no interaction id is available (it is
-   aspect-specific and can be absent, e.g. the previous clip was rendered in an
-   earlier session) but the previous clip's URL is, a ``VideoFrameExtractorPort``
-   pulls that clip's final frame (ffmpeg, on the Cloud Run render image) and
-   seeds a fresh image-conditioned shot from it, so the scene still starts on the
-   exact ending composition. The legacy Files-API upload path is superseded by
-   this ffmpeg route (ADR-0002: ffmpeg already runs on Cloud Run).
-
-Only when neither tier can supply continuity do we fall back to the legacy guard
-and ask the creator to render the previous scene first."""
+**Hard reference policy (at most two images + text, never character sheets):**
+* Character sheets are used ONLY to generate the starting frames. They are never
+  sent to the video model.
+* A clip requires the scene's approved **final starting frame**. Without it the
+  request is refused (``ValidationFailure``) before any budget/rate/billing step —
+  the creator must build and approve the frame first.
+* Image 2 (extending scenes): the previous clip's **last frame** (ffmpeg on the
+  Cloud Run render image, via ``VideoFrameExtractorPort``), when obtainable.
+* Native chaining: when the previous shot's ``previous_interaction_id`` is known
+  it is sent too, so the model extends that shot natively. An extending scene
+  needs at least one of the two continuity sources, else it is refused with
+  "generate the previous scene first".
+* Text: animation prompt + director notes (+ camera, performance); the scene
+  action is used when there is no animation prompt.
+"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ...domain.character_images import usable_reference
 from ...domain.entities.authenticated_user import AuthenticatedUser
 from ...domain.entities.ledger import LedgerEntry
 from ...domain.entities.media import FetchedMedia
 from ...domain.failures import ProviderFailure, ValidationFailure
-from ...domain.locations import LocationRef, find_location
+from ...domain.locations import LocationRef
 from ...domain.motion import ANIMATION_RULES, camera_or_default
 from ...domain.ports import (
     LedgerPort,
@@ -36,7 +35,6 @@ from ...domain.ports import (
     VideoGenerationRequest,
     VideoStoragePort,
 )
-from ...domain.prominence import VIDEO_PROMINENCE
 from ...domain.result import Err, Ok, Result
 from ...domain.tags import make_tag
 from ...infrastructure.ai.models import (
@@ -225,12 +223,16 @@ def build_scene_prompt(
     perf: str,
     duration: int,
 ) -> str:
+    """Text for the clip: art style, the reference-image roles, the animation
+    prompt (scene action when there is none), director notes, performance, camera.
+    Deliberately lean — the frames carry the look, so no world bible, location or
+    prominence blocks."""
     style = request.visual_style or _DEFAULT_STYLE
     if mode == "extension":
         head = (
             f"SEAMLESS CONTINUOUS VIDEO EXTENSION ({duration} seconds) continuing "
-            "directly from the exact last frame, lighting, character positions, and "
-            f"momentum of the previous scene without any jump cut. Art Style: {style}."
+            "directly from the previous scene without any jump cut. "
+            f"Art Style: {style}."
         )
     else:
         head = (
@@ -238,27 +240,15 @@ def build_scene_prompt(
             f"Art Style: {style}."
         )
     lines = [head]
-    if request.world_bible:
-        lines.append(f"World Bible Continuity: {request.world_bible[:350]}")
     if ref_notes:
-        lines.append("Strict Visual References:\n" + "\n".join(ref_notes))
-    loc = find_location(request.locations, request.location_tag or "", request.visual_prompt)
-    if loc is not None:
-        lines.append(
-            f"Location ({loc.handle}, {loc.name}): {loc.description[:300]} Keep this "
-            "place's layout, palette and props consistent."
-        )
-    lines.append(VIDEO_PROMINENCE)
-    lines.append(f"Scene Action: {request.visual_prompt}")
+        lines.append("Reference Images:\n" + "\n".join(ref_notes))
+    anim = request.animation_prompt.strip()
+    if anim:
+        lines.append("Animation (what moves, beat by beat):\n" + anim + "\n" + ANIMATION_RULES)
+    else:
+        lines.append(f"Scene Action: {request.visual_prompt}")
     if request.ideation_notes.strip():
-        lines.append(f"Creator Direction Notes: {request.ideation_notes.strip()}")
-    if request.animation_prompt.strip():
-        lines.append(
-            "Animation (what moves, beat by beat):\n"
-            + request.animation_prompt.strip()
-            + "\n"
-            + ANIMATION_RULES
-        )
+        lines.append(f"Director Notes: {request.ideation_notes.strip()}")
     lines.append(f"Character Performance & Vocals: {perf}")
     lines.append(
         f"Camera Direction: {camera_or_default(request.camera_motion)}. "
@@ -306,17 +296,27 @@ class GenerateSceneUseCase:
             request.duration_sec, is_extension=is_extension
         )
 
+        # Hard rule: no approved starting frame, no generation.
+        start_frame = self._start_frame(request)
+        if start_frame is None:
+            return Err(
+                ValidationFailure(
+                    f"Scene {request.scene_index} has no approved starting frame. "
+                    "Generate and approve its final frame first — video uses the "
+                    "starting frame, not the character sheets."
+                )
+            )
+
+        # Extension continuity: native chaining id and/or the previous last frame.
         prev_id = (
             request.prev_interaction_id_9x16
             if request.aspect_ratio == "9:16"
             else request.prev_interaction_id_16x9
         )
-        # Tier 2 continuity: no native interaction id, so try the last-frame
-        # fallback (extract the previous clip's final frame and seed from it).
         continuation_frame: FetchedMedia | None = None
-        if is_extension and not prev_id:
+        if is_extension:
             continuation_frame = self._extension_fallback_frame(request)
-            if continuation_frame is None:
+            if continuation_frame is None and not prev_id:
                 return Err(
                     ValidationFailure(
                         f"Scene {request.scene_index} extends the previous scene — "
@@ -345,19 +345,29 @@ class GenerateSceneUseCase:
         singer = _singer(request)
         perf = performance_instruction(request, singer, duration)
 
-        if is_extension:
-            if continuation_frame is not None:
-                refs, notes = self._fallback_references(request, continuation_frame)
-            else:
-                refs, notes = self._references(request, max_parts=4, max_per_char=1)
-            prompt = build_scene_prompt(
-                request, mode="extension", ref_notes=notes, perf=perf, duration=duration
+        refs: list[FetchedMedia] = []
+        notes: list[str] = []
+        if continuation_frame is not None:
+            refs.append(continuation_frame)
+            notes.append(
+                f"Reference image 1 is the EXACT FINAL FRAME of Scene "
+                f"{request.scene_index - 1}. Begin frame 1 matching this precise "
+                "composition, character positions, outfits, lighting, and background, "
+                "then continue the motion forward seamlessly with no jump cut."
             )
-        else:
-            refs, notes = self._fresh_references(request)
-            prompt = build_scene_prompt(
-                request, mode="fresh", ref_notes=notes, perf=perf, duration=duration
-            )
+        refs.append(start_frame)
+        notes.append(
+            f"Reference image {len(refs)} is the APPROVED STARTING FRAME of Scene "
+            f"{request.scene_index}: it fixes the characters, outfits, set and "
+            "lighting for this shot. Keep them identical while animating forward."
+        )
+        prompt = build_scene_prompt(
+            request,
+            mode="extension" if is_extension else "fresh",
+            ref_notes=notes,
+            perf=perf,
+            duration=duration,
+        )
 
         try:
             video = self._video.generate(
@@ -432,72 +442,10 @@ class GenerateSceneUseCase:
             return None
         return FetchedMedia(data=frame.data, mime_type=frame.mime_type)
 
-    def _fallback_references(
-        self, request: GenerateSceneRequest, continuation_frame: FetchedMedia
-    ) -> tuple[list[FetchedMedia], list[str]]:
-        """References for the last-frame fallback: the extracted final frame of
-        the previous scene leads (as the exact continuation anchor), then the
-        character sheets fill the remaining slots."""
-        notes = [
-            f"Reference image 1 is the EXACT FINAL FRAME of Scene "
-            f"{request.scene_index - 1}. Begin frame 1 matching this precise "
-            "composition, character positions, outfits, lighting, and background, "
-            "then continue the motion forward seamlessly with no jump cut."
-        ]
-        more, more_notes = self._references(
-            request, max_parts=4, max_per_char=1, start_count=1
-        )
-        return [continuation_frame] + more, notes + more_notes
-
-    def _fresh_references(
-        self, request: GenerateSceneRequest
-    ) -> tuple[list[FetchedMedia], list[str]]:
-        refs: list[FetchedMedia] = []
-        notes: list[str] = []
-        start = request.final_frame_url or request.draft_frame_url or ""
-        if start:
-            media = self._fetch(start)
-            if media is not None:
-                refs.append(media)
-                notes.append(
-                    f"Reference image {len(refs)} is the APPROVED STARTING KEYFRAME "
-                    f"of Scene {request.scene_index}. Begin frame 1 matching this exact "
-                    "composition, character positions, outfits, background, and "
-                    "lighting, then animate smoothly forward."
-                )
-        more, more_notes = self._references(
-            request, max_parts=6, max_per_char=2, start_count=len(refs)
-        )
-        return refs + more, notes + more_notes
-
-    def _references(
-        self,
-        request: GenerateSceneRequest,
-        *,
-        max_parts: int,
-        max_per_char: int,
-        start_count: int = 0,
-    ) -> tuple[list[FetchedMedia], list[str]]:
-        refs: list[FetchedMedia] = []
-        notes: list[str] = []
-        count = start_count
-        for ch in scene_characters(request):
-            if not ch.reference_image_url or count >= max_parts:
-                continue
-            media = self._fetch(ch.reference_image_url)
-            if media is not None:
-                media = usable_reference(media)
-            if media is None:
-                continue
-            refs.append(media)
-            count += 1
-            notes.append(
-                f"Reference image {count} is {ch.name} ({ch.role}): "
-                f"{ch.style_dna[:160]}"
-            )
-            if max_per_char <= 1:
-                continue
-        return refs, notes
+    def _start_frame(self, request: GenerateSceneRequest) -> FetchedMedia | None:
+        """The scene's approved final starting frame (never the draft)."""
+        url = request.final_frame_url or ""
+        return self._fetch(url) if url else None
 
     def _fetch(self, url: str) -> FetchedMedia | None:
         try:

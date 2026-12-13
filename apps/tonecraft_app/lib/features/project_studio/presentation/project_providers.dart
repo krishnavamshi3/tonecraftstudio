@@ -1156,8 +1156,8 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
 
   /// Render a per-scene video clip for the given [aspectRatio] ('16:9' or
   /// '9:16'), then persist the clip URL + native interaction id + status onto
-  /// the scene. A continuation scene chains seamlessly from [previousScene]'s
-  /// interaction id (the server requires the previous clip to exist first).
+  /// the scene. Requires the scene's final starting frame; a continuation scene
+  /// also starts from [previousScene]'s last frame (its clip must exist first).
   Future<Result<Scene>> generateScene({
     required Scene scene,
     required Project project,
@@ -1166,7 +1166,16 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     List<Character> characters = const [],
     String? videoModel,
   }) async {
-    final tall = aspectRatio == '9:16';
+    // Hard rule: video is generated from the approved final starting frame
+    // (never the character sheets), so no frame means no clip.
+    if ((scene.finalFrameUrl ?? '').isEmpty) {
+      return Result.err(
+        ValidationFailure(
+          'Scene ${scene.index}: generate and approve its final starting frame '
+          'first — video is built from the starting frame.',
+        ),
+      );
+    }
     final unknown = _unknownTags([
       scene.visualPrompt,
       scene.lyrics,
@@ -1179,43 +1188,125 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         ),
       );
     }
-    return _withState(() async {
-      await ref.read(sceneVideoModelProvider(sceneKey(scene)).notifier).ready;
-      final res = await _videoGen.generate(
+    return _withState(
+      () => _clipCore(
         scene: scene,
+        project: project,
         aspectRatio: aspectRatio,
-        visualStyle: project.visualStyle,
-        projectTitle: project.title,
-        projectId: project.id,
-        worldBible: project.agentMemory?.worldBible ?? '',
         previousScene: previousScene,
         characters: characters,
-        castRoles: project.castRoles,
-        videoModel:
-            videoModel ??
-            knownModel(
-              ref.read(sceneVideoModelProvider(sceneKey(scene))),
-              kVideoModelOptions,
-            ) ??
-            project.deliverables.videoModel,
-        resolution: project.deliverables.resolution.wire,
-      );
-      if (res case Err<GeneratedSceneVideo>(:final failure)) {
-        return Result.err(failure);
+        videoModel: videoModel,
+      ),
+    );
+  }
+
+  /// One clip request + persistence, without touching the notifier state (shared
+  /// by [generateScene] and the batch [generateAllClips]).
+  Future<Result<Scene>> _clipCore({
+    required Scene scene,
+    required Project project,
+    required String aspectRatio,
+    Scene? previousScene,
+    List<Character> characters = const [],
+    String? videoModel,
+  }) async {
+    final tall = aspectRatio == '9:16';
+    await ref.read(sceneVideoModelProvider(sceneKey(scene)).notifier).ready;
+    final res = await _videoGen.generate(
+      scene: scene,
+      aspectRatio: aspectRatio,
+      visualStyle: project.visualStyle,
+      projectTitle: project.title,
+      projectId: project.id,
+      worldBible: project.agentMemory?.worldBible ?? '',
+      previousScene: previousScene,
+      characters: characters,
+      castRoles: project.castRoles,
+      videoModel:
+          videoModel ??
+          knownModel(
+            ref.read(sceneVideoModelProvider(sceneKey(scene))),
+            kVideoModelOptions,
+          ) ??
+          project.deliverables.videoModel,
+      resolution: project.deliverables.resolution.wire,
+    );
+    if (res case Err<GeneratedSceneVideo>(:final failure)) {
+      return Result.err(failure);
+    }
+    final video = (res as Ok<GeneratedSceneVideo>).value;
+    final updated = tall
+        ? scene.copyWith(
+            clip9x16Url: video.clipUrl,
+            videoInteractionId9x16: video.interactionId,
+            status9x16: 'ready',
+          )
+        : scene.copyWith(
+            clip16x9Url: video.clipUrl,
+            videoInteractionId16x9: video.interactionId,
+            status16x9: 'ready',
+          );
+    return _scenes.updateScene(updated);
+  }
+
+  /// "Direct all": generate the clip(s) for every scene, in order, one after
+  /// another. Only scenes with an approved final starting frame are processed
+  /// (the server enforces the same rule); a scene that already has a clip for a
+  /// ratio is left alone. Each scene sees the previous scene as it is now, so an
+  /// extending scene gets the just-rendered clip's chaining id / last frame.
+  Future<Result<BatchFrameOutcome>> generateAllClips({
+    required Project project,
+    required List<Scene> scenes,
+    required List<Character> allCharacters,
+    void Function(int done, int total)? onProgress,
+  }) {
+    final ratios = directAllRatios(project);
+    return _withState(() async {
+      bool needs(Scene s, String r) =>
+          s.hasFinalFrame && !(r == '9:16' ? s.hasClip9x16 : s.hasClip16x9);
+      final total = [
+        for (final s in scenes)
+          for (final r in ratios)
+            if (needs(s, r)) 1,
+      ].length;
+      var done = 0;
+      var failed = 0;
+      String? stoppedAt;
+      Scene? prev;
+      for (final original in scenes) {
+        var current = original;
+        for (final r in ratios) {
+          if (!needs(current, r)) continue;
+          onProgress?.call(done + failed, total);
+          final res = await _clipCore(
+            scene: current,
+            project: project,
+            aspectRatio: r,
+            previousScene: prev,
+            characters: sceneCastFor(current, project, allCharacters),
+          );
+          switch (res) {
+            case Ok<Scene>(:final value):
+              done++;
+              current = value;
+            case Err<Scene>(:final failure):
+              failed++;
+              if (_isBatchFatal(failure)) stoppedAt = failure.message;
+          }
+          if (stoppedAt != null) break;
+        }
+        prev = current;
+        if (stoppedAt != null) break;
       }
-      final video = (res as Ok<GeneratedSceneVideo>).value;
-      final updated = tall
-          ? scene.copyWith(
-              clip9x16Url: video.clipUrl,
-              videoInteractionId9x16: video.interactionId,
-              status9x16: 'ready',
-            )
-          : scene.copyWith(
-              clip16x9Url: video.clipUrl,
-              videoInteractionId16x9: video.interactionId,
-              status16x9: 'ready',
-            );
-      return _scenes.updateScene(updated);
+      onProgress?.call(done + failed, total);
+      return Result.ok(
+        BatchFrameOutcome(
+          total: total,
+          done: done,
+          failed: failed,
+          stoppedReason: stoppedAt,
+        ),
+      );
     });
   }
 
@@ -1599,6 +1690,12 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     }
   }
 }
+
+/// Aspect ratios "Direct all" renders. Regular projects are 16:9 only — vertical
+/// 9:16 is for YouTube Shorts (its own flow, locked to 9:16 frames), never a
+/// by-product of Direct all.
+List<String> directAllRatios(Project project) =>
+    (project.projectType?.isShort ?? false) ? const ['9:16'] : const ['16:9'];
 
 enum FrameRunStatus { queued, running, done, failed }
 
