@@ -18,7 +18,7 @@ from .entities.job import Job
 from .entities.ledger import LedgerEntry
 from .entities.media import FetchedMedia, GeneratedImage, GeneratedVideo
 from .entities.scene import RawDirectorResult, RawSceneRecommendation
-from .entities.scene_media import ClipClaim, ClipSnapshot
+from .entities.scene_media import ClipClaim, ClipSnapshot, VoiceoverClaim
 from .entities.studio_status import StudioModels
 from .entities.transcript import RawTranscription
 
@@ -210,6 +210,60 @@ class ScenePersistencePort(ABC):
         *,
         message: str,
     ) -> None: ...
+
+    @abstractmethod
+    def claim_voiceover(
+        self,
+        owner_id: str,
+        project_id: str,
+        scene_id: str,
+        *,
+        script: str,
+        force: bool,
+    ) -> VoiceoverClaim:
+        """Atomically decide + mark the voice-over `generating` when CLAIMED."""
+
+    @abstractmethod
+    def save_voiceover(
+        self,
+        owner_id: str,
+        project_id: str,
+        scene_id: str,
+        *,
+        url: str,
+        duration_sec: float,
+        text: str,
+    ) -> None: ...
+
+    @abstractmethod
+    def fail_voiceover(
+        self, owner_id: str, project_id: str, scene_id: str, *, message: str
+    ) -> None:
+        """Release a claim: back to `ready` if one exists, else `error`."""
+
+    # --- background music (one track per project: `projects/{p}/music/track`) ---
+    @abstractmethod
+    def claim_music(
+        self, owner_id: str, project_id: str, *, prompt: str, force: bool
+    ) -> VoiceoverClaim:
+        """Atomically decide + mark the project's music `generating` when CLAIMED.
+        Same outcomes as a voice-over: a ready track made from this exact prompt is
+        reused (0 credits); one already generating is IN_PROGRESS."""
+
+    @abstractmethod
+    def save_music(
+        self,
+        owner_id: str,
+        project_id: str,
+        *,
+        url: str,
+        duration_sec: float,
+        text: str,
+    ) -> None: ...
+
+    @abstractmethod
+    def fail_music(self, owner_id: str, project_id: str, *, message: str) -> None:
+        """Release a claim: back to `ready` if one exists, else `error`."""
 
 
 # --- AI capabilities ----------------------------------------------------------
@@ -419,6 +473,18 @@ class AssemblySegment:
 
 
 @dataclass(frozen=True)
+class AssemblyVoiceover:
+    """A scene's voice-over placed on the final timeline: it starts when the scene
+    does and is fitted to `slot_sec` (the scene's length). `duration_sec` is the
+    generated audio's real length, so the mixer can speed up a slightly long one."""
+
+    media: FetchedMedia
+    start_sec: float
+    slot_sec: float
+    duration_sec: float
+
+
+@dataclass(frozen=True)
 class AssemblySpec:
     """A fully-resolved render job for the ffmpeg assembler: normalized segments
     concatenated over a sliced master-audio timeline, muxed to one MP4, with
@@ -434,6 +500,11 @@ class AssemblySpec:
     srt: str | None = None
     subtitle_font_size: int = 22
     subtitle_margin_v: int = 42
+    # Optional extras mixed over the finished video's own audio: per-scene
+    # voice-overs (the music and the clips' sound duck while they speak) and a
+    # background music bed looped to the video's length.
+    voiceovers: tuple[AssemblyVoiceover, ...] = ()
+    music: FetchedMedia | None = None
 
 
 class MediaAssemblyPort(ABC):

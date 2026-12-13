@@ -54,17 +54,41 @@ Character _char(String id) => Character(
 ProviderContainer _container({
   required FakeProjectRepository repo,
   required FakeSceneRepository scenes,
+  FakeVoiceoverRepository? voiceovers,
 }) {
   return ProviderContainer(
     overrides: [
       authStateProvider.overrideWith((ref) => Stream.value(tUser)),
       projectRepositoryProvider.overrideWithValue(repo),
       sceneRepositoryProvider.overrideWithValue(scenes),
+      voiceoverRepositoryProvider.overrideWithValue(
+        voiceovers ?? FakeVoiceoverRepository(),
+      ),
     ],
   );
 }
 
 void main() {
+  test('a confirmed rebuild clears the old scenes\' voice-overs', () async {
+    final voiceovers = FakeVoiceoverRepository()
+      ..scripts['scene_1'] = 'Narrator: Hi';
+    final container = _container(
+      repo: FakeProjectRepository(),
+      scenes: FakeSceneRepository(),
+      voiceovers: voiceovers,
+    );
+    addTearDown(container.dispose);
+    await container.read(authStateProvider.future);
+
+    await container
+        .read(projectStudioControllerProvider.notifier)
+        .buildLocalTimeline(project: _project());
+
+    // Scene ids are reused by the new timeline, so stale audio must not attach.
+    expect(voiceovers.deleteAllCalls, 1);
+    expect(voiceovers.scripts, isEmpty);
+  });
+
   test(
     'buildLocalTimeline persists a beat-grid timeline (0 credits)',
     () async {

@@ -610,6 +610,8 @@ class FakeAssemblyRepository implements AssemblyRepository {
   String? lastShortsMode;
   String? lastAudioUrl;
   bool lastUseClipAudio = false;
+  List<AssemblyVoiceover> lastVoiceovers = const [];
+  String lastMusicUrl = '';
 
   @override
   Future<Result<AssembledVideo>> assemble({
@@ -624,8 +626,12 @@ class FakeAssemblyRepository implements AssemblyRepository {
     bool allowAnimaticFallback = false,
     String shortsMode = 'reframe_highlights',
     bool useClipAudio = false,
+    List<AssemblyVoiceover> voiceovers = const [],
+    String musicUrl = '',
   }) async {
     lastUseClipAudio = useClipAudio;
+    lastVoiceovers = voiceovers;
+    lastMusicUrl = musicUrl;
     formats.add(aspectRatio);
     lastSceneCount = scenes.length;
     lastCharacterCount = characters.length;
@@ -842,4 +848,149 @@ class FakeLocationRepository implements LocationRepository {
   @override
   Stream<List<Location>> watchLocations(String ownerId) =>
       Stream.value(List.of(created));
+}
+
+/// In-memory voice-over store: records what the client wrote. Like the real
+/// rules, the client can only ever write the script.
+class FakeVoiceoverRepository implements VoiceoverRepository {
+  final Map<String, String> scripts = {};
+  final List<String> deletedScenes = [];
+  int deleteAllCalls = 0;
+  Result<void>? saveResult;
+
+  @override
+  Stream<List<SceneVoiceover>> watchVoiceovers(
+    String projectId,
+    String ownerId,
+  ) => Stream.value([
+    for (final e in scripts.entries)
+      SceneVoiceover(sceneId: e.key, script: e.value),
+  ]);
+
+  @override
+  Future<Result<void>> saveScript(
+    String projectId,
+    String ownerId,
+    String sceneId,
+    String script,
+  ) async {
+    if (saveResult != null) return saveResult!;
+    scripts[sceneId] = script;
+    return const Result.ok(null);
+  }
+
+  @override
+  Future<Result<void>> deleteVoiceover(String projectId, String sceneId) async {
+    deletedScenes.add(sceneId);
+    scripts.remove(sceneId);
+    return const Result.ok(null);
+  }
+
+  @override
+  Future<Result<void>> deleteAll(String projectId, String ownerId) async {
+    deleteAllCalls++;
+    scripts.clear();
+    return const Result.ok(null);
+  }
+}
+
+/// Fake `generate_scene_voiceover`: records the request, returns [result].
+class FakeSceneVoiceoverGeneration
+    implements SceneVoiceoverGenerationRepository {
+  Result<GeneratedSceneVoiceover>? result;
+  final List<Map<String, Object?>> requests = [];
+
+  @override
+  Future<Result<GeneratedSceneVoiceover>> generate({
+    required String projectId,
+    required String sceneId,
+    required String script,
+    required List<String> cast,
+    Map<String, String> voices = const {},
+    int sceneDurationSec = 0,
+    String? mood,
+    String? title,
+    bool force = false,
+  }) async {
+    requests.add({
+      'projectId': projectId,
+      'sceneId': sceneId,
+      'script': script,
+      'cast': cast,
+      'voices': voices,
+      'sceneDurationSec': sceneDurationSec,
+      'mood': mood,
+      'force': force,
+    });
+    return result ??
+        Result.ok(
+          GeneratedSceneVoiceover(
+            url: 'https://store/vo_$sceneId.mp3',
+            durationSec: 6,
+            voices: voices,
+            fitsScene: true,
+            creditsUsed: voices.length > 1 ? 4 : 2,
+          ),
+        );
+  }
+}
+
+/// In-memory [MusicRepository]: tests seed [music] (or just a prompt).
+class FakeMusicRepository implements MusicRepository {
+  ProjectMusic? music;
+  int deleteCalls = 0;
+  Result<void>? saveResult;
+
+  @override
+  Stream<ProjectMusic?> watchMusic(String projectId, String ownerId) =>
+      Stream.value(music);
+
+  @override
+  Future<Result<void>> savePrompt(
+    String projectId,
+    String ownerId,
+    String prompt,
+  ) async {
+    if (saveResult != null) return saveResult!;
+    music = ProjectMusic(
+      prompt: prompt,
+      url: music?.url,
+      status: music?.status ?? 'idle',
+      durationSec: music?.durationSec,
+      text: music?.text ?? '',
+    );
+    return const Result.ok(null);
+  }
+
+  @override
+  Future<Result<void>> deleteMusic(String projectId) async {
+    deleteCalls++;
+    music = null;
+    return const Result.ok(null);
+  }
+}
+
+/// In-memory [BackgroundMusicGenerationRepository] recording each request.
+class FakeBackgroundMusicGeneration
+    implements BackgroundMusicGenerationRepository {
+  Result<GeneratedBackgroundMusic>? result;
+  final List<Map<String, Object?>> requests = [];
+
+  @override
+  Future<Result<GeneratedBackgroundMusic>> generate({
+    required String projectId,
+    required String prompt,
+    String? title,
+    bool force = false,
+  }) async {
+    requests.add({'projectId': projectId, 'prompt': prompt, 'force': force});
+    return result ??
+        const Result.ok(
+          GeneratedBackgroundMusic(
+            url: 'https://store/music.mp3',
+            durationSec: 30,
+            creditsUsed: kMusicCredits,
+          ),
+        );
+  }
 }

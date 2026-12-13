@@ -24,6 +24,8 @@ class ApiAssemblyRepository implements AssemblyRepository {
     bool allowAnimaticFallback = false,
     String shortsMode = 'reframe_highlights',
     bool useClipAudio = false,
+    List<AssemblyVoiceover> voiceovers = const [],
+    String musicUrl = '',
   }) async {
     final res = await _api.postJson(
       'assemble_video',
@@ -37,6 +39,16 @@ class ApiAssemblyRepository implements AssemblyRepository {
         'allowAnimaticFallback': allowAnimaticFallback,
         'shortsMode': shortsMode,
         if (useClipAudio) 'useClipAudio': true,
+        if (voiceovers.isNotEmpty)
+          'voiceovers': [
+            for (final v in voiceovers)
+              {
+                'sceneId': v.sceneId,
+                'url': v.url,
+                'durationSec': v.durationSec,
+              },
+          ],
+        if (musicUrl.isNotEmpty) 'music': {'url': musicUrl},
         'projectId': projectId,
         'projectTitle': projectTitle,
       },

@@ -42,6 +42,7 @@ ProviderContainer _container({
       authStateProvider.overrideWith((ref) => Stream.value(tUser)),
       projectRepositoryProvider.overrideWithValue(repo),
       sceneRepositoryProvider.overrideWithValue(scenes),
+      voiceoverRepositoryProvider.overrideWithValue(FakeVoiceoverRepository()),
       sceneRecommendationRepositoryProvider.overrideWithValue(rec),
     ],
   );

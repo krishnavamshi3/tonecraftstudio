@@ -8,6 +8,12 @@ import os
 
 from .application.admin.manage_allowlist_use_case import ManageAllowlistUseCase
 from .application.assembly.assemble_video_use_case import AssembleVideoUseCase
+from .application.audio.generate_background_music_use_case import (
+    GenerateBackgroundMusicUseCase,
+)
+from .application.audio.generate_scene_voiceover_use_case import (
+    GenerateSceneVoiceoverUseCase,
+)
 from .application.audio.generate_song_use_case import GenerateSongUseCase
 from .application.audio.generate_voiceover_use_case import (
     GenerateVoiceoverUseCase,
@@ -266,6 +272,18 @@ class Container:
             self._rate_limiter,
         )
 
+    def generate_background_music_use_case(self) -> GenerateBackgroundMusicUseCase:
+        music: MusicGenerationPort = self._registry.resolve("music", "lyria")
+        return GenerateBackgroundMusicUseCase(
+            music,
+            self._audio_storage,
+            self._audio_probe,
+            self._ledger,
+            self._scene_media,
+            self._budget,
+            self._rate_limiter,
+        )
+
     def generate_voiceover_use_case(self) -> GenerateVoiceoverUseCase:
         voiceover: VoiceoverPort = self._registry.resolve("voiceover", "gemini-tts")
         return GenerateVoiceoverUseCase(
@@ -275,6 +293,11 @@ class Container:
             self._ledger,
             self._budget,
             self._rate_limiter,
+        )
+
+    def generate_scene_voiceover_use_case(self) -> GenerateSceneVoiceoverUseCase:
+        return GenerateSceneVoiceoverUseCase(
+            self.generate_voiceover_use_case(), self._scene_media
         )
 
     def recommend_scenes_use_case(self) -> RecommendScenesUseCase:

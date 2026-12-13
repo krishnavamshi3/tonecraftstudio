@@ -100,3 +100,66 @@ def decide_clip_claim(
     ):
         return ClipClaim(ClaimOutcome.IN_PROGRESS)
     return ClipClaim(ClaimOutcome.CLAIMED)
+
+
+# --- Voice-over (per-scene TTS audio) ---------------------------------------
+
+# Fields of the per-scene voice-over doc `projects/{p}/voiceovers/{sceneId}`
+# (separate from the scene doc: the creator writes only `script`; the server
+# writes the rest).
+VOICEOVER_URL = "url"
+VOICEOVER_STATUS = "status"
+
+
+@dataclass(frozen=True)
+class VoiceoverSnapshot:
+    url: str
+    duration_sec: float
+    text: str
+
+
+@dataclass(frozen=True)
+class VoiceoverClaim:
+    outcome: ClaimOutcome
+    existing: VoiceoverSnapshot | None = None
+
+
+def ready_voiceover(doc: dict[str, Any] | None) -> VoiceoverSnapshot | None:
+    if doc is None:
+        return None
+    url = doc.get(VOICEOVER_URL)
+    if doc.get(VOICEOVER_STATUS) == "ready" and isinstance(url, str) and url:
+        duration = doc.get("durationSec")
+        text = doc.get("text")
+        return VoiceoverSnapshot(
+            url,
+            float(duration) if isinstance(duration, int | float) else 0.0,
+            text if isinstance(text, str) else "",
+        )
+    return None
+
+
+def decide_voiceover_claim(
+    doc: dict[str, Any] | None,
+    *,
+    owner_id: str,
+    script: str,
+    force: bool,
+    now: float,
+    updated_at: float | None,
+    stale_after_sec: float = STALE_GENERATING_SEC,
+) -> VoiceoverClaim:
+    """Same shape as `decide_clip_claim`. A ready voice-over is only reused when
+    it was made from this exact script (so an edited script regenerates)."""
+    if doc is None:
+        return VoiceoverClaim(ClaimOutcome.NOT_FOUND)
+    if doc.get("ownerId") != owner_id:
+        return VoiceoverClaim(ClaimOutcome.FORBIDDEN)
+    snapshot = ready_voiceover(doc)
+    if snapshot is not None and snapshot.text == script and not force:
+        return VoiceoverClaim(ClaimOutcome.ALREADY_READY, snapshot)
+    if doc.get(VOICEOVER_STATUS) == "generating" and (
+        updated_at is not None and now - updated_at < stale_after_sec
+    ):
+        return VoiceoverClaim(ClaimOutcome.IN_PROGRESS)
+    return VoiceoverClaim(ClaimOutcome.CLAIMED)

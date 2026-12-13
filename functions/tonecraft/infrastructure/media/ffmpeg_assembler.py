@@ -21,12 +21,56 @@ from pathlib import Path
 
 from ...domain.entities.media import GeneratedVideo
 from ...domain.ports import AssemblySegment, AssemblySpec, MediaAssemblyPort
+from .audio_mix import MixVoice, build_mix_filter
 
 _MODEL = "ffmpeg"
 
 
 class FfmpegMediaAssembler(MediaAssemblyPort):  # pragma: no cover - needs ffmpeg
     def assemble(self, spec: AssemblySpec) -> GeneratedVideo:
+        video = self._assemble_base(spec)
+        if not spec.voiceovers and spec.music is None:
+            return video
+        return self._mix_extras(spec, video)
+
+    def _mix_extras(self, spec: AssemblySpec, video: GeneratedVideo) -> GeneratedVideo:
+        """Second, cheap pass: the finished video is stream-copied and only its
+        audio is re-mixed (voice-overs on top, music + clip sound ducked)."""
+        total = float(sum(seg.duration_sec for seg in spec.segments))
+        voices = [
+            MixVoice(v.start_sec, v.slot_sec, v.duration_sec) for v in spec.voiceovers
+        ]
+        graph = build_mix_filter(
+            voices, total_sec=total, has_music=spec.music is not None
+        )
+        if graph is None:
+            return video
+        with tempfile.TemporaryDirectory(prefix="tonecraft_mix_") as work:
+            root = Path(work)
+            base = root / "base.mp4"
+            base.write_bytes(video.data)
+            args = ["ffmpeg", "-y", "-i", str(base)]
+            for i, vo in enumerate(spec.voiceovers, start=1):
+                path = root / f"vo_{i}.bin"
+                path.write_bytes(vo.media.data)
+                args += ["-i", str(path)]
+            if spec.music is not None:
+                music = root / "music.bin"
+                music.write_bytes(spec.music.data)
+                args += ["-i", str(music)]
+            out = root / "mixed.mp4"
+            args += [
+                "-filter_complex", graph,
+                "-map", "0:v:0", "-map", "[aout]",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                "-movflags", "+faststart", str(out),
+            ]
+            self._run(args)
+            return GeneratedVideo(
+                data=out.read_bytes(), mime_type="video/mp4", model=_MODEL
+            )
+
+    def _assemble_base(self, spec: AssemblySpec) -> GeneratedVideo:
         with tempfile.TemporaryDirectory(prefix="tonecraft_assemble_") as work:
             root = Path(work)
             audio_path = root / "master_audio.bin"

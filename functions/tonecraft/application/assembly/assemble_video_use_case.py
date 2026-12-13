@@ -23,6 +23,7 @@ from ...domain.failures import ProviderFailure, ValidationFailure
 from ...domain.ports import (
     AssemblySegment,
     AssemblySpec,
+    AssemblyVoiceover,
     MediaAssemblyPort,
     MediaFetchPort,
     MediaProbePort,
@@ -59,6 +60,15 @@ class AssemblyScene:
 
 
 @dataclass(frozen=True)
+class AssemblyVoiceoverInput:
+    """A scene's generated voice-over to lay on the timeline (by scene id)."""
+
+    scene_id: str
+    url: str
+    duration_sec: float = 0.0  # real audio length; 0 = unknown (no speed-up)
+
+
+@dataclass(frozen=True)
 class AssembleRequest:
     project_id: str
     audio_url: str
@@ -73,6 +83,10 @@ class AssembleRequest:
     # Story flow: each clip already carries its generated speech, so there is no
     # master track — keep the clips' own audio instead.
     use_clip_audio: bool = False
+    # Optional extras mixed over the video's own audio: each scene's voice-over
+    # (the music and the clips' sound duck while it speaks) and a music bed.
+    voiceovers: tuple[AssemblyVoiceoverInput, ...] = ()
+    music_url: str = ""
 
 
 @dataclass(frozen=True)
@@ -145,6 +159,17 @@ def build_srt(scenes: list[AssemblyScene]) -> str:
             f"{idx + 1}\n{format_srt_time(start)} --> {format_srt_time(end)}\n{text}\n"
         )
     return "\n".join(blocks)
+
+
+def scene_starts(scenes: list[AssemblyScene]) -> dict[str, float]:
+    """Where each selected scene begins in the final video (they play back to
+    back, so a scene starts when the previous ones' segments end)."""
+    starts: dict[str, float] = {}
+    cursor = 0.0
+    for scene in scenes:
+        starts[scene.id] = cursor
+        cursor += segment_duration(scene)
+    return starts
 
 
 def mode_label(aspect_ratio: str, shorts_mode: str, *, is_animatic: bool) -> str:
@@ -277,6 +302,15 @@ class AssembleVideoUseCase:
                 )
             )
 
+        placed = self._place_voiceovers(request, target_scenes)
+        if isinstance(placed, Err):
+            return Err(placed.failure)
+        music: FetchedMedia | None = None
+        if request.music_url.strip():
+            music = self._fetch(request.music_url)
+            if music is None:
+                return Err(ProviderFailure("The background music could not be read."))
+
         width, height = target_dimensions(request)
         srt = build_srt(target_scenes) if request.burn_subtitles else None
         tall = request.aspect_ratio == "9:16"
@@ -291,6 +325,8 @@ class AssembleVideoUseCase:
                     srt=srt,
                     subtitle_font_size=20 if tall else 22,
                     subtitle_margin_v=120 if tall else 42,
+                    voiceovers=placed.value,
+                    music=music,
                 )
             )
         except Exception:  # noqa: BLE001 - map assembler error to domain failure
@@ -318,6 +354,39 @@ class AssembleVideoUseCase:
                 rendered_at=datetime.now(UTC).isoformat(),
             )
         )
+
+    def _place_voiceovers(
+        self, request: AssembleRequest, target_scenes: list[AssemblyScene]
+    ) -> Result[tuple[AssemblyVoiceover, ...]]:
+        """Fetch each voice-over and put it at its scene's start, fitted to the
+        scene's length. Voice-overs for scenes that aren't in this cut (e.g. a
+        Shorts highlight selection) are simply left out."""
+        if not request.voiceovers:
+            return Ok(())
+        starts = scene_starts(target_scenes)
+        by_id = {s.id: s for s in target_scenes}
+        placed: list[AssemblyVoiceover] = []
+        for vo in request.voiceovers:
+            scene = by_id.get(vo.scene_id)
+            if scene is None:
+                continue
+            media = self._fetch(vo.url)
+            if media is None:
+                return Err(
+                    ProviderFailure(
+                        f"Scene {scene.index}'s voice-over could not be read."
+                    )
+                )
+            slot = float(segment_duration(scene))
+            placed.append(
+                AssemblyVoiceover(
+                    media=media,
+                    start_sec=starts[scene.id],
+                    slot_sec=slot,
+                    duration_sec=vo.duration_sec if vo.duration_sec > 0 else slot,
+                )
+            )
+        return Ok(tuple(placed))
 
     @staticmethod
     def _pick_clip(scene: AssemblyScene, aspect_ratio: str) -> str | None:

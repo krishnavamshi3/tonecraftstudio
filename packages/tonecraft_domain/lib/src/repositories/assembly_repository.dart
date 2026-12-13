@@ -26,6 +26,21 @@ class AssembledVideo {
   final bool isAnimaticPreview;
 }
 
+/// A scene's generated voice-over to lay on the exported timeline.
+class AssemblyVoiceover {
+  const AssemblyVoiceover({
+    required this.sceneId,
+    required this.url,
+    this.durationSec = 0,
+  });
+
+  final String sceneId;
+  final String url;
+
+  /// Real audio length, so the mixer can speed up one that runs slightly long.
+  final double durationSec;
+}
+
 /// Port for server-side video assembly (ffmpeg on Cloud Run, holds no key but
 /// needs the render image). The caller persists the result onto the project's
 /// `outputs` slot for the exported aspect ratio.
@@ -43,5 +58,9 @@ abstract interface class AssemblyRepository {
     String shortsMode = 'reframe_highlights',
     // Story flow: keep each clip's generated speech; no master track needed.
     bool useClipAudio = false,
+    // Optional extras mixed over the video's own audio: per-scene voice-overs
+    // (music and clip sound duck while they speak) and a background-music bed.
+    List<AssemblyVoiceover> voiceovers = const [],
+    String musicUrl = '',
   });
 }

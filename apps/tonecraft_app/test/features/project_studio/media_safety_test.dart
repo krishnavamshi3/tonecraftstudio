@@ -118,6 +118,11 @@ void main() {
       expect((w.frames, w.clips), (3, 1));
     });
 
+    test('counts voice-overs too, so the warning names them', () {
+      final w = generatedWorkIn([_scene()], voiceovers: 3);
+      expect((w.frames, w.clips, w.voiceovers), (0, 0, 3));
+    });
+
     test('is empty for a fresh timeline (no confirmation needed)', () {
       final w = generatedWorkIn([_scene(), _scene(id: 'scene_2', index: 1)]);
       expect((w.frames, w.clips), (0, 0));

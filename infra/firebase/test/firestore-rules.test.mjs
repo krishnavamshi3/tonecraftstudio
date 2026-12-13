@@ -440,6 +440,156 @@ test('scene with lipSyncIntensity "speaking" is accepted; unknown value is denie
   await assertFails(setDoc(doc(db, 'projects', 'proj_story1', 'scenes', 'scene_2'), bad));
 });
 
+// Voice-over doc: the creator edits only the `script`; audio url / status /
+// duration are server-written, so a client can't forge generated audio.
+test('voiceover doc: owner writes the script only; cannot forge audio fields; others denied', async () => {
+  await seed(async (db) => {
+    await setDoc(doc(db, 'projects', 'proj_vo1'), {
+      ...validProject('creatorUid', 'proj_vo1'),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    // What the server (Admin SDK) leaves after a generation.
+    await setDoc(doc(db, 'projects', 'proj_vo1', 'voiceovers', 'scene_9'), {
+      ownerId: 'creatorUid',
+      projectId: 'proj_vo1',
+      sceneId: 'scene_9',
+      script: 'Narrator: Hi',
+      status: 'ready',
+      url: 'https://x/v.mp3',
+      durationSec: 4.2,
+      text: 'Narrator: Hi',
+      updatedAt: new Date(),
+    });
+  });
+  const owner = verified('creatorUid', 'creator@example.com').firestore();
+  const other = verified('intruderUid', 'intruder@example.com').firestore();
+  const ref = (db, id) => doc(db, 'projects', 'proj_vo1', 'voiceovers', id);
+  const mine = (id, extra = {}) => ({
+    ownerId: 'creatorUid',
+    projectId: 'proj_vo1',
+    sceneId: id,
+    script: 'Narrator: Hello\nMimi: Hi!',
+    updatedAt: serverTimestamp(),
+    ...extra,
+  });
+
+  await assertSucceeds(setDoc(ref(owner, 'scene_1'), mine('scene_1')));
+  // Forged audio on create / oversize / wrong owner / wrong scene id are denied.
+  await assertFails(setDoc(ref(owner, 'scene_2'), mine('scene_2', { url: 'https://evil/x.mp3' })));
+  await assertFails(setDoc(ref(owner, 'scene_3'), mine('scene_3', { status: 'ready' })));
+  await assertFails(setDoc(ref(owner, 'scene_4'), mine('scene_4', { script: 'x'.repeat(2001) })));
+  await assertFails(setDoc(ref(owner, 'scene_5'), mine('scene_5', { ownerId: 'someoneElse' })));
+  await assertFails(setDoc(ref(owner, 'scene_6'), mine('scene_7')));
+
+  // Editing the script on a doc the server filled in is fine; touching audio is not.
+  await assertSucceeds(
+    updateDoc(ref(owner, 'scene_9'), { script: 'Narrator: Edited', updatedAt: serverTimestamp() }),
+  );
+  await assertFails(
+    updateDoc(ref(owner, 'scene_9'), { url: 'https://evil/x.mp3', updatedAt: serverTimestamp() }),
+  );
+  await assertFails(updateDoc(ref(owner, 'scene_9'), { status: 'idle', updatedAt: serverTimestamp() }));
+
+  // Another account can neither read nor write it.
+  await assertFails(getDoc(ref(other, 'scene_9')));
+  await assertFails(updateDoc(ref(other, 'scene_9'), { script: 'x', updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(ref(other, 'scene_8'), mine('scene_8')));
+
+  // Owner can delete (rebuild / delete-scene actions).
+  await assertSucceeds(deleteDoc(ref(owner, 'scene_9')));
+});
+
+// Background-music doc: the creator edits only the `prompt`; the audio url /
+// status / duration are server-written, so a client can't forge generated audio.
+test('music doc: owner writes the prompt only; cannot forge audio; others denied', async () => {
+  await seed(async (db) => {
+    await setDoc(doc(db, 'projects', 'proj_mu1'), {
+      ...validProject('creatorUid', 'proj_mu1'),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    await setDoc(doc(db, 'projects', 'proj_mu2'), {
+      ...validProject('creatorUid', 'proj_mu2'),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    // What the server (Admin SDK) leaves after a generation.
+    await setDoc(doc(db, 'projects', 'proj_mu2', 'music', 'track'), {
+      ownerId: 'creatorUid',
+      projectId: 'proj_mu2',
+      prompt: 'Upbeat ukulele',
+      status: 'ready',
+      url: 'https://x/m.mp3',
+      durationSec: 30,
+      text: 'Upbeat ukulele',
+      updatedAt: new Date(),
+    });
+  });
+  const owner = verified('creatorUid', 'creator@example.com').firestore();
+  const other = verified('intruderUid', 'intruder@example.com').firestore();
+  const ref = (db, project, id = 'track') => doc(db, 'projects', project, 'music', id);
+  const mine = (project, extra = {}) => ({
+    ownerId: 'creatorUid',
+    projectId: project,
+    prompt: 'Playful ukulele and light percussion',
+    updatedAt: serverTimestamp(),
+    ...extra,
+  });
+
+  await assertSucceeds(setDoc(ref(owner, 'proj_mu1'), mine('proj_mu1')));
+  // Forged audio / oversize / wrong owner / a second doc id are all denied.
+  await assertFails(setDoc(ref(owner, 'proj_mu1', 'other'), mine('proj_mu1')));
+  await assertFails(updateDoc(ref(owner, 'proj_mu1'), { url: 'https://evil/x.mp3', updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(ref(owner, 'proj_mu2'), mine('proj_mu2', { status: 'ready' })));
+  await assertFails(setDoc(ref(owner, 'proj_mu2'), mine('proj_mu2', { prompt: 'x'.repeat(1001) })));
+  await assertFails(setDoc(ref(owner, 'proj_mu2'), mine('proj_mu2', { ownerId: 'someoneElse' })));
+
+  // Editing the prompt on a doc the server filled in is fine; touching audio is not.
+  await assertSucceeds(updateDoc(ref(owner, 'proj_mu2'), { prompt: 'Edited', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref(owner, 'proj_mu2'), { url: 'https://evil/x.mp3', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref(owner, 'proj_mu2'), { status: 'idle', updatedAt: serverTimestamp() }));
+
+  // Another account can neither read nor write it.
+  await assertFails(getDoc(ref(other, 'proj_mu2')));
+  await assertFails(updateDoc(ref(other, 'proj_mu2'), { prompt: 'x', updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(ref(other, 'proj_mu1'), mine('proj_mu1', { ownerId: 'intruderUid' })));
+
+  // Owner can delete (rebuild / delete-all actions).
+  await assertSucceeds(deleteDoc(ref(owner, 'proj_mu2')));
+});
+
+test('project accepts a voiceCast map; a non-map or oversize one is denied', async () => {
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  const base = validProject('creatorUid', 'proj_vc1');
+  await assertSucceeds(
+    setDoc(doc(db, 'projects', 'proj_vc1'), {
+      ...base,
+      voiceCast: { Narrator: 'Kore', Mimi: 'Puck' },
+    }),
+  );
+  await assertFails(
+    setDoc(doc(db, 'projects', 'proj_vc2'), {
+      ...validProject('creatorUid', 'proj_vc2'),
+      voiceCast: 'Kore',
+    }),
+  );
+  const many = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`S${i}`, 'Kore']));
+  await assertFails(
+    setDoc(doc(db, 'projects', 'proj_vc3'), {
+      ...validProject('creatorUid', 'proj_vc3'),
+      voiceCast: many,
+    }),
+  );
+  // An update that only changes voiceCast is allowed for the owner.
+  await assertSucceeds(
+    updateDoc(doc(db, 'projects', 'proj_vc1'), {
+      voiceCast: { Narrator: 'Fenrir' },
+      updatedAt: serverTimestamp(),
+    }),
+  );
+});
+
 test('project accepts a valid projectType and rejects an unknown one', async () => {
   const db = verified('creatorUid', 'creator@example.com').firestore();
   const ok = { ...validProject('creatorUid', 'proj_t1'), projectType: 'short_story' };

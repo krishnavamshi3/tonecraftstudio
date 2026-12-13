@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..application.audio.generate_background_music_use_case import BackgroundMusicRequest
+from ..application.audio.generate_scene_voiceover_use_case import SceneVoiceoverRequest
 from ..application.audio.generate_song_use_case import GenerateSongRequest
 from ..application.audio.generate_voiceover_use_case import (
     GenerateVoiceoverRequest,
@@ -75,6 +77,60 @@ def handle_generate_voiceover(
         project_title=_opt_str(body.get("title")),
     )
     result = container.generate_voiceover_use_case().execute(request, user)
+    if isinstance(result, Err):
+        return error_response(result.failure)
+    return 200, result.value.to_contract()
+
+
+def handle_generate_scene_voiceover(
+    container: Container, bearer: str | None, body: dict[str, Any]
+) -> tuple[int, dict[str, object]]:
+    auth = container.authorize_use_case().authorize(bearer)
+    if isinstance(auth, Err):
+        return error_response(auth.failure)
+    user = auth.value
+
+    cast_raw = body.get("cast")
+    voices_raw = body.get("voices")
+    duration = body.get("sceneDurationSec")
+    request = SceneVoiceoverRequest(
+        project_id=str(body.get("projectId") or ""),
+        scene_id=str(body.get("sceneId") or ""),
+        script=str(body.get("script") or ""),
+        cast=tuple(str(c) for c in cast_raw if isinstance(c, str))
+        if isinstance(cast_raw, list)
+        else (),
+        voices=tuple(
+            (str(k), str(v)) for k, v in voices_raw.items() if isinstance(v, str)
+        )
+        if isinstance(voices_raw, dict)
+        else (),
+        scene_duration_sec=int(duration) if isinstance(duration, int | float) else 0,
+        mood=_opt_str(body.get("mood")),
+        project_title=_opt_str(body.get("title")),
+        force=body.get("force") is True,
+    )
+    result = container.generate_scene_voiceover_use_case().execute(request, user)
+    if isinstance(result, Err):
+        return error_response(result.failure)
+    return 200, result.value.to_contract()
+
+
+def handle_generate_background_music(
+    container: Container, bearer: str | None, body: dict[str, Any]
+) -> tuple[int, dict[str, object]]:
+    auth = container.authorize_use_case().authorize(bearer)
+    if isinstance(auth, Err):
+        return error_response(auth.failure)
+    user = auth.value
+
+    request = BackgroundMusicRequest(
+        project_id=str(body.get("projectId") or ""),
+        prompt=str(body.get("prompt") or ""),
+        project_title=_opt_str(body.get("title")),
+        force=body.get("force") is True,
+    )
+    result = container.generate_background_music_use_case().execute(request, user)
     if isinstance(result, Err):
         return error_response(result.failure)
     return 200, result.value.to_contract()

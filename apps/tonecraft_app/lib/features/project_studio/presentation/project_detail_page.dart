@@ -25,6 +25,7 @@ import 'scene_models.dart';
 import 'scene_references.dart';
 import 'song_steps.dart';
 import 'story_steps.dart';
+import 'voiceover_section.dart';
 
 /// Project overview: a modern hero + step list. Every step opens its own page
 /// ([ProjectStepPage]) because scripts, casts and scenes are too big to share
@@ -294,6 +295,7 @@ class _Body extends ConsumerWidget {
       context,
       existing,
       action: 'Re-plan scenes',
+      voiceovers: generatedVoiceoverCount(ref, project.id),
     )) {
       return;
     }
@@ -324,6 +326,7 @@ class _Body extends ConsumerWidget {
       context,
       existing,
       action: 'Rebuild from script',
+      voiceovers: generatedVoiceoverCount(ref, project.id),
     )) {
       return;
     }
@@ -358,6 +361,7 @@ class _Body extends ConsumerWidget {
       context,
       existing,
       action: 'Rebuild free timeline',
+      voiceovers: generatedVoiceoverCount(ref, project.id),
     )) {
       return;
     }
@@ -533,7 +537,10 @@ String _mimeForExtension(String? ext) {
 }
 
 /// How much generated work a timeline rebuild would delete.
-({int frames, int clips}) generatedWorkIn(List<Scene> scenes) {
+({int frames, int clips, int voiceovers}) generatedWorkIn(
+  List<Scene> scenes, {
+  int voiceovers = 0,
+}) {
   var frames = 0;
   var clips = 0;
   for (final s in scenes) {
@@ -542,8 +549,18 @@ String _mimeForExtension(String? ext) {
     if (s.hasClip16x9) clips++;
     if (s.hasClip9x16) clips++;
   }
-  return (frames: frames, clips: clips);
+  return (frames: frames, clips: clips, voiceovers: voiceovers);
 }
+
+/// Voice-overs that already have audio (generated work a rebuild would delete).
+int generatedVoiceoverCount(WidgetRef ref, String projectId) =>
+    ref
+        .read(voiceoversStreamProvider(projectId))
+        .valueOrNull
+        ?.values
+        .where((v) => v.hasAudio)
+        .length ??
+    0;
 
 /// Rebuilding / re-planning replaces the whole timeline, which deletes every
 /// scene's generated frames and clips (they cost credits to regenerate). Asks
@@ -553,19 +570,21 @@ Future<bool> confirmReplaceTimeline(
   BuildContext context,
   List<Scene> scenes, {
   required String action,
+  int voiceovers = 0,
 }) async {
-  final work = generatedWorkIn(scenes);
-  if (work.frames == 0 && work.clips == 0) return true;
+  final work = generatedWorkIn(scenes, voiceovers: voiceovers);
+  if (work.frames == 0 && work.clips == 0 && work.voiceovers == 0) return true;
   final parts = [
     if (work.frames > 0) '${work.frames} frame(s)',
     if (work.clips > 0) '${work.clips} video clip(s)',
+    if (work.voiceovers > 0) '${work.voiceovers} voice-over(s)',
   ];
   return confirmAction(
     context,
     title: '$action?',
     message:
         'This replaces the whole scene timeline and permanently deletes the '
-        '${parts.join(' and ')} already generated for this project. '
+        '${parts.join(', ')} already generated for this project. '
         'Regenerating them uses credits.',
     confirmLabel: action,
   );
@@ -775,9 +794,9 @@ class _ScenesSection extends ConsumerWidget {
       context,
       title: 'Delete all generated content?',
       message:
-          'Removes every scene\'s draft/final frames and video clips. Your '
-          'scene plan, characters and locations are kept. Regenerating uses '
-          'credits.',
+          'Removes every scene\'s draft/final frames, video clips and '
+          'voice-overs. Your scene plan, characters and locations are kept. '
+          'Regenerating uses credits.',
       confirmLabel: 'Delete all',
     );
     if (!ok || !context.mounted) return;
@@ -785,6 +804,11 @@ class _ScenesSection extends ConsumerWidget {
     final res = await ref
         .read(projectStudioControllerProvider.notifier)
         .clearAllGeneratedContent(scenes);
+    if (res is Ok<int>) {
+      await ref
+          .read(projectStudioControllerProvider.notifier)
+          .deleteAllVoiceovers(project);
+    }
     messenger.showSnackBar(
       SnackBar(
         content: Text(switch (res) {
@@ -1156,6 +1180,14 @@ class _ScenesSection extends ConsumerWidget {
                 ref.watch(charactersStreamProvider).valueOrNull ?? const [];
             return Column(
               children: [
+                if (voiceoverEnabled(project)) ...[
+                  MusicCard(project: project, scenes: scenes, busy: busy),
+                  VoiceoverBatchBar(
+                    project: project,
+                    scenes: scenes,
+                    busy: busy,
+                  ),
+                ],
                 for (var i = 0; i < scenes.length; i++)
                   _SceneTile(
                     scene: scenes[i],
@@ -1608,6 +1640,8 @@ class _SceneTile extends ConsumerWidget {
               hasFrame: hasFrame,
               onGenerate: (ratio) => _clip(context, ref, ratio),
             ),
+            if (voiceoverEnabled(project))
+              SceneVoiceoverBox(scene: scene, project: project, busy: busy),
           ],
         ),
       ),
@@ -2342,6 +2376,42 @@ class _RepromptDialogState extends State<_RepromptDialog> {
 /// Final export: assemble the approved scene clips + master audio into one MP4
 /// per aspect ratio, with an optional 0-credit animatic fallback for scenes that
 /// have no clip yet. Produced files are listed from `project.outputs`.
+/// What the export will mix in: the voice-overs and music that exist right now.
+class _MixNote extends ConsumerWidget {
+  const _MixNote({required this.project});
+
+  final Project project;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scenes =
+        ref.watch(scenesStreamProvider(project.id)).valueOrNull ??
+        const <Scene>[];
+    final vos =
+        ref.watch(voiceoversStreamProvider(project.id)).valueOrNull ??
+        const <String, SceneVoiceover>{};
+    final music = ref.watch(musicStreamProvider(project.id)).valueOrNull;
+    final n = voiceoverMixInputs(scenes, vos).length;
+    final hasMusic = music?.hasAudio ?? false;
+    final parts = [
+      if (n > 0) '$n voice-over${n == 1 ? '' : 's'}',
+      if (hasMusic) 'the background music',
+    ];
+    return Padding(
+      key: const ValueKey('export-mix-note'),
+      padding: const EdgeInsets.only(top: 6),
+      child: Text(
+        parts.isEmpty
+            ? 'No voice-over or music yet — the export keeps each clip’s own '
+                  'sound.'
+            : 'The export mixes in ${parts.join(' and ')}; the clips’ own '
+                  'sound dips while someone speaks.',
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+    );
+  }
+}
+
 class _ExportSection extends ConsumerStatefulWidget {
   const _ExportSection({required this.project, required this.busy});
 
@@ -2448,6 +2518,7 @@ class _ExportSectionState extends ConsumerState<_ExportSection> {
               style: theme.textTheme.bodySmall,
             ),
           ),
+        if (voiceoverEnabled(project)) _MixNote(project: project),
         const SizedBox(height: 8),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
@@ -2500,6 +2571,25 @@ class _ExportSectionState extends ConsumerState<_ExportSection> {
     return all.where((c) => ids.contains(c.id)).toList();
   }
 
+  /// The voice-overs and music bed an export of a Shorts project mixes in. Other
+  /// projects export exactly as before.
+  ({List<AssemblyVoiceover> voiceovers, String musicUrl}) get _mix {
+    if (!voiceoverEnabled(widget.project)) {
+      return (voiceovers: const <AssemblyVoiceover>[], musicUrl: '');
+    }
+    final scenes =
+        ref.read(scenesStreamProvider(widget.project.id)).valueOrNull ??
+        const <Scene>[];
+    final vos =
+        ref.read(voiceoversStreamProvider(widget.project.id)).valueOrNull ??
+        const <String, SceneVoiceover>{};
+    final music = ref.read(musicStreamProvider(widget.project.id)).valueOrNull;
+    return (
+      voiceovers: voiceoverMixInputs(scenes, vos),
+      musicUrl: (music?.hasAudio ?? false) ? music!.url! : '',
+    );
+  }
+
   Future<void> _assemble(BuildContext context, String aspectRatio) async {
     final messenger = ScaffoldMessenger.of(context);
     final scenes =
@@ -2513,6 +2603,8 @@ class _ExportSectionState extends ConsumerState<_ExportSection> {
           aspectRatio: aspectRatio,
           characters: _sceneCharacters(scenes),
           allowAnimaticFallback: _allowAnimatic,
+          voiceovers: _mix.voiceovers,
+          musicUrl: _mix.musicUrl,
         );
     if (!context.mounted) return;
     switch (result) {

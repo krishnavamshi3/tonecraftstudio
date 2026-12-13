@@ -22,16 +22,21 @@ from collections.abc import Mapping, Sequence
 from typing import cast
 
 from ...domain.entities.media import FetchedMedia
-from ...domain.ports import AssemblySegment, AssemblySpec
+from ...domain.ports import AssemblySegment, AssemblySpec, AssemblyVoiceover
 
 # Bump when the JSON shape changes incompatibly; the server rejects a mismatch.
-WIRE_VERSION = 1
+# v1: segments + master audio. v2 adds `voiceovers` / `music`. A payload is stamped
+# v2 ONLY when it carries a mix, so a render service that predates the mix refuses
+# it loudly (HTTP 400) instead of silently returning a video without the voice-over.
+WIRE_VERSION = 2
+_BASE_VERSION = 1
 
 
 def spec_to_payload(spec: AssemblySpec) -> dict[str, object]:
     """Serialize a resolved AssemblySpec to a JSON-able dict (bytes -> base64)."""
-    return {
-        "wireVersion": WIRE_VERSION,
+    has_mix = bool(spec.voiceovers) or spec.music is not None
+    payload: dict[str, object] = {
+        "wireVersion": WIRE_VERSION if has_mix else _BASE_VERSION,
         "targetWidth": spec.target_width,
         "targetHeight": spec.target_height,
         "fps": spec.fps,
@@ -50,15 +55,30 @@ def spec_to_payload(spec: AssemblySpec) -> dict[str, object]:
             for seg in spec.segments
         ],
     }
+    if has_mix:
+        payload["voiceovers"] = [
+            {
+                "startSec": vo.start_sec,
+                "slotSec": vo.slot_sec,
+                "durationSec": vo.duration_sec,
+                "media": _media_to_wire(vo.media),
+            }
+            for vo in spec.voiceovers
+        ]
+        payload["music"] = (
+            _media_to_wire(spec.music) if spec.music is not None else None
+        )
+    return payload
 
 
 def payload_to_spec(payload: Mapping[str, object]) -> AssemblySpec:
     """Reconstruct an AssemblySpec from the wire dict. Raises ``ValueError`` on a
     malformed or version-mismatched payload (the server maps that to HTTP 400)."""
     version = _req_int(payload, "wireVersion")
-    if version != WIRE_VERSION:
+    if version not in (_BASE_VERSION, WIRE_VERSION):
         raise ValueError(
-            f"Unsupported assembly wire version {version} (expected {WIRE_VERSION})."
+            f"Unsupported assembly wire version {version} (expected "
+            f"{_BASE_VERSION} or {WIRE_VERSION})."
         )
     segments_raw = payload.get("segments")
     if not isinstance(segments_raw, Sequence) or isinstance(segments_raw, str | bytes):
@@ -77,6 +97,12 @@ def payload_to_spec(payload: Mapping[str, object]) -> AssemblySpec:
         srt=_opt_str(payload.get("srt")),
         subtitle_font_size=_req_int(payload, "subtitleFontSize"),
         subtitle_margin_v=_req_int(payload, "subtitleMarginV"),
+        voiceovers=_voiceovers_from_wire(payload.get("voiceovers")),
+        music=(
+            _media_from_wire(_req_mapping(payload, "music"))
+            if payload.get("music") is not None
+            else None
+        ),
     )
 
 
@@ -102,6 +128,25 @@ def _media_from_wire(wire: Mapping[str, object]) -> FetchedMedia:
     )
 
 
+def _voiceovers_from_wire(raw: object) -> tuple[AssemblyVoiceover, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, Sequence) or isinstance(raw, str | bytes):
+        raise ValueError("voiceovers must be a list.")
+    out: list[AssemblyVoiceover] = []
+    for item in raw:
+        wire = cast("Mapping[str, object]", item)
+        out.append(
+            AssemblyVoiceover(
+                media=_media_from_wire(_req_mapping(wire, "media")),
+                start_sec=_req_number(wire, "startSec"),
+                slot_sec=_req_number(wire, "slotSec"),
+                duration_sec=_req_number(wire, "durationSec"),
+            )
+        )
+    return tuple(out)
+
+
 def _segment_from_wire(wire: Mapping[str, object]) -> AssemblySegment:
     return AssemblySegment(
         index=_req_int(wire, "index"),
@@ -117,6 +162,13 @@ def _req_int(wire: Mapping[str, object], key: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError(f"{key} must be an integer.")
     return value
+
+
+def _req_number(wire: Mapping[str, object], key: str) -> float:
+    value = wire.get(key)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ValueError(f"{key} must be a number.")
+    return float(value)
 
 
 def _req_mapping(wire: Mapping[str, object], key: str) -> Mapping[str, object]:

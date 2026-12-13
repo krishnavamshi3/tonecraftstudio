@@ -10,6 +10,7 @@ from ..application.assembly.assemble_video_use_case import (
     AssembleRequest,
     AssemblyCharacter,
     AssemblyScene,
+    AssemblyVoiceoverInput,
 )
 from ..container import Container
 from ..domain.entities.job import JobType
@@ -41,6 +42,15 @@ def handle_assemble_video(
         else ()
     )
 
+    music_raw = body.get("music")
+    music: dict[str, Any] = music_raw if isinstance(music_raw, dict) else {}
+    voiceovers_raw = body.get("voiceovers")
+    voiceovers = (
+        tuple(_to_voiceover(v) for v in voiceovers_raw if isinstance(v, dict))
+        if isinstance(voiceovers_raw, list)
+        else ()
+    )
+
     request = AssembleRequest(
         project_id=_opt_str(body.get("projectId")) or "",
         audio_url=_opt_str(audio.get("url")) or "",
@@ -53,6 +63,8 @@ def handle_assemble_video(
         shorts_mode=str(body.get("shortsMode") or "reframe_highlights"),
         project_title=str(body.get("projectTitle") or "Nursery Rhyme Project"),
         use_clip_audio=body.get("useClipAudio") is True,
+        voiceovers=tuple(v for v in voiceovers if v.scene_id and v.url),
+        music_url=_opt_str(music.get("url")) or "",
     )
 
     # Long job: wrap ffmpeg assembly in the watchable job lifecycle
@@ -106,6 +118,15 @@ def _as_num(value: Any) -> float:
         return float(value)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _to_voiceover(raw: dict[str, Any]) -> AssemblyVoiceoverInput:
+    duration = raw.get("durationSec")
+    return AssemblyVoiceoverInput(
+        scene_id=_opt_str(raw.get("sceneId")) or "",
+        url=_opt_str(raw.get("url")) or "",
+        duration_sec=float(duration) if isinstance(duration, int | float) else 0.0,
+    )
 
 
 def _opt_str(value: Any) -> str | None:
