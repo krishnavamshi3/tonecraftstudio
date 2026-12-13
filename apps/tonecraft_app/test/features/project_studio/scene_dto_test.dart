@@ -121,7 +121,7 @@ void main() {
     );
   });
 
-  test('toUpdateMap carries frame + approval fields and server timestamp', () {
+  test('toUpdateMap carries approval + timestamp; media only when asked', () {
     final approved = _scene().copyWith(
       ownerId: 'uid-1',
       projectId: 'proj_1',
@@ -130,8 +130,12 @@ void main() {
       sceneApproved: true,
     );
     final map = SceneDto.toUpdateMap(approved);
-    expect(map['draftFrameUrl'], 'https://store/f.png');
-    expect(map['draftFrameStatus'], 'ready');
+    // Generated media is server-owned: an ordinary update leaves it alone.
+    expect(map.containsKey('draftFrameUrl'), isFalse);
+    expect(map.containsKey('draftFrameStatus'), isFalse);
+    final withMedia = SceneDto.toUpdateMap(approved, includeMedia: true);
+    expect(withMedia['draftFrameUrl'], 'https://store/f.png');
+    expect(withMedia['draftFrameStatus'], 'ready');
     expect(map['sceneApproved'], isTrue);
     expect(map['updatedAt'], isA<FieldValue>());
     // Immutable identity fields are not part of the update diff.

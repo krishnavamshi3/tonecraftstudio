@@ -24,7 +24,7 @@ class GeminiOmniVideoAdapter(VideoGenerationPort):
     def generate(
         self, request: VideoGenerationRequest
     ) -> GeneratedVideo:  # pragma: no cover - needs a live key; covered via fakes
-        sdk = self._client.sdk()  # raises if GEMINI_API_KEY missing
+        sdk = self._client.sdk(api_version="v1beta")  # gemini-omni is v1beta-only
 
         parts: list[dict[str, object]] = [
             {

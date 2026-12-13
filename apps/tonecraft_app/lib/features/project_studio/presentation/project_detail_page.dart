@@ -288,6 +288,16 @@ class _Body extends ConsumerWidget {
   }
 
   Future<void> _recommendScenes(BuildContext context, WidgetRef ref) async {
+    final existing =
+        ref.read(scenesStreamProvider(project.id)).valueOrNull ?? const [];
+    if (!await confirmReplaceTimeline(
+      context,
+      existing,
+      action: 'Re-plan scenes',
+    )) {
+      return;
+    }
+    if (!context.mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     final result = await ref
         .read(projectStudioControllerProvider.notifier)
@@ -308,6 +318,16 @@ class _Body extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
   ) async {
+    final existing =
+        ref.read(scenesStreamProvider(project.id)).valueOrNull ?? const [];
+    if (!await confirmReplaceTimeline(
+      context,
+      existing,
+      action: 'Rebuild from script',
+    )) {
+      return;
+    }
+    if (!context.mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     final all = ref.read(charactersStreamProvider).valueOrNull ?? const [];
     final cast = [
@@ -332,6 +352,16 @@ class _Body extends ConsumerWidget {
   }
 
   Future<void> _buildLocalTimeline(BuildContext context, WidgetRef ref) async {
+    final existing =
+        ref.read(scenesStreamProvider(project.id)).valueOrNull ?? const [];
+    if (!await confirmReplaceTimeline(
+      context,
+      existing,
+      action: 'Rebuild free timeline',
+    )) {
+      return;
+    }
+    if (!context.mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     final characters =
         ref.read(charactersStreamProvider).valueOrNull ?? const [];
@@ -500,6 +530,45 @@ String _mimeForExtension(String? ext) {
     default:
       return 'audio/mpeg';
   }
+}
+
+/// How much generated work a timeline rebuild would delete.
+({int frames, int clips}) generatedWorkIn(List<Scene> scenes) {
+  var frames = 0;
+  var clips = 0;
+  for (final s in scenes) {
+    if (s.hasDraftFrame) frames++;
+    if (s.hasFinalFrame) frames++;
+    if (s.hasClip16x9) clips++;
+    if (s.hasClip9x16) clips++;
+  }
+  return (frames: frames, clips: clips);
+}
+
+/// Rebuilding / re-planning replaces the whole timeline, which deletes every
+/// scene's generated frames and clips (they cost credits to regenerate). Asks
+/// first, with the counts; returns true straight away when there is nothing to
+/// lose.
+Future<bool> confirmReplaceTimeline(
+  BuildContext context,
+  List<Scene> scenes, {
+  required String action,
+}) async {
+  final work = generatedWorkIn(scenes);
+  if (work.frames == 0 && work.clips == 0) return true;
+  final parts = [
+    if (work.frames > 0) '${work.frames} frame(s)',
+    if (work.clips > 0) '${work.clips} video clip(s)',
+  ];
+  return confirmAction(
+    context,
+    title: '$action?',
+    message:
+        'This replaces the whole scene timeline and permanently deletes the '
+        '${parts.join(' and ')} already generated for this project. '
+        'Regenerating them uses credits.',
+    confirmLabel: action,
+  );
 }
 
 /// Optional-instruction dialog shared by the all/single Director Agent actions.
