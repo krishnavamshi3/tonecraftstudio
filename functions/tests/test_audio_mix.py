@@ -14,7 +14,8 @@ def test_nothing_to_mix_returns_none():
 
 def test_tempo_only_speeds_up_a_long_voiceover_and_is_capped():
     assert voice_tempo(5, 8) == 1.0  # fits: untouched
-    assert voice_tempo(9, 8) == 9 / 8  # slightly long: sped up just enough
+    assert voice_tempo(8.4, 8) == 8.4 / 8  # slightly long: sped up just enough
+    assert MAX_SPEEDUP == 1.1  # never more than an unnoticeable 10 %
     assert voice_tempo(20, 8) == MAX_SPEEDUP  # much longer: capped (then cut at the slot)
     assert voice_tempo(5, 0) == 1.0
 
@@ -31,9 +32,9 @@ def test_voiceover_is_placed_at_its_scene_start_and_cut_to_the_slot():
 
 def test_a_slightly_long_voiceover_is_sped_up_to_fit():
     g = build_mix_filter(
-        [MixVoice(0, 8, 9.6)], total_sec=8, has_music=False
+        [MixVoice(0, 8, 8.4)], total_sec=8, has_music=False
     )
-    assert g is not None and "atempo=1.2000" in g
+    assert g is not None and "atempo=1.0500" in g
 
 
 def test_voiceover_ducks_the_clip_sound_and_is_mixed_in():

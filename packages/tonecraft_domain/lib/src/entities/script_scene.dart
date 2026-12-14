@@ -1,12 +1,20 @@
+import 'lyrics_row.dart';
 import 'scene.dart';
 import 'scene_motion.dart';
 
 /// One spoken line of a ToneCraft script scene (`Name: "text"`).
 class ScriptDialogue {
-  const ScriptDialogue({required this.speaker, required this.text});
+  const ScriptDialogue({
+    required this.speaker,
+    required this.text,
+    this.delivery = '',
+  });
 
   final String speaker;
   final String text;
+
+  /// How the line is said ("warm, slow"); '' when the script gives none.
+  final String delivery;
 
   bool get isNarrator => speaker.toLowerCase() == 'narrator';
 }
@@ -175,7 +183,10 @@ List<Scene> scenesFromScript({
         endSec: cursor + dur,
         durationSec: dur,
         lyrics: _clip(
-          [for (final d in s.dialogue) '${d.speaker}: ${d.text}'].join('\n'),
+          [
+            for (final d in s.dialogue)
+              formatLyricsRow(d.speaker, d.text, cue: d.delivery),
+          ].join('\n'),
           2000,
         ),
         ideationNotes: _clip(notes, 1500),

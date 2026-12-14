@@ -1,5 +1,6 @@
 import 'package:equatable/equatable.dart';
 
+import 'lyrics_row.dart';
 import 'scene.dart';
 
 /// The off-screen voice. Every other speaker is a character in the scene.
@@ -124,14 +125,10 @@ String canonicalVoiceover(List<SpeechLine> lines) => lines
 /// scene has no narrator line.
 String draftVoiceoverScript(Scene scene) {
   final out = <String>[];
-  for (final row in scene.lyrics.split('\n')) {
-    final i = row.indexOf(':');
-    if (i <= 0) continue;
-    if (row.substring(0, i).trim().toLowerCase() != kNarrator.toLowerCase()) {
-      continue;
-    }
-    final text = row.substring(i + 1).trim();
-    if (text.isNotEmpty) out.add('$kNarrator: $text');
+  for (final line in scene.lyrics.split('\n')) {
+    final row = parseLyricsRow(line);
+    if (row == null || !row.isNarrator) continue;
+    out.add(formatLyricsRow(kNarrator, row.text, cue: row.cue));
   }
   return out.join('\n');
 }

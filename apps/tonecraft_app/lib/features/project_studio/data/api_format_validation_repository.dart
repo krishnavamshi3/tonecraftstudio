@@ -67,6 +67,7 @@ class ApiFormatValidationRepository implements FormatValidationRepository {
           ScriptDialogue(
             speaker: d['speaker'] as String? ?? '',
             text: d['text'] as String? ?? '',
+            delivery: d['delivery'] as String? ?? '',
           ),
     ],
     actions: [

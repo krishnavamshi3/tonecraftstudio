@@ -15,8 +15,10 @@ Rules, so it sounds like a produced Short rather than three stacked tracks:
 
 * the voice-over bus is padded to the full video length (a sidechain key that
   ends early would silence everything after the last voice-over);
-* a voice-over starts with its scene and is **fitted to the scene's slot**: sped
-  up by at most 25 % when slightly long, cut at the slot when much longer;
+* a voice-over starts with its scene. Scene lengths are fitted to the measured
+  narration *before* the clips are made, so this is only a safety net: a
+  voice-over a little long for its slot is sped up by at most 10 % (not
+  noticeable), and anything still longer is cut at the slot;
 * while anyone speaks the music and the clips' own sound **duck** (sidechain);
 * music loops to cover the whole video, sits well under the voice, fades in and
   out; the sum is limited so it can't clip.
@@ -27,7 +29,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-MAX_SPEEDUP = 1.25
+MAX_SPEEDUP = 1.1
 MUSIC_DB = -18.0
 _FMT = "aformat=sample_rates=44100:channel_layouts=stereo"
 # Linear amplitude above which the voice-over counts as "speaking".

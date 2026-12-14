@@ -116,6 +116,9 @@ class Scene extends Equatable {
 
   Scene copyWith({
     String? title,
+    int? startSec,
+    int? endSec,
+    int? durationSec,
     String? lyrics,
     String? visualPrompt,
     String? cameraMotion,
@@ -150,9 +153,9 @@ class Scene extends Equatable {
       ownerId: ownerId ?? this.ownerId,
       index: index,
       title: title ?? this.title,
-      startSec: startSec,
-      endSec: endSec,
-      durationSec: durationSec,
+      startSec: startSec ?? this.startSec,
+      endSec: endSec ?? this.endSec,
+      durationSec: durationSec ?? this.durationSec,
       lyrics: lyrics ?? this.lyrics,
       ideationNotes: ideationNotes,
       animationPrompt: animationPrompt ?? this.animationPrompt,

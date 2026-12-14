@@ -204,22 +204,23 @@ def performance_instruction(
     ).strip()
 
 
+_NARRATOR_ROW = re.compile(r"^narrator\s*(\[[^\]]*\])?\s*:", re.IGNORECASE)
+
+
+def is_narrator_row(row: str) -> bool:
+    """A story row is the narrator's: ``Narrator: …`` or ``Narrator [warm, slow]: …``."""
+    return _NARRATOR_ROW.match(row.strip()) is not None
+
+
 def _speaking_instruction(
     request: GenerateSceneRequest, names: str, notes: str, duration: int
 ) -> str:
     """Story scenes: `lyrics` holds `Speaker: line` dialogue. Character lines are
     spoken on camera with lip sync and generated speech audio; Narrator lines
     are off-screen voice-over (no mouth movement)."""
-    on_cam = [
-        ln.strip()
-        for ln in request.lyrics.splitlines()
-        if ln.strip() and not ln.strip().lower().startswith("narrator:")
-    ]
-    voiceover = [
-        ln.strip()
-        for ln in request.lyrics.splitlines()
-        if ln.strip().lower().startswith("narrator:")
-    ]
+    rows = [ln.strip() for ln in request.lyrics.splitlines() if ln.strip()]
+    on_cam = [ln for ln in rows if not is_narrator_row(ln)]
+    voiceover = [ln for ln in rows if is_narrator_row(ln)]
     parts = [
         f"Dialogue scene over {duration} seconds with {names}. Generate the spoken "
         "audio with the video: each character's voice must match their mouth "

@@ -195,3 +195,12 @@ def _user():
     from tests.test_scene_voiceover import USER
 
     return USER
+
+
+def test_narrator_rows_with_a_delivery_cue_are_still_the_narrators():
+    from tonecraft.application.scenes.generate_scene_use_case import is_narrator_row
+
+    assert is_narrator_row("Narrator: The moon yawned.")
+    assert is_narrator_row("narrator [warm, slow]: The moon yawned.")
+    assert not is_narrator_row("Mimi [whispering]: Good night.")
+    assert not is_narrator_row("Narrator Bob: hello")

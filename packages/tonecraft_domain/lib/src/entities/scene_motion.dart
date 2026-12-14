@@ -1,3 +1,4 @@
+import 'lyrics_row.dart';
 import 'scene.dart';
 
 /// Camera moves a creator can pick. The text is what the video model receives.
@@ -101,15 +102,12 @@ String animationPromptForScene(Scene s) {
   ];
   final speech = <AnimationSpeech>[];
   for (final line in s.lyrics.split('\n')) {
-    final i = line.indexOf(':');
-    if (i <= 0) continue;
-    final speaker = line.substring(0, i).trim();
-    final text = line.substring(i + 1).trim();
-    if (text.isEmpty) continue;
+    final row = parseLyricsRow(line);
+    if (row == null) continue;
     speech.add((
-      speaker: speaker,
-      text: text,
-      isNarrator: speaker.toLowerCase() == 'narrator',
+      speaker: row.speaker,
+      text: row.text,
+      isNarrator: row.isNarrator,
     ));
   }
   return buildAnimationPrompt(

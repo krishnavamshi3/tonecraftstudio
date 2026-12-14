@@ -2152,6 +2152,24 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     return Result.ok(drafted);
   }
 
+  /// Lengthen scenes whose narration is longer than the clip will be, so the
+  /// clip is made long enough for the voice-over instead of squeezing the audio
+  /// later. Only scenes without a clip change (generated media is never touched
+  /// by an edit); later scenes shift so the timeline stays contiguous. Returns
+  /// how many scenes changed.
+  Future<Result<int>> fitScenesToVoiceovers({
+    required List<Scene> scenes,
+    required Map<String, SceneVoiceover> voiceovers,
+  }) async {
+    final fits = planSceneFits(scenes, voiceovers);
+    final changed = applySceneFits(scenes, fits);
+    for (final s in changed) {
+      final res = await _scenes.updateScene(s);
+      if (res case Err<Scene>(:final failure)) return Result.err(failure);
+    }
+    return Result.ok(fits.where((f) => f.fixable).length);
+  }
+
   /// Generate every voice-over that is still missing (or whose script changed
   /// since it was voiced), in scene order. Scenes with no valid script, or one
   /// already being generated, are skipped. Stops on a budget/auth/network/rate

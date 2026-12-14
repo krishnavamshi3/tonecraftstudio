@@ -522,6 +522,39 @@ class VoiceoverBatchBar extends ConsumerWidget {
         ),
     ].fold<int>(0, (a, b) => a + b);
 
+    final fits = planSceneFits(scenes, voiceovers);
+    final fixable = fits.where((f) => f.fixable).toList();
+    final lockedOverruns = fits.where((f) => f.overruns && f.locked).length;
+    final tooLong = fits.where((f) => f.tooLongForOneClip).length;
+
+    Future<void> fitScenes() async {
+      final ok = await confirmAction(
+        context,
+        title: 'Lengthen ${fixable.length} scene(s) to fit the narration?',
+        message:
+            'The narration in ${fixable.length} scene(s) is longer than the '
+            'scene, so its clip would cut the voice or squeeze it. This makes '
+            'those scenes just long enough (clips cost more per extra second) '
+            'and moves the later scenes along. Scenes that already have a '
+            'clip are not changed.',
+        confirmLabel: 'Lengthen',
+        destructive: false,
+      );
+      if (!ok || !context.mounted) return;
+      final res = await ref
+          .read(projectStudioControllerProvider.notifier)
+          .fitScenesToVoiceovers(scenes: scenes, voiceovers: voiceovers);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(switch (res) {
+            Ok<int>(:final value) => 'Lengthened $value scene(s).',
+            Err<int>(:final failure) => failure.message,
+          }),
+        ),
+      );
+    }
+
     Future<void> draftAll() async {
       final res = await ref
           .read(projectStudioControllerProvider.notifier)
@@ -600,6 +633,26 @@ class VoiceoverBatchBar extends ConsumerWidget {
                   : 'Draft ${draftable.length} script(s)',
             ),
           ),
+          if (!promptsOnly && fixable.isNotEmpty)
+            FilledButton.tonal(
+              key: const ValueKey('voiceover-fit-scenes'),
+              onPressed: busy ? null : fitScenes,
+              child: Text('Fit ${fixable.length} scene(s) to narration'),
+            ),
+          if (!promptsOnly && (lockedOverruns > 0 || tooLong > 0))
+            Text(
+              [
+                if (lockedOverruns > 0)
+                  '$lockedOverruns scene(s) already have a clip shorter than '
+                      'their narration — delete the clip to refit it.',
+                if (tooLong > 0)
+                  '$tooLong scene(s) have more than 15 s of narration — split '
+                      'the scene or shorten the lines.',
+              ].join(' '),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
           if (!promptsOnly)
             FilledButton.tonal(
               key: const ValueKey('voiceover-generate-all'),
