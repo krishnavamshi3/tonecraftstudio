@@ -5,6 +5,7 @@
     Title: The Sleepy Moon
     Language: en
     Style: Warm cozy storybook narration
+    Look: optional one line - palette, light, set and continuity rules for every scene
     Cast: Luna, Milo, Narrator
 
     [Scene 1: Moonrise]
@@ -33,6 +34,9 @@ from dataclasses import dataclass
 
 from ..tags import normalize_tag, unresolved_tags
 from .transcript_format import FormatIssue
+
+MAX_LOOK_CHARS = 1200  # the project's worldBible is capped at 2000 by firestore.rules
+
 
 TCS_VERSION = 1
 NARRATOR = "narrator"
@@ -96,6 +100,7 @@ class TcsDocument:
     style: str
     cast: tuple[str, ...]
     scenes: tuple[TcsScene, ...]
+    look: str = ""  # optional one-line look & continuity bible (Look: header)
 
     @property
     def total_duration_sec(self) -> float:
@@ -336,6 +341,7 @@ def parse_script(
             header.get("style", ""),
             cast,
             tuple(scenes),
+            header.get("look", "")[:MAX_LOOK_CHARS],
         )
         if scenes
         else None

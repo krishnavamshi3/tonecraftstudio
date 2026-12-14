@@ -36,6 +36,7 @@ from tonecraft.interface.characters_handler import handle_characters_generate
 from tonecraft.interface.direct_scenes_handler import handle_direct_scenes
 from tonecraft.interface.formats_handler import handle_validate_format
 from tonecraft.interface.frames_handler import handle_generate_frame
+from tonecraft.interface.ideation_handler import handle_ideate_concept
 from tonecraft.interface.scene_video_handler import handle_generate_scene
 from tonecraft.interface.scenes_handler import handle_recommend_scenes
 from tonecraft.interface.scripts_handler import handle_generate_script
@@ -185,6 +186,22 @@ def suggest_cast(req: https_fn.Request) -> https_fn.Response:
         "suggest_cast",
         req,
         lambda body: handle_suggest_cast(build_container(), bearer_token(req.headers), body),
+    )
+
+
+@https_fn.on_request()
+def ideate_concept(req: https_fn.Request) -> https_fn.Response:
+    """POST ideate_concept — one reviewable package from a rough idea: refined concept,
+    look & continuity bible, scene outline, cast and places. Nothing is saved.
+
+    Body: { idea, targetDurationSec?, audioNotes?, narrationMode?, agentModel?, projectId?,
+    project: {title, targetAge, visualStyle}, candidates, existingCast, places }
+    (docs/API_CONTRACT.md).
+    """
+    return _run(
+        "ideate_concept",
+        req,
+        lambda body: handle_ideate_concept(build_container(), bearer_token(req.headers), body),
     )
 
 

@@ -7,6 +7,7 @@ from tonecraft.application.scenes.generate_scene_use_case import (
     main_character,
     subject_block,
 )
+from tonecraft.domain.formats.script_format import parse_script
 
 LUNA = SceneCharacter(id="c1", name="Luna", role="lead")
 MILO = SceneCharacter(id="c2", name="Milo", role="friend")
@@ -89,3 +90,15 @@ def test_clip_audio_has_no_music_unless_the_character_sings() -> None:
 def test_extension_mode_keeps_the_seamless_head() -> None:
     p = _prompt(_req(), mode="extension")
     assert p.startswith("SEAMLESS CONTINUOUS VIDEO EXTENSION")
+
+
+def test_look_header_is_parsed_and_optional():
+    base = (
+        "Type: storyscript\nVersion: 1\nTitle: T\nCast: @Mimi\n{look}\n"
+        "[Scene 1: A]\nDuration: 6\nMood: calm\nCharacters: @Mimi\nCamera: hold\n"
+        "Action:\n@Mimi: waves [0-6]\n"
+    )
+    with_look = parse_script(base.format(look="Look: pastel, amber lamp"), ["@Mimi"])
+    assert with_look.document and with_look.document.look == "pastel, amber lamp"
+    without = parse_script(base.format(look=""), ["@Mimi"])
+    assert without.document and without.document.look == ""

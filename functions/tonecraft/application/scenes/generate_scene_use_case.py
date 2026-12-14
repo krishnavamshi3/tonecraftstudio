@@ -289,8 +289,8 @@ def build_scene_prompt(
     """The shot description sent to the video model, in the order a cinematographer
     would brief it: shot + style, references, subject, the action beat by beat
     (which opens and closes on a stated frame), camera, performance and audio, then constraints.
-    Lean on purpose — the approved frames carry the look, so no world bible or
-    location blocks."""
+    Lean on purpose — the approved frames carry the look; only a short Look line
+    from the project bible is added, no location blocks."""
     style = request.visual_style or _DEFAULT_STYLE
     if mode == "extension":
         head = (
@@ -304,6 +304,8 @@ def build_scene_prompt(
             f"continuous take. Art Style: {style}."
         )
     lines = [head]
+    if request.world_bible and request.world_bible.strip():
+        lines.append(f"Look & Continuity: {request.world_bible.strip()[:600]}")
     if ref_notes:
         lines.append("Reference Images:\n" + "\n".join(ref_notes))
     subject = subject_block(request)

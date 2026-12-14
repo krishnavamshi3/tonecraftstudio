@@ -93,6 +93,7 @@ class ValidateFormatUseCase:
                 issues,
                 {
                     "title": sdoc.title,
+                    "look": sdoc.look,
                     "sceneCount": len(sdoc.scenes),
                     "totalDurationSec": sdoc.total_duration_sec,
                     "characters": sorted({c for s in sdoc.scenes for c in s.characters}),

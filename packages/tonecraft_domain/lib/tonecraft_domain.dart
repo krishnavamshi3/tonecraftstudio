@@ -45,6 +45,7 @@ export 'src/repositories/project_repository.dart';
 export 'src/repositories/scene_repository.dart';
 export 'src/repositories/script_repository.dart';
 export 'src/repositories/cast_suggestion_repository.dart';
+export 'src/repositories/ideation_repository.dart';
 export 'src/repositories/studio_repository.dart';
 export 'src/repositories/transcript_repository.dart';
 export 'src/repositories/video_repository.dart';

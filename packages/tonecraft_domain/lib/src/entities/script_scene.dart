@@ -252,3 +252,12 @@ List<Scene> scenesFromScript({
 bool isTcsText(String text) =>
     text.trimLeft().startsWith('Type: storyscript') &&
     RegExp(r'^Version:\s*1\s*$', multiLine: true).hasMatch(text);
+
+/// The script's one-line `Look:` header (the project's look & continuity
+/// bible), or '' when absent. Only the header counts, never scene text.
+String scriptLook(String text) {
+  final head = text.split(RegExp(r'^\[Scene', multiLine: true)).first;
+  final m = RegExp(r'^Look:[ \t]*(.+)$', multiLine: true).firstMatch(head);
+  final look = m?.group(1)?.trim() ?? '';
+  return look.length > 1200 ? look.substring(0, 1200) : look;
+}

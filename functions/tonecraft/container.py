@@ -28,6 +28,7 @@ from .application.characters.generate_character_image_use_case import (
 from .application.credits.budget_guard import BudgetGuard
 from .application.formats.validate_format_use_case import ValidateFormatUseCase
 from .application.frames.generate_frame_use_case import GenerateFrameUseCase
+from .application.ideation.ideate_concept_use_case import IdeateConceptUseCase
 from .application.jobs.job_coordinator import JobCoordinator
 from .application.publishing.draft_youtube_metadata_use_case import (
     DraftYoutubeMetadataUseCase,
@@ -298,6 +299,10 @@ class Container:
     def suggest_cast_use_case(self) -> SuggestCastUseCase:
         text_gen: TextGenerationPort = self._registry.resolve("text", "gemini")
         return SuggestCastUseCase(text_gen, self._ledger, self._budget, self._rate_limiter)
+
+    def ideate_concept_use_case(self) -> IdeateConceptUseCase:
+        text_gen: TextGenerationPort = self._registry.resolve("text", "gemini")
+        return IdeateConceptUseCase(text_gen, self._ledger, self._budget, self._rate_limiter)
 
     def probe_audio_use_case(self) -> ProbeAudioUseCase:
         return ProbeAudioUseCase(self._media_fetch, self._audio_probe)

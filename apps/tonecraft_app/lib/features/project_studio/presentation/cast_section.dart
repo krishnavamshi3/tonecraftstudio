@@ -9,7 +9,9 @@ import '../../character_vault/presentation/character_actions.dart';
 import '../../character_vault/presentation/character_providers.dart';
 import '../../location_vault/presentation/location_providers.dart';
 import '../../character_vault/presentation/character_editor_page.dart';
+import 'ideate_card.dart';
 import 'project_providers.dart';
+import 'project_steps.dart';
 
 /// Project cast: pick characters from the vault and give each a role that
 /// applies to **this project only** (stored in `Project.castRoles`).
@@ -220,6 +222,14 @@ class CastSection extends ConsumerWidget {
           ],
         ),
         const SizedBox(height: 8),
+        if (isStoryFlow(project)) ...[
+          IdeateCard(
+            project: project,
+            castNames: [for (final c in cast) c.name],
+            onSaved: onChanged,
+          ),
+          const SizedBox(height: 8),
+        ],
         CastSuggestionPanel(
           project: project,
           candidates: available,

@@ -17,7 +17,10 @@ FRAME_PROMINENCE = (
     "set and props as supporting context behind them; never let scenery or small "
     "objects dominate or shrink the characters into the distance. With several "
     "characters, group them close together at staggered depths so every face "
-    "stays visible and none is cropped or hidden."
+    "stays visible and none is cropped or hidden. EXCEPTION: when the scene's "
+    "staging or camera explicitly asks for a particular framing (overhead / "
+    "bird's-eye, wide establishing, over-the-shoulder), follow that framing "
+    "exactly and keep the characters as large as it allows."
 )
 
 VIDEO_PROMINENCE = (
@@ -26,5 +29,7 @@ VIDEO_PROMINENCE = (
     "readable, warm eye contact toward the camera). Camera moves favour pushing "
     "in or holding close — never pull away to a wide shot that shrinks them. The "
     "set stays supporting context so the child watching feels the characters are "
-    "right there with them."
+    "right there with them. EXCEPTION: if the scene's camera direction asks for a "
+    "specific framing or move (fixed overhead, locked-off, wide), follow it "
+    "exactly instead."
 )

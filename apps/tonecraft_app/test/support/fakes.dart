@@ -1121,3 +1121,43 @@ class FakeYoutubePublish implements YoutubePublishRepository {
         );
   }
 }
+
+class FakeIdeationRepository implements IdeationRepository {
+  FakeIdeationRepository({this.result});
+
+  Result<ConceptIdeation>? result;
+  String? lastIdea;
+  int? lastDuration;
+  String? lastAudio;
+  int calls = 0;
+
+  @override
+  Future<Result<ConceptIdeation>> ideate({
+    required String idea,
+    required String title,
+    required String visualStyle,
+    required String targetAge,
+    required List<CastCandidate> candidates,
+    int? targetDurationSec,
+    String audioNotes = '',
+    String? narrationMode,
+    String? projectId,
+    List<String> existingCast = const [],
+    List<Location> places = const [],
+  }) async {
+    calls++;
+    lastIdea = idea;
+    lastDuration = targetDurationSec;
+    lastAudio = audioNotes;
+    return result ??
+        const Result.ok(
+          ConceptIdeation(
+            concept: 'A quiet midnight feed.',
+            look: 'Pastel room, amber lamp, blue moonlight.',
+            outline: [OutlineScene(title: 'Midnight', summary: 'Feeding.')],
+            outlineText: '1. Midnight: Feeding.',
+            cast: CastSuggestion(matches: [], newCharacters: []),
+          ),
+        );
+  }
+}
