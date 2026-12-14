@@ -14,6 +14,7 @@ that feeds it is fully unit-tested in AssembleVideoUseCase.
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess  # noqa: S404 - ffmpeg is a trusted, fixed-arg local binary
 import tempfile
@@ -21,54 +22,88 @@ from pathlib import Path
 
 from ...domain.entities.media import GeneratedVideo
 from ...domain.ports import AssemblySegment, AssemblySpec, MediaAssemblyPort
-from .audio_mix import MixVoice, build_mix_filter
+from .audio_mix import (
+    MixVoice,
+    apply_loudness_filter,
+    base_audio_filter,
+    build_mix_filter,
+    measure_loudness_filter,
+    parse_loudnorm_json,
+)
+from .video_join import build_join_graph, has_crossfade
 
 _MODEL = "ffmpeg"
+_log = logging.getLogger(__name__)
 
 
 class FfmpegMediaAssembler(MediaAssemblyPort):  # pragma: no cover - needs ffmpeg
     def assemble(self, spec: AssemblySpec) -> GeneratedVideo:
         video = self._assemble_base(spec)
-        if not spec.voiceovers and spec.music is None:
-            return video
-        return self._mix_extras(spec, video)
+        return self._master_audio(spec, video)
 
-    def _mix_extras(self, spec: AssemblySpec, video: GeneratedVideo) -> GeneratedVideo:
-        """Second, cheap pass: the finished video is stream-copied and only its
-        audio is re-mixed (voice-overs on top, music + clip sound ducked)."""
+    def _master_audio(self, spec: AssemblySpec, video: GeneratedVideo) -> GeneratedVideo:
+        """Last, cheap pass: the finished video is stream-copied and only its audio
+        is rebuilt — voice-overs on top, music + clip sound ducked under them — and
+        then normalised to -14 LUFS (two passes: measure, then one straight gain)."""
         total = float(sum(seg.duration_sec for seg in spec.segments))
         voices = [
             MixVoice(v.start_sec, v.slot_sec, v.duration_sec) for v in spec.voiceovers
         ]
-        graph = build_mix_filter(
-            voices, total_sec=total, has_music=spec.music is not None
+        graph = (
+            build_mix_filter(voices, total_sec=total, has_music=spec.music is not None)
+            or base_audio_filter()
         )
-        if graph is None:
-            return video
         with tempfile.TemporaryDirectory(prefix="tonecraft_mix_") as work:
             root = Path(work)
             base = root / "base.mp4"
             base.write_bytes(video.data)
-            args = ["ffmpeg", "-y", "-i", str(base)]
+            inputs = ["-i", str(base)]
             for i, vo in enumerate(spec.voiceovers, start=1):
                 path = root / f"vo_{i}.bin"
                 path.write_bytes(vo.media.data)
-                args += ["-i", str(path)]
+                inputs += ["-i", str(path)]
             if spec.music is not None:
                 music = root / "music.bin"
                 music.write_bytes(spec.music.data)
-                args += ["-i", str(music)]
-            out = root / "mixed.mp4"
-            args += [
-                "-filter_complex", graph,
-                "-map", "0:v:0", "-map", "[aout]",
-                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-                "-movflags", "+faststart", str(out),
-            ]
-            self._run(args)
+                inputs += ["-i", str(music)]
+
+            measured = self._measure_loudness(inputs, graph)
+            label = "[aout]"
+            if measured is not None:
+                graph = apply_loudness_filter(graph, measured)
+                label = "[anorm]"
+            out = root / "mastered.mp4"
+            self._run(
+                [
+                    "ffmpeg", "-y", *inputs,
+                    "-filter_complex", graph,
+                    "-map", "0:v:0", "-map", label,
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                    "-movflags", "+faststart", str(out),
+                ]
+            )
             return GeneratedVideo(
                 data=out.read_bytes(), mime_type="video/mp4", model=_MODEL
             )
+
+    def _measure_loudness(self, inputs: list[str], graph: str) -> dict[str, float] | None:
+        """loudnorm analysis pass; None (leave the audio alone) when it can't be
+        measured, e.g. a silent track."""
+        done = subprocess.run(  # noqa: S603, S607 - fixed arg vector, no shell
+            [
+                "ffmpeg", "-y", "-hide_banner", *inputs,
+                "-filter_complex", measure_loudness_filter(graph),
+                "-map", "[am]", "-f", "null", "-",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=600,
+            check=False,
+        )
+        if done.returncode != 0:
+            _log.warning("loudness measure failed: %s", done.stderr[-600:])
+            return None
+        return parse_loudnorm_json(done.stderr)
 
     def _assemble_base(self, spec: AssemblySpec) -> GeneratedVideo:
         with tempfile.TemporaryDirectory(prefix="tonecraft_assemble_") as work:
@@ -95,7 +130,7 @@ class FfmpegMediaAssembler(MediaAssemblyPort):  # pragma: no cover - needs ffmpe
                 video_segments.append(seg_video)
                 audio_segments.append(seg_audio)
 
-            concat_video = self._concat(root, "video", video_segments)
+            concat_video = self._join(root, spec, video_segments, with_audio=False)
             concat_audio = self._concat(root, "audio", audio_segments)
 
             out_path = root / "final_master.mp4"
@@ -134,7 +169,7 @@ class FfmpegMediaAssembler(MediaAssemblyPort):  # pragma: no cover - needs ffmpe
             self._run(args)
             parts.append(out)
 
-        joined = self._concat(root, "video", parts)
+        joined = self._join(root, spec, parts, with_audio=True)
         out_path = root / "final_master.mp4"
         args = ["ffmpeg", "-y", "-i", str(joined)]
         if spec.srt:
@@ -210,6 +245,33 @@ class FfmpegMediaAssembler(MediaAssemblyPort):  # pragma: no cover - needs ffmpe
         )
         return out
 
+    def _join(
+        self, root: Path, spec: AssemblySpec, parts: list[Path], *, with_audio: bool
+    ) -> Path:
+        """Join the prepared segments: a plain stream-copy concat when every join
+        is hard, otherwise one re-encode through the crossfade graph."""
+        fades = [seg.crossfade_in_sec for seg in spec.segments]
+        if not has_crossfade(fades):
+            return self._concat(root, "video", parts)
+        out = root / "joined.mp4"
+        args = ["ffmpeg", "-y"]
+        for p in parts:
+            args += ["-i", str(p)]
+        graph = build_join_graph(
+            [seg.duration_sec for seg in spec.segments],
+            fades,
+            with_audio=with_audio,
+            fps=spec.fps,
+        )
+        args += ["-filter_complex", graph, "-map", "[vout]"]
+        if with_audio:
+            args += ["-map", "[aout]", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k"]
+        else:
+            args += ["-an"]
+        args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", str(out)]
+        self._run(args)
+        return out
+
     def _concat(self, root: Path, kind: str, segments: list[Path]) -> Path:
         list_path = root / f"{kind}_list.txt"
         list_path.write_text(
@@ -233,6 +295,7 @@ class FfmpegMediaAssembler(MediaAssemblyPort):  # pragma: no cover - needs ffmpe
         concat_audio: Path,
         out_path: Path,
     ) -> None:
+        total = sum(seg.duration_sec for seg in spec.segments)
         args = ["ffmpeg", "-y", "-i", str(concat_video), "-i", str(concat_audio)]
         if spec.srt:
             srt_path = root / "subtitles.srt"
@@ -251,19 +314,28 @@ class FfmpegMediaAssembler(MediaAssemblyPort):  # pragma: no cover - needs ffmpe
             ]
         else:
             args += ["-c:v", "copy"]
+        # The video is the timeline. Rather than `-shortest` (which would cut the
+        # video if the audio ran out first), pad the audio with silence and stop
+        # at exactly the video's length.
         args += [
-            "-c:a", "aac", "-b:a", "192k",
+            "-af", "apad", "-c:a", "aac", "-b:a", "192k",
             "-map", "0:v:0", "-map", "1:a:0",
-            "-shortest", "-movflags", "+faststart", str(out_path),
+            "-t", str(total), "-movflags", "+faststart", str(out_path),
         ]
         self._run(args)
 
     @staticmethod
     def _run(args: list[str]) -> None:
-        subprocess.run(  # noqa: S603 - fixed arg vector, no shell
-            args,
-            check=True,
-            capture_output=True,
-            timeout=600,
-            env={**os.environ, "AV_LOG_FORCE_NOCOLOR": "1"},
-        )
+        try:
+            subprocess.run(  # noqa: S603 - fixed arg vector, no shell
+                args,
+                check=True,
+                capture_output=True,
+                timeout=600,
+                env={**os.environ, "AV_LOG_FORCE_NOCOLOR": "1"},
+            )
+        except subprocess.CalledProcessError as exc:
+            # Say why ffmpeg failed (its stderr tail), not just "exit status 1".
+            tail = (exc.stderr or b"").decode("utf-8", "replace")[-2000:]
+            _log.error("ffmpeg failed (%s): %s", args[1:4], tail)
+            raise RuntimeError(f"ffmpeg exited {exc.returncode}: {tail}") from exc

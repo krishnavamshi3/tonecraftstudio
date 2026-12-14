@@ -1598,7 +1598,10 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         aspectRatio: aspectRatio,
         scenes: scenes,
         characters: characters,
-        burnSubtitles: project.deliverables.burnSubtitles,
+        // Captions are never burned into the video (they filled the screen);
+        // they ship as a separate .srt. The stored flag is ignored on purpose:
+        // older projects saved it as true by default.
+        burnSubtitles: false,
         upscale1080p: project.deliverables.upscaleTo1080pWithFfmpeg,
         allowAnimaticFallback: allowAnimaticFallback,
         shortsMode: project.deliverables.shortsMode.wire,

@@ -232,7 +232,7 @@ class ProjectDto {
       shortsMode: ShortsMode.fromWire(d['shortsMode'] as String?),
       resolution: VideoResolution.fromWire(d['resolution'] as String?),
       upscaleTo1080pWithFfmpeg: d['upscaleTo1080pWithFfmpeg'] as bool? ?? true,
-      burnSubtitles: d['burnSubtitles'] as bool? ?? true,
+      burnSubtitles: d['burnSubtitles'] as bool? ?? false,
       enableChorusReuse: d['enableChorusReuse'] as bool? ?? true,
       imageModel: d['imageModel'] as String? ?? 'gemini-3.1-flash-lite-image',
       imageSize: d['imageSize'] as String? ?? '1K',

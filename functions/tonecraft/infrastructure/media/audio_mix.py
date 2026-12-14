@@ -131,3 +131,56 @@ def build_mix_filter(
         "dropout_transition=0,alimiter=limit=0.97[aout]"
     )
     return ";".join(g)
+
+
+# --- Loudness: normalise the finished mix to YouTube's -14 LUFS -------------------
+LOUDNESS_I = -14.0  # integrated loudness target, LUFS
+LOUDNESS_TP = -1.5  # true-peak ceiling, dBTP
+LOUDNESS_LRA = 11.0
+
+_LOUDNORM_KEYS = ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")
+
+
+def base_audio_filter() -> str:
+    """The graph for a video that has nothing to mix in: its own sound, as ``[aout]``."""
+    return f"[0:a]{_FMT}[aout]"
+
+
+def measure_loudness_filter(graph: str) -> str:
+    """``graph`` plus a loudnorm analysis tail that prints JSON stats to stderr,
+    ending in ``[am]`` (map it to a null output)."""
+    return (
+        f"{graph};[aout]loudnorm=I={LOUDNESS_I}:TP={LOUDNESS_TP}:LRA={LOUDNESS_LRA}:"
+        "print_format=json[am]"
+    )
+
+
+def parse_loudnorm_json(stderr: str) -> dict[str, float] | None:
+    """The measured stats from a loudnorm analysis pass, or None when they are
+    missing or not finite (silence reports ``-inf``): then the audio is left as is."""
+    import json
+    import math
+
+    end = stderr.rfind("}")
+    start = stderr.rfind("{", 0, end + 1) if end != -1 else -1
+    if start == -1:
+        return None
+    try:
+        raw = json.loads(stderr[start : end + 1])
+        out = {k: float(raw[k]) for k in _LOUDNORM_KEYS}
+    except (ValueError, KeyError, TypeError):
+        return None
+    return out if all(math.isfinite(v) for v in out.values()) else None
+
+
+def apply_loudness_filter(graph: str, measured: dict[str, float]) -> str:
+    """``graph`` plus the second loudnorm pass, which uses the measured stats to
+    apply one straight gain (no pumping); ends in ``[anorm]``."""
+    return (
+        f"{graph};[aout]loudnorm=I={LOUDNESS_I}:TP={LOUDNESS_TP}:LRA={LOUDNESS_LRA}:"
+        f"measured_I={measured['input_i']:.2f}:measured_TP={measured['input_tp']:.2f}:"
+        f"measured_LRA={measured['input_lra']:.2f}:"
+        f"measured_thresh={measured['input_thresh']:.2f}:"
+        f"offset={measured['target_offset']:.2f}:linear=true[anorm]"
+    )
+

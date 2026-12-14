@@ -94,6 +94,7 @@ class ApiAssemblyRepository implements AssemblyRepository {
     'durationSec': s.durationSec,
     'lyrics': s.lyrics,
     'includeInShort': s.includeInShort,
+    'extendPreviousScene': s.extendPreviousScene,
     'reuseSourceSceneId': s.reuseSourceSceneId,
     'clip16x9Url': s.clip16x9Url,
     'clip9x16Url': s.clip9x16Url,

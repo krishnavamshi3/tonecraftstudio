@@ -470,6 +470,9 @@ class AssemblySegment:
     is_still: bool
     duration_sec: int
     audio_start_sec: int
+    # Seconds of dissolve into this segment from the previous one (0 = hard join).
+    # The timeline length is unchanged: see infrastructure/media/video_join.py.
+    crossfade_in_sec: float = 0.0
 
 
 @dataclass(frozen=True)

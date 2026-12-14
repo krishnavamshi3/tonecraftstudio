@@ -104,6 +104,7 @@ def _to_scene(s: dict[str, Any]) -> AssemblyScene:
         draft_frame_url=_opt_str(s.get("draftFrameUrl")),
         singing_character_id=_opt_str(s.get("singingCharacterId")),
         character_ids=character_ids,
+        extend_previous_scene=s.get("extendPreviousScene") is True,
     )
 
 
