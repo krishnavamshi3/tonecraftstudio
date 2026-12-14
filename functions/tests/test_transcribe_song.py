@@ -155,8 +155,8 @@ def test_successful_transcription_bills_two_credits():
     assert entry.estimated_usd == 0.03  # 2 * 0.015
 
 
-def test_rhyme_short_rejects_audio_outside_20_to_60s_before_billing():
-    for duration in (12.0, 95.0):
+def test_rhyme_short_rejects_audio_outside_20_to_120s_before_billing():
+    for duration in (12.0, 135.0):
         use_case, media, _, ledger = _build()
         req = TranscribeSongRequest(
             audio_url="https://cdn/song.mp3",
@@ -166,7 +166,7 @@ def test_rhyme_short_rejects_audio_outside_20_to_60s_before_billing():
         )
         result = use_case.execute(req, USER)
         assert isinstance(result, Err)
-        assert "20-60" in result.failure.message
+        assert "20-120" in result.failure.message
         assert media.last_url is None and ledger.entries == []
 
 

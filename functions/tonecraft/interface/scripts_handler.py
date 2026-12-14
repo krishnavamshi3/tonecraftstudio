@@ -35,6 +35,7 @@ def handle_generate_script(
         target_age=str(project.get("targetAge") or ""),
         vocal_mode=str(project.get("vocalMode") or "mixed"),
         narration_mode=str(project.get("narrationMode") or "mixed"),
+        target_duration_sec=_opt_int(body.get("targetDurationSec")),
         agent_model=_opt_str(body.get("agentModel")),
         user_notes=_opt_str(body.get("userNotes")),
         current_script=_opt_str(body.get("currentScript")),
@@ -84,6 +85,14 @@ def _locations_from(value: Any) -> list[LocationInfo]:
                 )
             )
     return out
+
+
+def _opt_int(value: Any) -> int | None:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
 
 
 def _opt_str(value: Any) -> str | None:

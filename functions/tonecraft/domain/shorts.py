@@ -1,4 +1,4 @@
-"""YouTube Shorts project types: vertical 9:16 only, 20-60 s running time.
+"""YouTube Shorts project types: vertical 9:16 only, 20-120 s running time.
 
 Wire values mirror firestore.rules `projectType` and the Dart `ProjectType`.
 """
@@ -7,7 +7,7 @@ from __future__ import annotations
 
 SHORTS_PROJECT_TYPES = frozenset({"rhyme_short", "story_short"})
 SHORTS_MIN_DURATION_SEC = 20
-SHORTS_MAX_DURATION_SEC = 60
+SHORTS_MAX_DURATION_SEC = 120
 
 
 def is_shorts(project_type: str | None) -> bool:

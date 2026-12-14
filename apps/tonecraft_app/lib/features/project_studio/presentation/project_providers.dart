@@ -2341,8 +2341,7 @@ Map<String, String> voicesForScene(
 ///
 /// A music-only story has no spoken words at all, so it has no voice-over step.
 bool voiceoverEnabled(Project project) =>
-    primaryRatio(project) == '9:16' &&
-    project.effectiveNarrationMode.hasSpeech;
+    primaryRatio(project) == '9:16' && project.effectiveNarrationMode.hasSpeech;
 
 /// Scenes whose voice-over still has to be generated: a valid saved script and
 /// either no audio yet or a script edited since it was voiced. Scenes with no

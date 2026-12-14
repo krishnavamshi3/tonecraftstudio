@@ -156,7 +156,7 @@ void main() {
     expect(repo.updated, isEmpty);
   });
 
-  group('rhyme Short 20–60 s window', () {
+  group('rhyme Short 20–120 s window', () {
     GeneratedAudioAsset song(double sec) => GeneratedAudioAsset(
       url: 'https://fake.store/song.mp3',
       mimeType: 'audio/mpeg',
@@ -165,12 +165,12 @@ void main() {
       creditsUsed: 6,
     );
 
-    test('a generated song over 60 s is rejected and not attached', () async {
+    test('a generated song over 120 s is rejected and not attached', () async {
       final repo = FakeProjectRepository();
       final container = _container(
         repo: repo,
         audioGen: FakeAudioGenerationRepository(
-          songResult: Result.ok(song(95)),
+          songResult: Result.ok(song(135)),
         ),
       );
       addTearDown(container.dispose);
@@ -204,9 +204,9 @@ void main() {
 
     test('durationProblem only limits Shorts types', () {
       expect(ProjectType.rhymeShort.durationProblem(10), isNotNull);
-      expect(ProjectType.rhymeShort.durationProblem(61), isNotNull);
+      expect(ProjectType.rhymeShort.durationProblem(121), isNotNull);
       expect(ProjectType.rhymeShort.durationProblem(20), isNull);
-      expect(ProjectType.storyShort.durationProblem(60), isNull);
+      expect(ProjectType.storyShort.durationProblem(120), isNull);
       expect(ProjectType.rhymeShort.durationProblem(0), isNull); // unknown
       expect(ProjectType.rhyme.durationProblem(500), isNull);
     });

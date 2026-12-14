@@ -96,18 +96,18 @@ enum ProjectType {
     '5–10 min',
     ProductionFlow.storyVoiceover,
   ),
-  // YouTube Shorts types: vertical 9:16 only, 20–60 s.
+  // YouTube Shorts types: vertical 9:16 only, 20–120 s.
   rhymeShort(
     'rhyme_short',
     'NurseryRhyme-Short',
-    '20–60 sec · 9:16',
+    '20–120 sec · 9:16',
     ProductionFlow.songLyrics,
     isShort: true,
   ),
   storyShort(
     'story_short',
     'StoryTelling-Short',
-    '20–60 sec · 9:16',
+    '20–120 sec · 9:16',
     ProductionFlow.storyVoiceover,
     isShort: true,
   );
@@ -129,7 +129,7 @@ enum ProjectType {
   final bool isShort;
 
   static const int shortMinDurationSec = 20;
-  static const int shortMaxDurationSec = 60;
+  static const int shortMaxDurationSec = 120;
 
   /// Why [seconds] of running time doesn't fit this type, or null when it does
   /// (or when the length is unknown, `<= 0`). Only Shorts types are limited.

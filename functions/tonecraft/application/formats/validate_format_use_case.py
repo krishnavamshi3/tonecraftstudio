@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
+from ...domain.beats import script_warnings
 from ...domain.formats.script_format import TcsScene, parse_script
 from ...domain.formats.transcript_format import parse_transcript
 from ...domain.shorts import is_shorts, shorts_duration_message
@@ -48,7 +49,12 @@ def _scene_contract(s: TcsScene) -> dict[str, object]:
         "characters": list(s.characters),
         "camera": s.camera,
         "audio": s.audio,
-        "dialogue": [{"speaker": d.speaker, "text": d.text} for d in s.dialogue],
+        "enter": s.enter,
+        "exit": s.exit,
+        "transition": s.transition,
+        "dialogue": [
+            {"speaker": d.speaker, "text": d.text, "delivery": d.delivery} for d in s.dialogue
+        ],
         "actions": [
             {
                 "character": a.character,
@@ -91,6 +97,7 @@ class ValidateFormatUseCase:
                     "totalDurationSec": sdoc.total_duration_sec,
                     "characters": sorted({c for s in sdoc.scenes for c in s.characters}),
                     "scenes": [_scene_contract(s) for s in sdoc.scenes] if sres.ok else [],
+                    "warnings": script_warnings(sdoc) if sres.ok else [],
                 }
                 if sdoc
                 else {},

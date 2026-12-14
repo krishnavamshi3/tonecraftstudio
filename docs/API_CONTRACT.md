@@ -109,7 +109,7 @@ response `{ referenceImageUrl, modelUsed, styleDna }`. The client then persists 
 **CRUD is Firestore-direct** (client ↔ `/projects/{id}`, enforced by `isValidProject`), not Functions.
 Create must send the full `hasAll` shape: `id, ownerId, title, concept, visualStyle, targetAge,
 castCharacterIds, audio (null ok), deliverables, approvedForGeneration, approvedAt (null ok), outputs ({}),
-sceneCount, createdAt, updatedAt` (`concept` ≤ 20000 chars ≈ 2000 words; "audio only" = both `deliverables.generate*` false); optional `vocalMode / narrationMode (narrator_only|characters_speak|mixed|music_only — story flow only; absent = mixed; `music_only` = no voice-over at all, told through action + background music) / productionFlow / projectType (rhyme|song|short_story|long_story|rhyme_short|story_short — the `_short` types are YouTube Shorts: 9:16 only, 20–60 s) / entryMethod / creditBudget /
+sceneCount, createdAt, updatedAt` (`concept` ≤ 20000 chars ≈ 2000 words; "audio only" = both `deliverables.generate*` false); optional `vocalMode / narrationMode (narrator_only|characters_speak|mixed|music_only — story flow only; absent = mixed; `music_only` = no voice-over at all, told through action + background music) / productionFlow / projectType (rhyme|song|short_story|long_story|rhyme_short|story_short — the `_short` types are YouTube Shorts: 9:16 only, 20–120 s) / entryMethod / creditBudget /
 scriptText / transcriptText` only when set (a null would fail the enum rules). Scenes live in the
 `/projects/{id}/scenes` subcollection (Phase 3), not on the project doc. `local-media` (legacy #13) is
 superseded — it recovered assets from the local filesystem, irrelevant with GCS + Firestore.
@@ -120,6 +120,7 @@ superseded — it recovered assets from the local filesystem, irrelevant with GC
 - request `{ docType: 'lyric'|'storyscript', agentModel?, userNotes?, currentScript?, projectId?,
   project: { title, concept, visualStyle, targetAge, vocalMode, narrationMode? }, characters: [{ name, role, styleDna }] }`
 - response `{ scriptText, docType, modelUsed, creditsUsed }`
+- `targetDurationSec?` (story script, 20–120, clamped): sets the scene count (≈8 s a scene) so the script's running time lands near the target; absent = 4–8 scenes.
 - `currentScript` (re-ideation, `lyric` and `storyscript`): the model **revises** that text applying `userNotes` as the
   requested changes, returning the full revised script. Cast + concept always come from the project.
 
@@ -199,7 +200,7 @@ The client uploads the audio file straight to Cloud Storage, then calls these (a
     concept and scene titles); empty or >1000 chars → `400 validation`. The server **always appends fixed rules**:
     instrumental only (no vocals — they would fight the narration), a hook in the first two seconds, a steady
     build, an uncluttered middle for a narrator, even dynamics and a clean ending so it loops.
-  - Lyria **30 s clip**, 6 credits. The mixer loops it to the video's length (so a 20–60 s Short is covered).
+  - Lyria **30 s clip**, 6 credits. The mixer loops it to the video's length (so a 20–120 s Short is covered).
   - **Server-side attach:** written to `projects/{p}/music/track` (`status`, `url`, `durationSec`, `text`) by the
     backend. The creator writes **only** that doc's `prompt` (firestore.rules); media fields are server-only.
   - **Never pay twice:** same canonical prompt already `ready` → returns it, `alreadyReady: true`, 0 credits; an
@@ -376,8 +377,8 @@ Phase 3).
   response gains `issues: string[]` (line-numbered validation problems; empty when valid).
 
 ## Story flow additions  *(Flows slice 4)*
-- `generate_song` and `transcribe_song` also accept `projectType`; for `rhyme_short`/`story_short` they fail validation unless the song/audio is 20–60 s (`generate_song` also refuses `songLength: 'full_track'`), before any billing.
-- `projectType: 'rhyme_short'|'story_short'` (kind `script`): additionally fails with a line-0 issue unless the script's total duration is 20–60 s.
+- `generate_song` and `transcribe_song` also accept `projectType`; for `rhyme_short`/`story_short` they fail validation unless the song/audio is 20–120 s (`generate_song` also refuses `songLength: 'full_track'`), before any billing.
+- `projectType: 'rhyme_short'|'story_short'` (kind `script`): additionally fails with a line-0 issue unless the script's total duration is 20–120 s.
 - `validate_format` (kind `script`) returns, for a **valid** script, `summary.scenes[]`:
   `{number, title, durationSec, mood, setting, characters[], camera, audio, dialogue[{speaker,text}], actions[{character,action,startSec?,endSec?}]}`
   (empty when invalid). The client builds the timeline from it (free, no AI).
@@ -387,6 +388,7 @@ Phase 3).
 - `assemble_video` body gains `useClipAudio: true` (story flow): no `audio.url` needed; each clip's own
   generated speech is kept (silence padded for short/silent clips). Animatic stills are refused in this mode.
 - TCS scene `Duration` is 1–15 s (one video clip).
+- **Beat script (optional TCS fields, `Version: 1` unchanged):** per scene `Enter:` / `Exit:` (opening and closing pose/state, so scene N continues from N-1) and `Transition:` (`cut|crossfade|match-cut|continuous`, the hand-off into the NEXT scene; anything else is an issue), and a leading `(emotion, pace)` cue on a Dialogue line. `validate_format` scene summaries gain `enter`, `exit`, `transition` and `dialogue[].delivery`, and the `summary` gains `warnings: string[]` (not errors) for a valid script: dialogue that needs longer to say than the scene lasts (~2.2 words/s), and gaps in the timed Action beats. `generate_script` now asks the model for this format. Old scripts without these fields stay valid.
 - `generate_script` body also accepts `characters[].tag` and `locations?: [{ name, description, tag? }]`; the prompt lists each as `@Tag = name: description` and the returned `issues` flag unknown tags.
 
 ## @Tags + Locations  *(character/location consistency)*

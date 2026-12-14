@@ -83,7 +83,7 @@ def test_prompt_always_demands_tags_even_without_locations():
     prompt = build_script_prompt(req)
     assert "TAGGING (required)" in prompt
     assert "Cast: @Mimi" in prompt
-    assert '@Name1: "A short line of spoken dialogue."' in prompt
+    assert '@Name1: (whispering, curious) "A short line of spoken dialogue."' in prompt
 
 
 def test_use_case_tags_a_model_reply_that_used_bare_names():

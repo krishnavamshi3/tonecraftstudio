@@ -56,6 +56,22 @@ Each scene maps 1:1 to a generated clip: visual prompt (Setting/Action/Mood), au
 The legacy duration-free `lyric`/`storyscript` text from `/generate-script` is **not** valid TCS v1;
 the AI script generator is updated to emit TCS in the story-flow slice.
 
+### Beat script fields (TCS v1 extension)
+Written so a script reads like a shot list that animation can follow without guessing:
+```
+Enter: Luna stands at the gate, smiling; Milo asleep in the grass
+Exit: Luna kneels beside Milo, hand on his back
+Transition: match-cut          # cut | crossfade | match-cut | continuous (into the NEXT scene)
+Dialogue:
+Narrator: (warm, slow) The moon yawned over the hill.
+Luna: (whispering, curious) "Good night, moon!"
+Action:
+Luna: walks to Milo [0-4]      # beats run back to back from 0 to Duration
+```
+All optional, so older scripts stay valid. `Enter` must continue from the previous scene's `Exit`.
+A leading `(…)` on a Dialogue line is the delivery cue (emotion, pace) for the voice-over; it is not spoken.
+Non-fatal warnings: dialogue estimated longer than the scene, or a gap over 1.5 s in the timed actions.
+
 ### @Tags and locations (TCS v1 extension)
 Every character and location has a stable `@Tag` derived from its name (`Mimi` → `@Mimi`,
 `Living Room` → `@LivingRoom`; case-insensitive). In a script, `@Mimi` and `Mimi` are the same

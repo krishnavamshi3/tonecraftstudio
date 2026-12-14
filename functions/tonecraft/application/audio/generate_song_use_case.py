@@ -73,7 +73,7 @@ class GenerateSongUseCase:
         if shorts and full_track:
             return Err(
                 ValidationFailure(
-                    "A YouTube Short must run 20-60 seconds; "
+                    "A YouTube Short must run 20-120 seconds; "
                     "use the 30s clip, not a full track."
                 )
             )

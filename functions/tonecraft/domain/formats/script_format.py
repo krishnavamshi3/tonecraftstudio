@@ -39,13 +39,28 @@ NARRATOR = "narrator"
 MAX_SCENE_SEC = 15.0  # a fresh video clip is at most 15s
 _SCENE = re.compile(r"^\[\s*Scene\s+(\d+)\s*:\s*(.+?)\s*\]$", re.IGNORECASE)
 _RANGE = re.compile(r"\[\s*(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*\]\s*$")
-_FIELDS = {"duration", "mood", "setting", "location", "characters", "camera", "audio"}
+_FIELDS = {
+    "duration",
+    "mood",
+    "setting",
+    "location",
+    "characters",
+    "camera",
+    "audio",
+    "enter",
+    "exit",
+    "transition",
+}
+# How a scene hands over to the NEXT one. Blank = unspecified (assembly decides).
+TRANSITIONS = ("cut", "crossfade", "match-cut", "continuous")
+_DELIVERY = re.compile(r"^\(([^()]{1,80})\)\s*(.*)$", re.DOTALL)
 
 
 @dataclass(frozen=True)
 class DialogueLine:
     speaker: str
     text: str
+    delivery: str = ""  # emotion/pace cue from a leading "(warm, hushed)"; '' when absent
 
 
 @dataclass(frozen=True)
@@ -69,6 +84,9 @@ class TcsScene:
     dialogue: tuple[DialogueLine, ...]
     actions: tuple[ActionLine, ...]
     location: str = ""  # '@LivingRoom' tag (optional); validated against known locations
+    enter: str = ""  # opening pose/state; continues the previous scene's `exit`
+    exit: str = ""  # closing pose/state the next scene must pick up from
+    transition: str = ""  # hand-off INTO the next scene (one of TRANSITIONS, or '')
 
 
 @dataclass(frozen=True)
@@ -233,6 +251,14 @@ def parse_script(
                     issues.append(
                         FormatIssue(fl.get(key, rs["no"]), f"Scene {n}: unknown tag '{t}'")
                     )
+        transition = f.get("transition", "").strip().lower()
+        if transition and transition not in TRANSITIONS:
+            issues.append(
+                FormatIssue(
+                    fl.get("transition", rs["no"]),
+                    f"Scene {n}: 'Transition:' must be one of {', '.join(TRANSITIONS)}",
+                )
+            )
         present = {c.lower() for c in chars} | {NARRATOR}
         if not rs["dialogue"] and not rs["action"]:
             issues.append(
@@ -245,12 +271,17 @@ def parse_script(
                 issues.append(
                     FormatIssue(no, f"Scene {n}: speaker '{who}' is not listed in Characters")
                 )
+            said = said.strip()
+            delivery = ""
+            dm = _DELIVERY.match(said)
+            if dm:
+                delivery, said = dm[1].strip(), dm[2].strip()
             if not said.strip('"“” '):
                 issues.append(FormatIssue(no, f"Scene {n}: empty dialogue for '{who}'"))
             if tag_roster is not None:
                 for t in unresolved_tags(said, tag_roster):
                     issues.append(FormatIssue(no, f"Scene {n}: unknown tag '{t}'"))
-            dialogue.append(DialogueLine(who, said.strip().strip('"“”')))
+            dialogue.append(DialogueLine(who, said.strip('"“” '), delivery))
         actions = []
         for no, who, what in rs["action"]:
             who = _who(who)
@@ -292,6 +323,9 @@ def parse_script(
                 tuple(dialogue),
                 tuple(actions),
                 location,
+                f.get("enter", ""),
+                f.get("exit", ""),
+                transition,
             )
         )
 

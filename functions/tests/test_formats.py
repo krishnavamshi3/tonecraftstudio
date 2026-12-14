@@ -154,7 +154,7 @@ def test_valid_script_returns_structured_scenes() -> None:
     out = ValidateFormatUseCase().execute(FormatKind.script, SCRIPT).to_contract()
     scene = out["summary"]["scenes"][0]  # type: ignore[index]
     assert scene["durationSec"] == 12 and scene["camera"] == "slow push-in"
-    assert scene["dialogue"][1] == {"speaker": "Luna", "text": "Good night, moon!"}
+    assert scene["dialogue"][1] == {"speaker": "Luna", "text": "Good night, moon!", "delivery": ""}
     assert scene["actions"][0]["endSec"] == 4
     bad = ValidateFormatUseCase().execute(FormatKind.script, "nope").to_contract()
     assert bad["summary"] == {}
@@ -192,7 +192,7 @@ def test_speaking_is_an_accepted_lip_sync_value() -> None:
     )
 
 
-def test_shorts_project_types_enforce_20_to_60_second_scripts() -> None:
+def test_shorts_project_types_enforce_20_to_120_second_scripts() -> None:
     from tonecraft.application.formats.validate_format_use_case import (
         FormatKind,
         ValidateFormatUseCase,
@@ -202,7 +202,7 @@ def test_shorts_project_types_enforce_20_to_60_second_scripts() -> None:
     # SCRIPT is a single 12 s scene: fine for a normal story, too short for a Short.
     assert uc.execute(FormatKind.script, SCRIPT, project_type="short_story").valid
     short = uc.execute(FormatKind.script, SCRIPT, project_type="story_short")
-    assert not short.valid and "20-60" in str(short.issues[0]["message"])
+    assert not short.valid and "20-120" in str(short.issues[0]["message"])
     head, scene = SCRIPT.split("\n\n", 1)
 
     def script_of(n: int) -> str:
@@ -210,7 +210,8 @@ def test_shorts_project_types_enforce_20_to_60_second_scripts() -> None:
             scene.replace("Scene 1", f"Scene {k}") for k in range(1, n + 1)
         )
 
-    # Three 12 s scenes = 36 s (in range); six = 72 s (too long).
+    # Three 12 s scenes = 36 s and ten = 120 s (both in range); eleven = 132 s (too long).
     assert uc.execute(FormatKind.script, script_of(3), project_type="story_short").valid
-    long_ = uc.execute(FormatKind.script, script_of(6), project_type="rhyme_short")
-    assert not long_.valid and "72s" in str(long_.issues[0]["message"])
+    assert uc.execute(FormatKind.script, script_of(10), project_type="story_short").valid
+    long_ = uc.execute(FormatKind.script, script_of(11), project_type="rhyme_short")
+    assert not long_.valid and "132s" in str(long_.issues[0]["message"])
