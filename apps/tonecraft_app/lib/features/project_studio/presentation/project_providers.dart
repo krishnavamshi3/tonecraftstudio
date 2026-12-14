@@ -23,6 +23,7 @@ import '../data/api_assembly_repository.dart';
 import '../data/api_background_music_repository.dart';
 import '../data/api_music_prompt_repository.dart';
 import '../data/api_youtube_metadata_repository.dart';
+import '../data/api_youtube_publish_repository.dart';
 import '../data/firestore_music_repository.dart';
 import '../data/api_audio_generation_repository.dart';
 import '../data/api_audio_probe_repository.dart';
@@ -181,6 +182,12 @@ final youtubeMetadataWriterRepositoryProvider =
     Provider<YoutubeMetadataWriterRepository>((ref) {
       return ApiYoutubeMetadataRepository(ref.watch(apiClientProvider));
     });
+
+final youtubePublishRepositoryProvider = Provider<YoutubePublishRepository>((
+  ref,
+) {
+  return ApiYoutubePublishRepository(ref.watch(apiClientProvider));
+});
 
 /// Live background-music doc for a project (null until one is started).
 final musicStreamProvider = StreamProvider.autoDispose

@@ -635,6 +635,24 @@ service cloud.firestore {
           && isOwner(existing().ownerId)
           && ownsExistingProject(projectId);
       }
+
+      // --- Subcollection: /projects/{projectId}/publishing/youtube ---
+      // What was published to YouTube. READ-ONLY for the creator: only the server
+      // (Admin SDK) writes it, so a client can never forge a published video.
+      // (The linked channel's token lives in /youtubeAccounts, which has no rule
+      // at all — default deny — so it is unreadable from any client.)
+      match /publishing/{docId} {
+        allow get: if isApprovedUser()
+          && isValidId(projectId)
+          && docId == 'youtube'
+          && (resource == null || isOwner(existing().ownerId))
+          && ownsExistingProject(projectId);
+
+        allow list: if isApprovedUser()
+          && isValidId(projectId)
+          && existing().ownerId == request.auth.uid
+          && ownsExistingProject(projectId);
+      }
     }
 
     // --- Collection: /creditLedger/{entryId} ---

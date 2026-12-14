@@ -1076,3 +1076,48 @@ class FakeYoutubeMetadataWriter implements YoutubeMetadataWriterRepository {
         );
   }
 }
+
+class FakeYoutubePublish implements YoutubePublishRepository {
+  FakeYoutubePublish({
+    this.link = const YoutubeLinkStatus(configured: true, connected: true),
+  });
+
+  YoutubeLinkStatus link;
+  Result<PublishedVideo>? result;
+  Result<String> connectResult = const Result.ok(
+    'https://accounts.example/consent',
+  );
+  final List<YoutubePublishRequest> published = [];
+  int connects = 0;
+  int disconnects = 0;
+
+  @override
+  Future<Result<YoutubeLinkStatus>> status() async => Result.ok(link);
+
+  @override
+  Future<Result<String>> connect() async {
+    connects++;
+    return connectResult;
+  }
+
+  @override
+  Future<Result<void>> disconnect() async {
+    disconnects++;
+    link = const YoutubeLinkStatus(configured: true, connected: false);
+    return const Result.ok(null);
+  }
+
+  @override
+  Future<Result<PublishedVideo>> publish(YoutubePublishRequest request) async {
+    published.add(request);
+    return result ??
+        Result.ok(
+          PublishedVideo(
+            videoId: 'vid1',
+            url: 'https://youtu.be/vid1',
+            privacyStatus: request.privacy.wire,
+            publishAt: request.publishAt?.toUtc().toIso8601String(),
+          ),
+        );
+  }
+}

@@ -21,6 +21,7 @@ from .entities.scene import RawDirectorResult, RawSceneRecommendation
 from .entities.scene_media import ClipClaim, ClipSnapshot, VoiceoverClaim
 from .entities.studio_status import StudioModels
 from .entities.transcript import RawTranscription
+from .entities.youtube import UploadedVideo, YoutubeAccount, YoutubeUpload
 
 
 class StudioConfigPort(ABC):
@@ -532,3 +533,54 @@ class VideoFrameExtractorPort(ABC):
 
     @abstractmethod
     def extract_last_frame(self, video: FetchedMedia) -> GeneratedImage: ...
+
+
+# --- YouTube publishing ---------------------------------------------------------
+class YoutubeOAuthPort(ABC):
+    """Google's OAuth for the YouTube upload scope."""
+
+    @abstractmethod
+    def authorization_url(self, state: str) -> str: ...
+
+    @abstractmethod
+    def exchange_code(self, code: str) -> str:
+        """Trade the one-time code for a long-lived refresh token."""
+
+    @abstractmethod
+    def revoke(self, refresh_token: str) -> None: ...
+
+
+class YoutubeUploadPort(ABC):
+    """Uploads a video to the channel the refresh token belongs to."""
+
+    @abstractmethod
+    def upload(
+        self,
+        refresh_token: str,
+        video: bytes,
+        mime_type: str,
+        meta: YoutubeUpload,
+        thumbnail: bytes | None = None,
+    ) -> UploadedVideo: ...
+
+
+class YoutubeStorePort(ABC):
+    """Server-side store for the linked account and the record of each publish."""
+
+    @abstractmethod
+    def get_account(self, uid: str) -> YoutubeAccount | None: ...
+
+    @abstractmethod
+    def save_account(self, account: YoutubeAccount) -> None: ...
+
+    @abstractmethod
+    def delete_account(self, uid: str) -> None: ...
+
+    @abstractmethod
+    def project_owner(self, project_id: str) -> str | None: ...
+
+    @abstractmethod
+    def save_publication(
+        self, uid: str, project_id: str, record: dict[str, object]
+    ) -> None: ...
+

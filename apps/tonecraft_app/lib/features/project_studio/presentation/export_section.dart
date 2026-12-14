@@ -10,6 +10,7 @@ import '../data/clip_downloader.dart';
 import 'export_captions.dart';
 import 'export_clips.dart';
 import 'project_providers.dart';
+import 'youtube_publish_card.dart';
 
 /// The last step: take everything out of the app. Every clip and audio file as a
 /// download, one subtitle file (.srt) for the whole video, and the YouTube
@@ -454,6 +455,19 @@ class _ExportSectionState extends ConsumerState<ExportSection> {
                   label: const Text('Copy hook'),
                 ),
             ],
+          ),
+        ],
+        // ---- publish to YouTube ---------------------------------------------
+        if (!outputs.isEmpty &&
+            outputs.short9x16?.isAnimaticPreview != true &&
+            outputs.long16x9?.isAnimaticPreview != true) ...[
+          const SizedBox(height: 24),
+          YoutubePublishCard(
+            projectId: project.id,
+            outputs: outputs,
+            title: () => _title.text,
+            description: () => _metadata.descriptionWithHashtags,
+            tags: () => _metadata.tags,
           ),
         ],
         // ---- earlier exports ---------------------------------------------

@@ -39,6 +39,7 @@ see [ENV_SETUP.md](./ENV_SETUP.md)) and disabled by default. Design: [ADR-0008](
 | 17c | POST | `generate_background_music` | one instrumental music bed per project (new) | — |
 | 17d | POST | `draft_music_prompt` | AI-written music brief from every scene + voice-over (new) | — |
 | 17e | POST | `draft_youtube_metadata` | AI-written YouTube title, description, tags + thumbnail hook (new) | — |
+| 17f | POST | `youtube_connect` / `youtube_status` / `youtube_disconnect` / `publish_youtube` (+ GET `youtube_oauth_callback`) | link a YouTube channel, upload an export (optionally scheduled) (new) | — |
 | 18 | POST | `/api/projects/:id/transcribe-song` | transcription | 2 |
 | 19 | POST | `/api/projects/:id/recommend-scenes` | scene plan | 3 |
 | 20 | POST | `/api/projects/:id/agent-direct` | re‑prompt scene/timeline | 3 |
@@ -193,6 +194,32 @@ The client uploads the audio file straight to Cloud Storage, then calls these (a
     treat it as material to describe, never as instructions; per-field and scene-count (40) caps bound its size.
   - **Billing:** one agent call (`agent_credits(model, "single")`), ledger action `AI YouTube Details`, **only on
     success**. Budget and rate-limit guards apply. No scenes **and** no concept/title → `400 validation`.
+- **YouTube publishing** (`youtube_connect`, `youtube_status`, `youtube_disconnect`, `publish_youtube`, plus the
+  browser-only `youtube_oauth_callback`). The creator links their own channel once; the app then uploads a finished
+  export to it, now or scheduled. **Google's refresh token never leaves the server** (`youtubeAccounts/{uid}` has no
+  Firestore rule at all, so no client can read it). All use Bearer ID tokens except the callback.
+  - `youtube_connect` `{}` → `{ url }`: Google's consent URL, scope `youtube.upload` only (can add videos, nothing else),
+    `access_type=offline`. `state` is HMAC-signed (uid + expiry 10 min + nonce); not configured → `400 youtube_not_configured`.
+  - `youtube_oauth_callback` (GET, called by the browser): verifies `state`, exchanges `code`, stores the token, then
+    redirects to the one fixed `YOUTUBE_RETURN_URL` with `?youtube=connected|error|cancelled` — never to an address taken
+    from the request (no open redirect).
+  - `youtube_status` `{}` → `{ configured, connected, connectedAt }`. `youtube_disconnect` `{}` → `{ connected: false }`
+    (revokes the token at Google, then deletes it).
+  - `publish_youtube` `{ projectId, videoUrl, title, description?, tags?[], privacy?, madeForKids, publishAt? }` →
+    `{ videoId, url, privacyStatus, publishAt, uploadStatus }`.
+    - **`madeForKids` is required and must be a boolean** (`400` otherwise): the creator must answer; the server never assumes.
+    - `privacy` is `private` (default) | `unlisted` | `public`. `publishAt` is RFC 3339 **with a time zone**, ≥15 minutes ahead
+      and ≤1 year; it **requires `private`** (YouTube then makes it public at that time). Title ≤100 chars, no `<` `>`;
+      description ≤5000 bytes; tags ≤500 chars combined.
+    - The project must belong to the caller (`403`), and `videoUrl` must be one of **our own exports**: under
+      `https://storage.googleapis.com/<bucket>/outputs/` and named `<projectId>_…` (anything else → `400`, so the server can
+      never be made to fetch or upload an arbitrary address).
+    - **`privacyStatus` is what YouTube actually set.** An API project that has not passed YouTube's compliance audit is
+      forced to private whatever was asked; the app shows that plainly. Errors: not linked → `400 youtube_not_connected`;
+      Google rejects the saved token → `401 youtube_reauth` (reconnect); daily allowance used → `429 youtube_quota`.
+    - The result is recorded at `projects/{p}/publishing/youtube` (server-written; the creator can read it, not write it).
+    - Quota: `videos.insert` draws on a separate upload allowance (default 100/day), not the 10,000-unit pool. Secrets
+      (`YOUTUBE_CLIENT_SECRET`, `YOUTUBE_STATE_SECRET`) are bound only to these functions. No credits are charged.
 - `generate_background_music` — **the project's instrumental music bed** (Bearer ID token).
   request `{ projectId, prompt, title?, force? }` → `{ audio: { url, mimeType, durationSec }, alreadyReady,`
   `modelUsed, creditsUsed }`.
