@@ -171,6 +171,13 @@ class PublishToYoutubeUseCase:
     def execute(
         self, request: PublishRequest, user: AuthenticatedUser, *, now: datetime | None = None
     ) -> Result[UploadedVideo]:
+        if not self._config.state_secret:
+            return Err(
+                ValidationFailure(
+                    "YouTube publishing is not enabled on this server.",
+                    code="youtube_not_configured",
+                )
+            )
         clock = now or datetime.now(UTC)
         checked = self._check(request, clock)
         if isinstance(checked, Err):

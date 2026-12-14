@@ -12,6 +12,10 @@ import 'export_clips.dart';
 import 'project_providers.dart';
 import 'youtube_publish_card.dart';
 
+/// Uploading to YouTube is switched off for now. The code is kept and tested;
+/// flip this (and enable it on the server) to bring the Publish card back.
+const kYoutubePublishEnabled = false;
+
 /// The last step: take everything out of the app. Every clip and audio file as a
 /// download, one subtitle file (.srt) for the whole video, and the YouTube
 /// title / description / tags and a thumbnail to upload with. Joining video and
@@ -458,7 +462,8 @@ class _ExportSectionState extends ConsumerState<ExportSection> {
           ),
         ],
         // ---- publish to YouTube ---------------------------------------------
-        if (!outputs.isEmpty &&
+        if (kYoutubePublishEnabled &&
+            !outputs.isEmpty &&
             outputs.short9x16?.isAnimaticPreview != true &&
             outputs.long16x9?.isAnimaticPreview != true) ...[
           const SizedBox(height: 24),

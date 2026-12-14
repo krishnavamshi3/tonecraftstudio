@@ -78,11 +78,17 @@ def rate_limit_config_from_env() -> RateLimitConfig:
     )
 
 
+def youtube_publishing_enabled() -> bool:
+    """Master switch for uploading to YouTube. Off unless YOUTUBE_PUBLISH_ENABLED=true;
+    while off, the YouTube functions are not even deployed (see main.py)."""
+    return os.environ.get("YOUTUBE_PUBLISH_ENABLED", "").strip().lower() == "true"
+
+
 def youtube_config_from_env() -> YoutubeConfig:
     """YouTube publishing settings (Secret Manager in prod, .env in the emulator).
     An empty state secret means publishing is not set up: the connect call says so."""
     bucket = os.environ.get("STORAGE_BUCKET", "").strip()
-    complete = all(
+    complete = youtube_publishing_enabled() and all(
         os.environ.get(name, "").strip()
         for name in (
             "YOUTUBE_STATE_SECRET",

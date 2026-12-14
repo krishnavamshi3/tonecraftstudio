@@ -17,6 +17,7 @@ import firebase_admin
 from firebase_functions import https_fn, options
 
 from tonecraft.container import build_container
+from tonecraft.infrastructure.config.env_config import youtube_publishing_enabled
 from tonecraft.infrastructure.observability import log_request
 from tonecraft.interface.admin_handler import handle_admin_allowlist
 from tonecraft.interface.assembly_handler import handle_assemble_video
@@ -390,76 +391,78 @@ def assemble_video(req: https_fn.Request) -> https_fn.Response:
 
 
 # --- YouTube publishing ---------------------------------------------------------
-# The secrets are bound to these functions only: binding them globally would make
-# every deploy fail until the secrets exist in Secret Manager.
-_YT_SECRETS = ["YOUTUBE_CLIENT_SECRET", "YOUTUBE_STATE_SECRET"]
+# DISABLED unless YOUTUBE_PUBLISH_ENABLED=true at deploy time: the functions below are
+# then simply not created (and the secrets they bind are never required). To turn
+# publishing on, set the flag (and the YOUTUBE_* values in .env.example) and redeploy.
+if youtube_publishing_enabled():
+    # The secrets are bound to these functions only: binding them globally would make
+    # every deploy fail until the secrets exist in Secret Manager.
+    _YT_SECRETS = ["YOUTUBE_CLIENT_SECRET", "YOUTUBE_STATE_SECRET"]
 
+    @https_fn.on_request(secrets=_YT_SECRETS)
+    def youtube_connect(req: https_fn.Request) -> https_fn.Response:
+        """POST youtube_connect — Google's consent URL for the signed-in creator
+        (docs/API_CONTRACT.md). Body: {}."""
+        return _run(
+            "youtube_connect",
+            req,
+            lambda body: handle_youtube_connect(build_container(), bearer_token(req.headers), body),
+        )
 
-@https_fn.on_request(secrets=_YT_SECRETS)
-def youtube_connect(req: https_fn.Request) -> https_fn.Response:
-    """POST youtube_connect — Google's consent URL for the signed-in creator
-    (docs/API_CONTRACT.md). Body: {}."""
-    return _run(
-        "youtube_connect",
-        req,
-        lambda body: handle_youtube_connect(build_container(), bearer_token(req.headers), body),
-    )
+    @https_fn.on_request(secrets=_YT_SECRETS)
+    def youtube_status(req: https_fn.Request) -> https_fn.Response:
+        """POST youtube_status — { configured, connected, connectedAt }."""
+        return _run(
+            "youtube_status",
+            req,
+            lambda body: handle_youtube_status(build_container(), bearer_token(req.headers), body),
+        )
 
+    @https_fn.on_request(secrets=_YT_SECRETS)
+    def youtube_disconnect(req: https_fn.Request) -> https_fn.Response:
+        """POST youtube_disconnect — revoke and forget the linked channel."""
+        return _run(
+            "youtube_disconnect",
+            req,
+            lambda body: handle_youtube_disconnect(
+                build_container(), bearer_token(req.headers), body
+            ),
+        )
 
-@https_fn.on_request(secrets=_YT_SECRETS)
-def youtube_status(req: https_fn.Request) -> https_fn.Response:
-    """POST youtube_status — { configured, connected, connectedAt }."""
-    return _run(
-        "youtube_status",
-        req,
-        lambda body: handle_youtube_status(build_container(), bearer_token(req.headers), body),
-    )
+    @https_fn.on_request(timeout_sec=540, memory=options.MemoryOption.GB_1, secrets=_YT_SECRETS)
+    def publish_youtube(req: https_fn.Request) -> https_fn.Response:
+        """POST publish_youtube — upload an exported video to the linked channel, optionally
+        scheduled (docs/API_CONTRACT.md).
 
+        Body: { projectId, videoUrl, title, description?, tags?[], privacy?, madeForKids,
+        publishAt? }.
+        """
+        return _run(
+            "publish_youtube",
+            req,
+            lambda body: handle_publish_youtube(build_container(), bearer_token(req.headers), body),
+        )
 
-@https_fn.on_request(secrets=_YT_SECRETS)
-def youtube_disconnect(req: https_fn.Request) -> https_fn.Response:
-    """POST youtube_disconnect — revoke and forget the linked channel."""
-    return _run(
-        "youtube_disconnect",
-        req,
-        lambda body: handle_youtube_disconnect(build_container(), bearer_token(req.headers), body),
-    )
-
-
-@https_fn.on_request(timeout_sec=540, memory=options.MemoryOption.GB_1, secrets=_YT_SECRETS)
-def publish_youtube(req: https_fn.Request) -> https_fn.Response:
-    """POST publish_youtube — upload an exported video to the linked channel, optionally
-    scheduled (docs/API_CONTRACT.md).
-
-    Body: { projectId, videoUrl, title, description?, tags?[], privacy?, madeForKids,
-    publishAt? }.
-    """
-    return _run(
-        "publish_youtube",
-        req,
-        lambda body: handle_publish_youtube(build_container(), bearer_token(req.headers), body),
-    )
-
-
-@https_fn.on_request(secrets=_YT_SECRETS)
-def youtube_oauth_callback(req: https_fn.Request) -> https_fn.Response:
-    """GET youtube_oauth_callback — where Google sends the browser after consent. Not
-    called by the app. Verifies the signed state, stores the token server-side and
-    redirects to the app's fixed return URL."""
-    start = time.perf_counter()
-    if req.method != "GET":
-        return _finish("youtube_oauth_callback", req, 405, {"error": "Method not allowed."}, start)
-    target = handle_youtube_callback(
-        build_container(), {k: str(v) for k, v in req.args.items()}
-    )
-    log_request(
-        function="youtube_oauth_callback",
-        method=req.method,
-        status=302 if target else 200,
-        latency_ms=(time.perf_counter() - start) * 1000.0,
-        payload={},
-    )
-    if not target:
-        return https_fn.Response("You can close this tab and return to ToneCraft.", status=200)
-    return https_fn.Response("", status=302, headers={"Location": target})
-
+    @https_fn.on_request(secrets=_YT_SECRETS)
+    def youtube_oauth_callback(req: https_fn.Request) -> https_fn.Response:
+        """GET youtube_oauth_callback — where Google sends the browser after consent. Not
+        called by the app. Verifies the signed state, stores the token server-side and
+        redirects to the app's fixed return URL."""
+        start = time.perf_counter()
+        if req.method != "GET":
+            return _finish(
+                "youtube_oauth_callback", req, 405, {"error": "Method not allowed."}, start
+            )
+        target = handle_youtube_callback(
+            build_container(), {k: str(v) for k, v in req.args.items()}
+        )
+        log_request(
+            function="youtube_oauth_callback",
+            method=req.method,
+            status=302 if target else 200,
+            latency_ms=(time.perf_counter() - start) * 1000.0,
+            payload={},
+        )
+        if not target:
+            return https_fn.Response("You can close this tab and return to ToneCraft.", status=200)
+        return https_fn.Response("", status=302, headers={"Location": target})

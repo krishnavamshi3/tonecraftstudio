@@ -361,3 +361,41 @@ def test_callback_redirects_only_to_the_fixed_return_url(monkeypatch):
     assert joined.endswith("?tab=1&youtube=cancelled")
     monkeypatch.delenv("YOUTUBE_RETURN_URL")
     assert handle_youtube_callback(_Container(uc), good) == ""
+
+
+# --- the master switch -----------------------------------------------------------
+def test_publishing_is_off_unless_explicitly_enabled(monkeypatch):
+    from tonecraft.infrastructure.config.env_config import (
+        youtube_config_from_env,
+        youtube_publishing_enabled,
+    )
+
+    full = {
+        "YOUTUBE_STATE_SECRET": "s",
+        "YOUTUBE_CLIENT_ID": "c",
+        "YOUTUBE_CLIENT_SECRET": "x",
+        "YOUTUBE_REDIRECT_URI": "https://fn/cb",
+        "STORAGE_BUCKET": "bkt",
+    }
+    for k, v in full.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("YOUTUBE_PUBLISH_ENABLED", raising=False)
+    assert youtube_publishing_enabled() is False
+    assert youtube_config_from_env().state_secret == ""  # credentials alone don't enable it
+    monkeypatch.setenv("YOUTUBE_PUBLISH_ENABLED", "true")
+    assert youtube_config_from_env().state_secret == "s"
+
+
+def test_publish_refuses_when_disabled():
+    store = InMemoryYoutubeStore({"proj1": "uid-1"})
+    store.save_account(YoutubeAccount("uid-1", "rt", 1.0))
+    uploader = FakeYoutubeUploader()
+    uc = PublishToYoutubeUseCase(
+        uploader,
+        store,
+        InMemoryMediaFetch(data=b"x", mime_type="video/mp4"),
+        YoutubeConfig("", PREFIX),
+    )
+    res = uc.execute(_req(), USER, now=NOW)
+    assert isinstance(res, Err) and res.failure.code == "youtube_not_configured"
+    assert uploader.calls == []
