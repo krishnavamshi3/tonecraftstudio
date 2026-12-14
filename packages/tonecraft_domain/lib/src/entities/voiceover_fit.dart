@@ -4,14 +4,20 @@ import 'voiceover.dart';
 /// A fresh video clip is 3–15 s.
 const int kMinClipSec = 3;
 const int kMaxClipSec = 15;
+const int kMaxExtensionSec = 10;
 
 /// Silence kept after the last spoken word so a line never ends on the cut.
 const double kVoiceoverTailSec = 0.6;
 
 /// The whole-second clip length that holds [voiceoverSec] of speech plus the
 /// tail, within what the video model can make.
-int fittedDurationSec(double voiceoverSec) =>
-    (voiceoverSec + kVoiceoverTailSec).ceil().clamp(kMinClipSec, kMaxClipSec);
+int fittedDurationSec(double voiceoverSec, {int maxSec = kMaxClipSec}) =>
+    (voiceoverSec + kVoiceoverTailSec).ceil().clamp(kMinClipSec, maxSec);
+
+/// The longest clip [scene] can be: a scene that extends the previous clip is
+/// limited to 10 s a turn, a fresh shot to 15 s.
+int maxClipSecFor(Scene scene) =>
+    scene.extendPreviousScene ? kMaxExtensionSec : kMaxClipSec;
 
 /// How one scene's length compares with its measured narration.
 class SceneFit {
@@ -36,7 +42,8 @@ class SceneFit {
   bool get overruns => neededSec > scene.durationSec;
 
   /// More speech than one clip can hold: split the scene or trim the lines.
-  bool get tooLongForOneClip => voiceoverSec + kVoiceoverTailSec > kMaxClipSec;
+  bool get tooLongForOneClip =>
+      voiceoverSec + kVoiceoverTailSec > maxClipSecFor(scene);
 
   /// Can be lengthened now.
   bool get fixable => overruns && !locked && !tooLongForOneClip;
@@ -54,7 +61,7 @@ List<SceneFit> planSceneFits(
     final vo = voiceovers[s.id];
     final sec = vo?.durationSec;
     if (vo == null || !vo.hasAudio || sec == null || sec <= 0) continue;
-    final fitted = fittedDurationSec(sec);
+    final fitted = fittedDurationSec(sec, maxSec: maxClipSecFor(s));
     out.add(
       SceneFit(
         scene: s,

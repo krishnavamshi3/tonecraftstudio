@@ -646,7 +646,8 @@ class VoiceoverBatchBar extends ConsumerWidget {
                   '$lockedOverruns scene(s) already have a clip shorter than '
                       'their narration — delete the clip to refit it.',
                 if (tooLong > 0)
-                  '$tooLong scene(s) have more than 15 s of narration — split '
+                  '$tooLong scene(s) have more narration than one clip holds (15 s, '
+                      'or 10 s when it continues the previous scene) — split '
                       'the scene or shorten the lines.',
               ].join(' '),
               style: theme.textTheme.bodySmall?.copyWith(

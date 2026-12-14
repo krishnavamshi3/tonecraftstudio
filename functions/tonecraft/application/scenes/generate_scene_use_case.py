@@ -247,6 +247,37 @@ def _framing(aspect_ratio: str) -> str:
     return "Widescreen 16:9 YouTube cinema framing with balanced storybook staging."
 
 
+_SINGING = ("full_singing", "gentle_hum")
+
+
+def main_character(request: GenerateSceneRequest) -> SceneCharacter | None:
+    """The shot's focus: the singer, else the first character listed for the scene."""
+    singer = _singer(request)
+    if singer is not None:
+        return singer
+    chars = scene_characters(request)
+    return chars[0] if chars else None
+
+
+def subject_block(request: GenerateSceneRequest) -> str:
+    """Who the shot is about: one highlighted lead, the rest in support."""
+    chars = scene_characters(request)
+    lead = main_character(request)
+    if lead is None:
+        return ""
+    text = (
+        f"MAIN CHARACTER: {lead.name}. Keep {lead.name} the visual focus of the whole shot: "
+        "largest and clearest in frame, well lit, and the one the camera follows."
+    )
+    support = [c.name for c in chars if c.id != lead.id]
+    if support:
+        text += (
+            f" Supporting characters ({', '.join(support)}) stay secondary and never "
+            f"block or upstage {lead.name}."
+        )
+    return text
+
+
 def build_scene_prompt(
     request: GenerateSceneRequest,
     *,
@@ -255,10 +286,11 @@ def build_scene_prompt(
     perf: str,
     duration: int,
 ) -> str:
-    """Text for the clip: art style, the reference-image roles, the animation
-    prompt (scene action when there is none), director notes, performance, camera.
-    Deliberately lean — the frames carry the look, so no world bible, location or
-    prominence blocks."""
+    """The shot description sent to the video model, in the order a cinematographer
+    would brief it: shot + style, references, subject, the action beat by beat
+    (which opens and closes on a stated frame), camera, performance and audio, then constraints.
+    Lean on purpose — the approved frames carry the look, so no world bible or
+    location blocks."""
     style = request.visual_style or _DEFAULT_STYLE
     if mode == "extension":
         head = (
@@ -268,12 +300,15 @@ def build_scene_prompt(
         )
     else:
         head = (
-            f"Children's nursery rhyme animation clip ({duration} seconds). "
-            f"Art Style: {style}."
+            f"Children's nursery rhyme animation clip ({duration} seconds), one "
+            f"continuous take. Art Style: {style}."
         )
     lines = [head]
     if ref_notes:
         lines.append("Reference Images:\n" + "\n".join(ref_notes))
+    subject = subject_block(request)
+    if subject:
+        lines.append(subject)
     anim = request.animation_prompt.strip()
     if anim:
         lines.append("Animation (what moves, beat by beat):\n" + anim + "\n" + ANIMATION_RULES)
@@ -284,11 +319,19 @@ def build_scene_prompt(
     lines.append(f"Character Performance & Vocals: {perf}")
     lines.append(
         f"Camera Direction: {camera_or_default(request.camera_motion)}. "
-        f"{_framing(request.aspect_ratio)}"
+        f"{_framing(request.aspect_ratio)} One deliberate camera move for the whole "
+        "shot, smooth and steady, no whip pans or shake."
     )
+    if request.lip_sync_intensity not in _SINGING:
+        lines.append(
+            "Audio: natural sound effects and ambience only (footsteps, rustle, "
+            "room tone). No background music and no singing in this clip's own "
+            "audio; the music is added later."
+        )
     lines.append(
         "Consistent lighting, smooth 24fps animation, child-friendly joyful "
-        "expression, no on-screen text or watermarks."
+        "expression. Avoid: jump cuts, scene changes, morphing or melting shapes, "
+        "extra limbs, flicker, on-screen text, captions, logos or watermarks."
     )
     return "\n\n".join(lines)
 

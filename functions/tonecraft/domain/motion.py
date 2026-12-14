@@ -19,7 +19,9 @@ ANIMATION_RULES = (
     "above at the stated times, with clear anticipation and follow-through, "
     "expressive faces and hands, and no sudden cuts, jitter or morphing. "
     "Background elements move only subtly (light, dust, fabric) so attention "
-    "stays on the characters."
+    "stays on the characters. If a closing frame is described, finish exactly in that "
+    "pose and framing and hold it steady for the last half second, so the next "
+    "shot can continue from it."
 )
 
 

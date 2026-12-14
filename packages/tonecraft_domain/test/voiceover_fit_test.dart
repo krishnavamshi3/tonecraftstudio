@@ -121,6 +121,8 @@ void main() {
     );
   });
 
+  continuityTests();
+
   group('fitting scenes to the narration', () {
     test('clip length holds the speech plus a tail, within 3–15 s', () {
       expect(fittedDurationSec(1), 3);
@@ -178,6 +180,85 @@ void main() {
         (changed[2].startSec, changed[2].endSec, changed[2].durationSec),
         (15, 21, 6),
       );
+    });
+  });
+}
+
+ScriptScene _script(
+  int n, {
+  String enter = '',
+  String exit = '',
+  String transition = '',
+  double dur = 8,
+}) => ScriptScene(
+  number: n,
+  title: 'S$n',
+  durationSec: dur,
+  mood: 'calm',
+  characters: const ['Luna'],
+  camera: 'slow push-in',
+  enter: enter,
+  exit: exit,
+  transition: transition,
+  actions: [
+    ScriptAction(character: 'Luna', action: 'waves', startSec: 0, endSec: dur),
+  ],
+);
+
+void continuityTests() {
+  group('continuity from the script', () {
+    List<Scene> build(List<ScriptScene> s) => scenesFromScript(
+      projectId: 'p',
+      ownerId: 'u',
+      characterIdsByName: const {},
+      scenes: s,
+    );
+
+    test('opening and closing frames bracket the action beats', () {
+      final scenes = build([
+        _script(1, enter: 'Luna at the gate, smiling', exit: 'Luna kneels'),
+      ]);
+      final p = scenes.single.animationPrompt;
+      expect(p, contains('Opening frame: Luna at the gate, smiling.'));
+      expect(p, contains('Closing frame: Luna kneels.'));
+      expect(p.indexOf('Opening frame'), lessThan(p.indexOf('0–8s')));
+      expect(p.indexOf('0–8s'), lessThan(p.indexOf('Closing frame')));
+    });
+
+    test('a continuous hand-off extends the previous clip (<= 10 s)', () {
+      final scenes = build([
+        _script(1, exit: 'Luna kneels', transition: 'continuous'),
+        _script(2, enter: 'Luna kneels', transition: 'cut'),
+        _script(3, enter: 'x'),
+      ]);
+      expect(scenes[0].extendPreviousScene, isFalse);
+      expect(scenes[1].extendPreviousScene, isTrue);
+      // The extended clip starts where the last one ended: no opening frame.
+      expect(scenes[1].animationPrompt, isNot(contains('Opening frame')));
+      // After a cut the next scene is a fresh shot with its own opening.
+      expect(scenes[2].extendPreviousScene, isFalse);
+      expect(scenes[2].animationPrompt, contains('Opening frame: x.'));
+    });
+
+    test('a scene longer than 10 s cannot extend, even after continuous', () {
+      final scenes = build([
+        _script(1, transition: 'continuous'),
+        _script(2, dur: 12, enter: 'Luna waves'),
+      ]);
+      expect(scenes[1].extendPreviousScene, isFalse);
+      expect(scenes[1].animationPrompt, contains('Opening frame'));
+    });
+
+    test('an extending scene can only be lengthened to 10 s', () {
+      final scenes = build([
+        _script(1, transition: 'continuous'),
+        _script(2, dur: 6),
+      ]);
+      final fits = planSceneFits(scenes, {'scene_2': _vo('scene_2', 10.5)});
+      expect(fits.single.tooLongForOneClip, isTrue); // 11.1 s > 10 s
+      final ok = planSceneFits(scenes, {'scene_2': _vo('scene_2', 8.2)});
+      expect(ok.single.neededSec, 9);
+      expect(ok.single.fixable, isTrue);
     });
   });
 }
