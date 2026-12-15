@@ -23,6 +23,7 @@ import '../data/api_assembly_repository.dart';
 import '../data/api_background_music_repository.dart';
 import '../data/api_music_prompt_repository.dart';
 import '../data/api_youtube_metadata_repository.dart';
+import '../data/api_youtube_publish_repository.dart';
 import '../data/firestore_music_repository.dart';
 import '../data/api_audio_generation_repository.dart';
 import '../data/api_audio_probe_repository.dart';
@@ -32,6 +33,7 @@ import '../data/api_frame_generation_repository.dart';
 import '../data/api_scene_direction_repository.dart';
 import '../data/api_scene_recommendation_repository.dart';
 import '../data/api_cast_suggestion_repository.dart';
+import '../data/api_ideation_repository.dart';
 import '../data/api_script_generation_repository.dart';
 import '../data/api_transcription_repository.dart';
 import '../data/api_video_generation_repository.dart';
@@ -68,6 +70,17 @@ final castSuggestionRepositoryProvider = Provider<CastSuggestionRepository>((
   ref,
 ) {
   return ApiCastSuggestionRepository(ref.watch(apiClientProvider));
+});
+
+/// Cast & places proposed by the last accepted ideation, per project. The cast
+/// panel picks it up (and clears it) so the suggestions stay visible after the
+/// ideate card collapses.
+final ideatedCastProvider = StateProvider.family<CastSuggestion?, String>(
+  (ref, projectId) => null,
+);
+
+final ideationRepositoryProvider = Provider<IdeationRepository>((ref) {
+  return ApiIdeationRepository(ref.watch(apiClientProvider));
 });
 
 final audioUploaderProvider = Provider<AudioUploader>((ref) {
@@ -182,6 +195,12 @@ final youtubeMetadataWriterRepositoryProvider =
       return ApiYoutubeMetadataRepository(ref.watch(apiClientProvider));
     });
 
+final youtubePublishRepositoryProvider = Provider<YoutubePublishRepository>((
+  ref,
+) {
+  return ApiYoutubePublishRepository(ref.watch(apiClientProvider));
+});
+
 /// Live background-music doc for a project (null until one is started).
 final musicStreamProvider = StreamProvider.autoDispose
     .family<ProjectMusic?, String>((ref, projectId) {
@@ -279,6 +298,8 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
   ProjectRepository get _repo => ref.read(projectRepositoryProvider);
   ScriptGenerationRepository get _scriptGen =>
       ref.read(scriptGenerationRepositoryProvider);
+  IdeationRepository get _ideation => ref.read(ideationRepositoryProvider);
+
   CastSuggestionRepository get _castSuggestion =>
       ref.read(castSuggestionRepositoryProvider);
   AudioUploader get _audioUploader => ref.read(audioUploaderProvider);
@@ -317,6 +338,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     EntryMethod? entryMethod,
     ProductionFlow? productionFlow,
     ProjectType? projectType,
+    NarrationMode? narrationMode,
     Deliverables deliverables = const Deliverables(),
     double? creditBudget,
     List<String> castCharacterIds = const [],
@@ -336,6 +358,11 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       entryMethod: entryMethod,
       productionFlow: productionFlow ?? projectType?.flow,
       projectType: projectType,
+      // Only stories have a narration mode (songs use the vocal mode).
+      narrationMode:
+          (productionFlow ?? projectType?.flow) == ProductionFlow.storyVoiceover
+          ? (narrationMode ?? NarrationMode.mixed)
+          : null,
       creditBudget: creditBudget,
       castCharacterIds: castCharacterIds,
       deliverables: deliverables,
@@ -367,6 +394,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         visualStyle: project.visualStyle,
         targetAge: project.targetAge,
         vocalMode: project.vocalMode?.wire ?? 'mixed',
+        narrationMode: project.effectiveNarrationMode.wire,
         userNotes: userNotes,
         projectId: project.id,
         cast: cast,
@@ -479,7 +507,89 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
   /// Persist hand-edited or uploaded lyrics.
   Future<Result<Project>> saveLyrics(Project project, String text) {
     return _withState(
-      () => _repo.updateProject(project.copyWith(scriptText: text.trim())),
+      () => _repo.updateProject(
+        project.copyWith(
+          scriptText: text.trim(),
+          // The script's Look line is the project's look & continuity bible.
+          agentMemory: ProjectMemory.withLook(
+            project.agentMemory,
+            scriptLook(text),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Develop a rough [idea] into one reviewable package: refined concept, look
+  /// & continuity bible, scene outline, cast and places. Nothing is saved until
+  /// the creator accepts it with [acceptIdeation].
+  Future<Result<ConceptIdeation>> ideateConcept({
+    required Project project,
+    required String idea,
+    required List<Character> candidates,
+    int? targetDurationSec,
+    String audioNotes = '',
+    List<String> castNames = const [],
+    List<Location> places = const [],
+  }) {
+    if (idea.trim().isEmpty) {
+      return Future.value(
+        const Result.err(ValidationFailure('Describe your idea first.')),
+      );
+    }
+    return _withState(
+      () => _ideation.ideate(
+        idea: idea.trim(),
+        title: project.title,
+        visualStyle: project.visualStyle,
+        targetAge: project.targetAge,
+        targetDurationSec: targetDurationSec,
+        audioNotes: audioNotes,
+        narrationMode: project.effectiveNarrationMode.wire,
+        projectId: project.id,
+        existingCast: castNames,
+        places: places,
+        candidates: [
+          for (final c in candidates)
+            CastCandidate(
+              id: c.id,
+              name: c.name,
+              tag: c.handle,
+              styleDna: c.styleDna,
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Store what the creator accepted: the refined concept, the look bible
+  /// (`agentMemory.worldBible`) and the outline (`agentMemory.storyArcSummary`,
+  /// which the first script draft is told to follow).
+  Future<Result<Project>> acceptIdeation(
+    Project project, {
+    required String concept,
+    required String look,
+    required String outlineText,
+  }) {
+    final base = project.agentMemory;
+    final withLook = ProjectMemory.withLook(base, look);
+    final memory = ProjectMemory(
+      worldBible: withLook?.worldBible ?? base?.worldBible ?? '',
+      characterContinuity: base?.characterContinuity ?? '',
+      storyArcSummary: outlineText.trim().isEmpty
+          ? (base?.storyArcSummary ?? '')
+          : outlineText.trim(),
+      userDirectives: base?.userDirectives ?? '',
+      sceneContinuityLog: base?.sceneContinuityLog ?? '',
+      version: base?.version ?? 1,
+    );
+    return _withState(
+      () => _repo.updateProject(
+        project.copyWith(
+          concept: concept.trim().isEmpty ? project.concept : concept.trim(),
+          agentMemory: memory,
+        ),
+      ),
     );
   }
 
@@ -600,6 +710,16 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
     current: currentLyrics,
   );
 
+  /// The concept, plus the approved outline on a first draft so the script
+  /// follows the scenes the creator accepted (a revision already has them).
+  String _conceptWithOutline(Project project, {required bool revising}) {
+    final outline = project.agentMemory?.storyArcSummary.trim() ?? '';
+    if (revising || outline.isEmpty) return project.concept;
+    return '${project.concept}\n\nAPPROVED SCENE OUTLINE (follow it scene by '
+        'scene, keeping its camera, mood, audio and enter/exit continuity):\n'
+        '$outline';
+  }
+
   Future<Result<GeneratedScript>> _ideate({
     required String docType,
     required Project project,
@@ -611,10 +731,14 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       () => _scriptGen.generate(
         docType: docType,
         title: project.title,
-        concept: project.concept,
+        concept: _conceptWithOutline(
+          project,
+          revising: current != null || docType != 'storyscript',
+        ),
         visualStyle: project.visualStyle,
         targetAge: project.targetAge,
         vocalMode: project.vocalMode?.wire ?? 'mixed',
+        narrationMode: project.effectiveNarrationMode.wire,
         userNotes: userNotes,
         currentScript: current,
         projectId: project.id,
@@ -840,6 +964,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         visualStyle: project.visualStyle,
         targetAge: project.targetAge,
         vocalMode: project.vocalMode?.wire ?? 'mixed',
+        narrationMode: project.effectiveNarrationMode.wire,
         title: project.title,
         castCharacterIds: project.castCharacterIds,
       );
@@ -862,7 +987,13 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       // frame generation gets world-bible continuity across sessions. The
       // timeline stream remains the source of truth for the scenes themselves.
       await _repo.updateProject(
-        project.copyWith(sceneCount: scenes.length, agentMemory: rec.memory),
+        project.copyWith(
+          sceneCount: scenes.length,
+          agentMemory: ProjectMemory.withLook(
+            rec.memory,
+            scriptLook(project.scriptText ?? ''),
+          ),
+        ),
       );
       return Result.ok(scenes);
     });
@@ -983,7 +1114,10 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       await _repo.updateProject(
         project.copyWith(
           sceneCount: patched.length,
-          agentMemory: direction.memory,
+          agentMemory: ProjectMemory.withLook(
+            direction.memory,
+            scriptLook(project.scriptText ?? ''),
+          ),
         ),
       );
       return Result.ok(direction);
@@ -1423,6 +1557,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       resolution: ref.read(clipDraftModeProvider)
           ? VideoResolution.p360.wire
           : project.deliverables.resolution.wire,
+      narrationMode: project.effectiveNarrationMode.wire,
       force: force,
     );
     if (res case Err<GeneratedSceneVideo>(:final failure)) {
@@ -1588,7 +1723,10 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
         aspectRatio: aspectRatio,
         scenes: scenes,
         characters: characters,
-        burnSubtitles: project.deliverables.burnSubtitles,
+        // Captions are never burned into the video (they filled the screen);
+        // they ship as a separate .srt. The stored flag is ignored on purpose:
+        // older projects saved it as true by default.
+        burnSubtitles: false,
         upscale1080p: project.deliverables.upscaleTo1080pWithFfmpeg,
         allowAnimaticFallback: allowAnimaticFallback,
         shortsMode: project.deliverables.shortsMode.wire,
@@ -2110,6 +2248,7 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       sceneDurationSec: scene.durationSec,
       mood: sceneMood(scene),
       title: project.title,
+      narrationMode: project.effectiveNarrationMode.wire,
       force: force,
     );
     _setVoiceRun(scene.id, switch (res) {
@@ -2139,6 +2278,24 @@ class ProjectStudioController extends AutoDisposeAsyncNotifier<void> {
       drafted++;
     }
     return Result.ok(drafted);
+  }
+
+  /// Lengthen scenes whose narration is longer than the clip will be, so the
+  /// clip is made long enough for the voice-over instead of squeezing the audio
+  /// later. Only scenes without a clip change (generated media is never touched
+  /// by an edit); later scenes shift so the timeline stays contiguous. Returns
+  /// how many scenes changed.
+  Future<Result<int>> fitScenesToVoiceovers({
+    required List<Scene> scenes,
+    required Map<String, SceneVoiceover> voiceovers,
+  }) async {
+    final fits = planSceneFits(scenes, voiceovers);
+    final changed = applySceneFits(scenes, fits);
+    for (final s in changed) {
+      final res = await _scenes.updateScene(s);
+      if (res case Err<Scene>(:final failure)) return Result.err(failure);
+    }
+    return Result.ok(fits.where((f) => f.fixable).length);
   }
 
   /// Generate every voice-over that is still missing (or whose script changed
@@ -2327,7 +2484,10 @@ Map<String, String> voicesForScene(
 
 /// Voice-overs are part of the Shorts flow for now (voiceover + music under the
 /// clips); regular long-form projects keep their existing audio path.
-bool voiceoverEnabled(Project project) => primaryRatio(project) == '9:16';
+///
+/// A music-only story has no spoken words at all, so it has no voice-over step.
+bool voiceoverEnabled(Project project) =>
+    primaryRatio(project) == '9:16' && project.effectiveNarrationMode.hasSpeech;
 
 /// Scenes whose voice-over still has to be generated: a valid saved script and
 /// either no audio yet or a script edited since it was voiced. Scenes with no

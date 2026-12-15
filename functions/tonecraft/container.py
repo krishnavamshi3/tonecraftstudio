@@ -28,9 +28,17 @@ from .application.characters.generate_character_image_use_case import (
 from .application.credits.budget_guard import BudgetGuard
 from .application.formats.validate_format_use_case import ValidateFormatUseCase
 from .application.frames.generate_frame_use_case import GenerateFrameUseCase
+from .application.ideation.ideate_concept_use_case import IdeateConceptUseCase
 from .application.jobs.job_coordinator import JobCoordinator
 from .application.publishing.draft_youtube_metadata_use_case import (
     DraftYoutubeMetadataUseCase,
+)
+from .application.publishing.youtube_use_cases import (
+    CompleteYoutubeOAuthUseCase,
+    ConnectYoutubeUseCase,
+    DisconnectYoutubeUseCase,
+    GetYoutubeStatusUseCase,
+    PublishToYoutubeUseCase,
 )
 from .application.ratelimit.rate_limit_guard import RateLimitGuard
 from .application.scenes.direct_scenes_use_case import DirectScenesUseCase
@@ -53,6 +61,9 @@ from .domain.ports import (
     VideoFrameExtractorPort,
     VideoGenerationPort,
     VoiceoverPort,
+    YoutubeOAuthPort,
+    YoutubeStorePort,
+    YoutubeUploadPort,
 )
 from .infrastructure.ai.fakes.audio_gen_fakes import (
     FakeMusicGeneration,
@@ -87,6 +98,7 @@ from .infrastructure.config.env_config import (
     EnvStudioConfig,
     fake_ai_enabled,
     rate_limit_config_from_env,
+    youtube_config_from_env,
 )
 from .infrastructure.media.ffmpeg_assembler import FfmpegMediaAssembler
 from .infrastructure.media.ffmpeg_probe import FfmpegMediaProbe
@@ -110,6 +122,15 @@ from .infrastructure.ratelimit.firestore_usage_counter import FirestoreUsageCoun
 from .infrastructure.storage.gcs_audio_storage import GcsAudioStorage
 from .infrastructure.storage.gcs_image_storage import GcsImageStorage
 from .infrastructure.storage.gcs_video_storage import GcsVideoStorage
+from .infrastructure.youtube.fakes import (
+    FakeYoutubeOAuth,
+    FakeYoutubeUploader,
+    InMemoryYoutubeStore,
+)
+from .infrastructure.youtube.firestore_youtube_store import FirestoreYoutubeStore
+from .infrastructure.youtube.google_oauth import GoogleYoutubeOAuth
+from .infrastructure.youtube.google_uploader import GoogleYoutubeUploader
+from .infrastructure.youtube.http import UrllibTransport
 
 
 class Container:
@@ -175,6 +196,23 @@ class Container:
         # Async job lifecycle store for long jobs (frames/scenes/assembly).
         self._jobs = FirestoreJobStore()
         self._scene_media = FirestoreScenePersistence()
+        self._youtube_config = youtube_config_from_env()
+        self._youtube_store: YoutubeStorePort
+        self._youtube_oauth: YoutubeOAuthPort
+        self._youtube_uploader: YoutubeUploadPort
+        if fake_ai_enabled():  # emulator: no Google calls, nothing is uploaded
+            self._youtube_store = InMemoryYoutubeStore()
+            self._youtube_oauth = FakeYoutubeOAuth()
+            self._youtube_uploader = FakeYoutubeUploader()
+        else:
+            http = UrllibTransport()
+            client_id = os.environ.get("YOUTUBE_CLIENT_ID", "").strip()
+            client_secret = os.environ.get("YOUTUBE_CLIENT_SECRET", "").strip()
+            self._youtube_store = FirestoreYoutubeStore()
+            self._youtube_oauth = GoogleYoutubeOAuth(
+                client_id, client_secret, os.environ.get("YOUTUBE_REDIRECT_URI", "").strip(), http
+            )
+            self._youtube_uploader = GoogleYoutubeUploader(client_id, client_secret, http)
 
     def _register_gemini(self) -> None:
         self._registry.register("image", "gemini", lambda cfg: GeminiImageAdapter(self._gemini))
@@ -262,6 +300,10 @@ class Container:
         text_gen: TextGenerationPort = self._registry.resolve("text", "gemini")
         return SuggestCastUseCase(text_gen, self._ledger, self._budget, self._rate_limiter)
 
+    def ideate_concept_use_case(self) -> IdeateConceptUseCase:
+        text_gen: TextGenerationPort = self._registry.resolve("text", "gemini")
+        return IdeateConceptUseCase(text_gen, self._ledger, self._budget, self._rate_limiter)
+
     def probe_audio_use_case(self) -> ProbeAudioUseCase:
         return ProbeAudioUseCase(self._media_fetch, self._audio_probe)
 
@@ -279,6 +321,25 @@ class Container:
     def draft_music_prompt_use_case(self) -> DraftMusicPromptUseCase:
         text_gen: TextGenerationPort = self._registry.resolve("text", "gemini")
         return DraftMusicPromptUseCase(text_gen, self._ledger, self._budget, self._rate_limiter)
+
+    def connect_youtube_use_case(self) -> ConnectYoutubeUseCase:
+        return ConnectYoutubeUseCase(self._youtube_oauth, self._youtube_config)
+
+    def complete_youtube_oauth_use_case(self) -> CompleteYoutubeOAuthUseCase:
+        return CompleteYoutubeOAuthUseCase(
+            self._youtube_oauth, self._youtube_store, self._youtube_config
+        )
+
+    def youtube_status_use_case(self) -> GetYoutubeStatusUseCase:
+        return GetYoutubeStatusUseCase(self._youtube_store, self._youtube_config)
+
+    def disconnect_youtube_use_case(self) -> DisconnectYoutubeUseCase:
+        return DisconnectYoutubeUseCase(self._youtube_oauth, self._youtube_store)
+
+    def publish_to_youtube_use_case(self) -> PublishToYoutubeUseCase:
+        return PublishToYoutubeUseCase(
+            self._youtube_uploader, self._youtube_store, self._media_fetch, self._youtube_config
+        )
 
     def draft_youtube_metadata_use_case(self) -> DraftYoutubeMetadataUseCase:
         text_gen: TextGenerationPort = self._registry.resolve("text", "gemini")

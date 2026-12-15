@@ -43,6 +43,7 @@ class ApiSceneDirectionRepository implements SceneDirectionRepository {
           'targetAge': project.targetAge,
           'concept': project.concept,
           'vocalMode': project.vocalMode?.wire ?? 'mixed',
+          'narrationMode': project.effectiveNarrationMode.wire,
           'castCharacterIds': project.castCharacterIds,
           if (project.agentMemory != null)
             'agentMemory': _memoryBody(project.agentMemory!),

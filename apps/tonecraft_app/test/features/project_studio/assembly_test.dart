@@ -138,7 +138,9 @@ void main() {
           allowAnimaticFallback: true,
         );
 
-    expect(assembly.lastBurnSubtitles, isTrue);
+    // Even with the stored flag on, captions are never burned in (the .srt is the
+    // caption deliverable).
+    expect(assembly.lastBurnSubtitles, isFalse);
     expect(assembly.lastUpscale1080p, isTrue);
     expect(assembly.lastShortsMode, 'native_full');
     expect(assembly.lastAllowAnimaticFallback, isTrue);

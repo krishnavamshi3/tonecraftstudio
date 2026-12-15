@@ -15,6 +15,8 @@ DEFAULT_IMAGE_SIZE = "1K"
 
 # Defaults mirror legacy DEFAULT_* constants in models.ts.
 DEFAULT_AGENT_MODEL = "gemini-3.5-flash-lite"
+# Concept ideation is pinned to this model (flash-lite was overloaded with 503s).
+IDEATION_MODEL = "gemini-4-hydrogen"
 DEFAULT_TRANSCRIPTION_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_PLANNER_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_DRAFT_IMAGE_MODEL = "gemini-3.1-flash-lite-image"

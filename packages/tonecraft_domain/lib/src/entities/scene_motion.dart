@@ -1,3 +1,4 @@
+import 'lyrics_row.dart';
 import 'scene.dart';
 
 /// Camera moves a creator can pick. The text is what the video model receives.
@@ -58,7 +59,8 @@ typedef AnimationSpeech = ({String speaker, String text, bool isNarrator});
 
 /// The "what moves, beat by beat" prompt for a clip — deterministic, no AI, so
 /// the same scene always yields the same instructions:
-/// timed action beats, who speaks (mouth synced) vs. the narrator (voice-over
+/// the opening frame, timed action beats, the closing frame (what the next shot
+/// continues from), who speaks (mouth synced) vs. the narrator (voice-over
 /// only), the mood and the camera.
 String buildAnimationPrompt({
   required int durationSec,
@@ -66,8 +68,13 @@ String buildAnimationPrompt({
   List<AnimationSpeech> speech = const [],
   String mood = '',
   String camera = '',
+  String opening = '',
+  String closing = '',
 }) {
   final lines = <String>[];
+  if (opening.trim().isNotEmpty) {
+    lines.add('Opening frame: ${_sentence(opening)}');
+  }
   if (beats.isNotEmpty) {
     for (final b in beats) {
       final t = b.trim();
@@ -77,6 +84,9 @@ String buildAnimationPrompt({
     lines.add(
       '0–${durationSec}s: the characters perform the action naturally.',
     );
+  }
+  if (closing.trim().isNotEmpty) {
+    lines.add('Closing frame: ${_sentence(closing)}');
   }
   for (final s in speech) {
     lines.add(
@@ -90,6 +100,11 @@ String buildAnimationPrompt({
   return lines.join('\n');
 }
 
+String _sentence(String s) {
+  final t = s.trim();
+  return t.endsWith('.') ? t : '$t.';
+}
+
 /// Best-effort animation prompt for an existing scene that has none, built from
 /// its visual prompt, spoken lines and camera.
 String animationPromptForScene(Scene s) {
@@ -101,15 +116,12 @@ String animationPromptForScene(Scene s) {
   ];
   final speech = <AnimationSpeech>[];
   for (final line in s.lyrics.split('\n')) {
-    final i = line.indexOf(':');
-    if (i <= 0) continue;
-    final speaker = line.substring(0, i).trim();
-    final text = line.substring(i + 1).trim();
-    if (text.isEmpty) continue;
+    final row = parseLyricsRow(line);
+    if (row == null) continue;
     speech.add((
-      speaker: speaker,
-      text: text,
-      isNarrator: speaker.toLowerCase() == 'narrator',
+      speaker: row.speaker,
+      text: row.text,
+      isNarrator: row.isNarrator,
     ));
   }
   return buildAnimationPrompt(

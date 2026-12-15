@@ -39,6 +39,7 @@ see [ENV_SETUP.md](./ENV_SETUP.md)) and disabled by default. Design: [ADR-0008](
 | 17c | POST | `generate_background_music` | one instrumental music bed per project (new) | — |
 | 17d | POST | `draft_music_prompt` | AI-written music brief from every scene + voice-over (new) | — |
 | 17e | POST | `draft_youtube_metadata` | AI-written YouTube title, description, tags + thumbnail hook (new) | — |
+| 17f | POST | `youtube_connect` / `youtube_status` / `youtube_disconnect` / `publish_youtube` (+ GET `youtube_oauth_callback`) | link a YouTube channel, upload an export (optionally scheduled) (new) | — |
 | 18 | POST | `/api/projects/:id/transcribe-song` | transcription | 2 |
 | 19 | POST | `/api/projects/:id/recommend-scenes` | scene plan | 3 |
 | 20 | POST | `/api/projects/:id/agent-direct` | re‑prompt scene/timeline | 3 |
@@ -109,7 +110,7 @@ response `{ referenceImageUrl, modelUsed, styleDna }`. The client then persists 
 **CRUD is Firestore-direct** (client ↔ `/projects/{id}`, enforced by `isValidProject`), not Functions.
 Create must send the full `hasAll` shape: `id, ownerId, title, concept, visualStyle, targetAge,
 castCharacterIds, audio (null ok), deliverables, approvedForGeneration, approvedAt (null ok), outputs ({}),
-sceneCount, createdAt, updatedAt` (`concept` ≤ 20000 chars ≈ 2000 words; "audio only" = both `deliverables.generate*` false); optional `vocalMode / productionFlow / projectType (rhyme|song|short_story|long_story|rhyme_short|story_short — the `_short` types are YouTube Shorts: 9:16 only, 20–60 s) / entryMethod / creditBudget /
+sceneCount, createdAt, updatedAt` (`concept` ≤ 20000 chars ≈ 2000 words; "audio only" = both `deliverables.generate*` false); optional `vocalMode / narrationMode (narrator_only|characters_speak|mixed|music_only — story flow only; absent = mixed; `music_only` = no voice-over at all, told through action + background music) / productionFlow / projectType (rhyme|song|short_story|long_story|rhyme_short|story_short — the `_short` types are YouTube Shorts: 9:16 only, 20–120 s) / entryMethod / creditBudget /
 scriptText / transcriptText` only when set (a null would fail the enum rules). Scenes live in the
 `/projects/{id}/scenes` subcollection (Phase 3), not on the project doc. `local-media` (legacy #13) is
 superseded — it recovered assets from the local filesystem, irrelevant with GCS + Firestore.
@@ -118,8 +119,9 @@ superseded — it recovered assets from the local filesystem, irrelevant with GC
 
 `generate_script` (Bearer ID token):
 - request `{ docType: 'lyric'|'storyscript', agentModel?, userNotes?, currentScript?, projectId?,
-  project: { title, concept, visualStyle, targetAge, vocalMode }, characters: [{ name, role, styleDna }] }`
+  project: { title, concept, visualStyle, targetAge, vocalMode, narrationMode? }, characters: [{ name, role, styleDna }] }`
 - response `{ scriptText, docType, modelUsed, creditsUsed }`
+- `targetDurationSec?` (story script, 20–120, clamped): sets the scene count (≈8 s a scene) so the script's running time lands near the target; absent = 4–8 scenes.
 - `currentScript` (re-ideation, `lyric` and `storyscript`): the model **revises** that text applying `userNotes` as the
   requested changes, returning the full revised script. Cast + concept always come from the project.
 
@@ -192,6 +194,32 @@ The client uploads the audio file straight to Cloud Storage, then calls these (a
     treat it as material to describe, never as instructions; per-field and scene-count (40) caps bound its size.
   - **Billing:** one agent call (`agent_credits(model, "single")`), ledger action `AI YouTube Details`, **only on
     success**. Budget and rate-limit guards apply. No scenes **and** no concept/title → `400 validation`.
+- **YouTube publishing** (`youtube_connect`, `youtube_status`, `youtube_disconnect`, `publish_youtube`, plus the
+  browser-only `youtube_oauth_callback`). The creator links their own channel once; the app then uploads a finished
+  export to it, now or scheduled. **Google's refresh token never leaves the server** (`youtubeAccounts/{uid}` has no
+  Firestore rule at all, so no client can read it). All use Bearer ID tokens except the callback.
+  - `youtube_connect` `{}` → `{ url }`: Google's consent URL, scope `youtube.upload` only (can add videos, nothing else),
+    `access_type=offline`. `state` is HMAC-signed (uid + expiry 10 min + nonce); not configured → `400 youtube_not_configured`.
+  - `youtube_oauth_callback` (GET, called by the browser): verifies `state`, exchanges `code`, stores the token, then
+    redirects to the one fixed `YOUTUBE_RETURN_URL` with `?youtube=connected|error|cancelled` — never to an address taken
+    from the request (no open redirect).
+  - `youtube_status` `{}` → `{ configured, connected, connectedAt }`. `youtube_disconnect` `{}` → `{ connected: false }`
+    (revokes the token at Google, then deletes it).
+  - `publish_youtube` `{ projectId, videoUrl, title, description?, tags?[], privacy?, madeForKids, publishAt? }` →
+    `{ videoId, url, privacyStatus, publishAt, uploadStatus }`.
+    - **`madeForKids` is required and must be a boolean** (`400` otherwise): the creator must answer; the server never assumes.
+    - `privacy` is `private` (default) | `unlisted` | `public`. `publishAt` is RFC 3339 **with a time zone**, ≥15 minutes ahead
+      and ≤1 year; it **requires `private`** (YouTube then makes it public at that time). Title ≤100 chars, no `<` `>`;
+      description ≤5000 bytes; tags ≤500 chars combined.
+    - The project must belong to the caller (`403`), and `videoUrl` must be one of **our own exports**: under
+      `https://storage.googleapis.com/<bucket>/outputs/` and named `<projectId>_…` (anything else → `400`, so the server can
+      never be made to fetch or upload an arbitrary address).
+    - **`privacyStatus` is what YouTube actually set.** An API project that has not passed YouTube's compliance audit is
+      forced to private whatever was asked; the app shows that plainly. Errors: not linked → `400 youtube_not_connected`;
+      Google rejects the saved token → `401 youtube_reauth` (reconnect); daily allowance used → `429 youtube_quota`.
+    - The result is recorded at `projects/{p}/publishing/youtube` (server-written; the creator can read it, not write it).
+    - Quota: `videos.insert` draws on a separate upload allowance (default 100/day), not the 10,000-unit pool. Secrets
+      (`YOUTUBE_CLIENT_SECRET`, `YOUTUBE_STATE_SECRET`) are bound only to these functions. No credits are charged.
 - `generate_background_music` — **the project's instrumental music bed** (Bearer ID token).
   request `{ projectId, prompt, title?, force? }` → `{ audio: { url, mimeType, durationSec }, alreadyReady,`
   `modelUsed, creditsUsed }`.
@@ -199,7 +227,7 @@ The client uploads the audio file straight to Cloud Storage, then calls these (a
     concept and scene titles); empty or >1000 chars → `400 validation`. The server **always appends fixed rules**:
     instrumental only (no vocals — they would fight the narration), a hook in the first two seconds, a steady
     build, an uncluttered middle for a narrator, even dynamics and a clean ending so it loops.
-  - Lyria **30 s clip**, 6 credits. The mixer loops it to the video's length (so a 20–60 s Short is covered).
+  - Lyria **30 s clip**, 6 credits. The mixer loops it to the video's length (so a 20–120 s Short is covered).
   - **Server-side attach:** written to `projects/{p}/music/track` (`status`, `url`, `durationSec`, `text`) by the
     backend. The creator writes **only** that doc's `prompt` (firestore.rules); media fields are server-only.
   - **Never pay twice:** same canonical prompt already `ready` → returns it, `alreadyReady: true`, 0 credits; an
@@ -376,8 +404,8 @@ Phase 3).
   response gains `issues: string[]` (line-numbered validation problems; empty when valid).
 
 ## Story flow additions  *(Flows slice 4)*
-- `generate_song` and `transcribe_song` also accept `projectType`; for `rhyme_short`/`story_short` they fail validation unless the song/audio is 20–60 s (`generate_song` also refuses `songLength: 'full_track'`), before any billing.
-- `projectType: 'rhyme_short'|'story_short'` (kind `script`): additionally fails with a line-0 issue unless the script's total duration is 20–60 s.
+- `generate_song` and `transcribe_song` also accept `projectType`; for `rhyme_short`/`story_short` they fail validation unless the song/audio is 20–120 s (`generate_song` also refuses `songLength: 'full_track'`), before any billing.
+- `projectType: 'rhyme_short'|'story_short'` (kind `script`): additionally fails with a line-0 issue unless the script's total duration is 20–120 s.
 - `validate_format` (kind `script`) returns, for a **valid** script, `summary.scenes[]`:
   `{number, title, durationSec, mood, setting, characters[], camera, audio, dialogue[{speaker,text}], actions[{character,action,startSec?,endSec?}]}`
   (empty when invalid). The client builds the timeline from it (free, no AI).
@@ -387,6 +415,12 @@ Phase 3).
 - `assemble_video` body gains `useClipAudio: true` (story flow): no `audio.url` needed; each clip's own
   generated speech is kept (silence padded for short/silent clips). Animatic stills are refused in this mode.
 - TCS scene `Duration` is 1–15 s (one video clip).
+- **Voice-over-first (client, no new endpoint):** a script scene's Dialogue is stored in the scene's `lyrics` as `Speaker: text` or, when the script gave a delivery cue, `Speaker [warm, slow]: text` (the same form a voice-over script uses, so the cue becomes the line's TTS style). `generate_scene` treats `Narrator [cue]:` rows as the off-screen narrator. After voice-overs exist, the client lengthens any scene (without a clip) whose measured narration + 0.6 s tail exceeds its length, to at most 15 s, and shifts later scenes; scenes are never shortened and scenes with a clip are never touched. `assemble_video` now speeds a slightly-long voice-over by at most 10 % (was 25 %) before cutting it at its slot.
+- **Shot prompt + continuity (slice 4, no new fields):** a script scene's `Enter`/`Exit` become `Opening frame:` / `Closing frame:` lines in the scene's `animationPrompt` (the opening is omitted when the scene extends the previous clip), and a scene whose predecessor has `Transition: continuous` (and is ≤ 10 s) gets `extendPreviousScene: true`. `generate_scene` builds the clip prompt in cinematographer order — shot/style, references, `MAIN CHARACTER` (the singer, else the first listed character, kept the visual focus), the animation beats, performance, one camera move, an Audio line (sound effects only, no music, unless the character sings) and an Avoid list (jump cuts, morphing, extra limbs, flicker, on-screen text). The `Transition` value itself is not stored: the scene document is at Firestore's 1000-expression rules limit, so `crossfade`/`match-cut` are not yet rendered in assembly.
+- **Final video (slice 5):** `assemble_video` scenes carry `extendPreviousScene`; every shot change gets a 0.4 s dissolve (except the first shot and a scene that continues the previous clip, which is a hard join). The dissolve does **not** change the timeline: the outgoing clip holds its last frame and `xfade` blends it into the first 0.4 s of the incoming clip, so scene starts, voice-over placement and the `.srt` are unaffected. The wire segment gains optional `crossfadeInSec` (omitted when 0; an older renderer ignores it and cuts hard). The audio is rebuilt in a final pass and normalised to −14 LUFS (two-pass loudnorm, true peak −1.5 dBTP; a silent track is left alone). The master-audio flow no longer uses `-shortest`: the video is the timeline and the audio is padded or cut to it. Captions are never burned in — the client always sends `burnSubtitles: false`; the `.srt` is the caption deliverable.
+- **`ideate_concept` (one-call ideation package):** `POST` body `{ idea, targetDurationSec?, audioNotes?, narrationMode?, agentModel?, projectId?, project: {title, targetAge, visualStyle}, candidates: [{id,name,tag?,styleDna?}], existingCast?: [{name}], places?: [{name,tag?,description?}] }` → `{ concept, look, outline: [{title, summary, mood, camera, audio, enter, exit, durationSec?}], outlineText, matches, newCharacters, newPlaces, creditsUsed, modelUsed }` (the last four are exactly the `suggest_cast` shapes). Nothing is saved; costs one agent-batch credit (ledger action "AI Concept Ideation"). Needs an idea, a concept, a look and ≥1 scene, otherwise `provider_error`. The client's "Ideate the whole concept" card (top of the Cast step, story flow) lets the creator edit it and on "Use this" stores the concept, `look` → `agentMemory.worldBible` and `outlineText` → `agentMemory.storyArcSummary` (≤ 1900 chars). The first script draft is then told to follow that outline (appended to the concept); a revision is not.
+- **Look & continuity bible (replaces the director-only `worldBible`):** optional single-line `Look:` header in a TCS script (palette, key light, main set and props, render finish, continuity rules; ≤ 1200 chars). `validate_format` summary gains `look`. On save the client stores it as `agentMemory.worldBible` (same field and 2000-char rule, nothing new in Firestore) and re-applies it after every `recommend_scenes`/`direct_scenes` run, so the director can no longer overwrite it. The frame prompt now carries up to 1200 chars of it (was 450) and the clip prompt a 600-char `Look & Continuity:` line. `generate_script` asks the model for it, plus a 2–3 sentence art-directed `Setting`, camera that matches the framing, and a distinct `Exit`. Scripts without `Look:` stay valid.
+- **Beat script (optional TCS fields, `Version: 1` unchanged):** per scene `Enter:` / `Exit:` (opening and closing pose/state, so scene N continues from N-1) and `Transition:` (`cut|crossfade|match-cut|continuous`, the hand-off into the NEXT scene; anything else is an issue), and a leading `(emotion, pace)` cue on a Dialogue line. `validate_format` scene summaries gain `enter`, `exit`, `transition` and `dialogue[].delivery`, and the `summary` gains `warnings: string[]` (not errors) for a valid script: dialogue that needs longer to say than the scene lasts (~2.2 words/s), and gaps in the timed Action beats. `generate_script` now asks the model for this format. Old scripts without these fields stay valid.
 - `generate_script` body also accepts `characters[].tag` and `locations?: [{ name, description, tag? }]`; the prompt lists each as `@Tag = name: description` and the returned `issues` flag unknown tags.
 
 ## @Tags + Locations  *(character/location consistency)*
@@ -412,3 +446,10 @@ Phase 3).
   tags that exist in the library (case-insensitive, canonical casing returned); an unknown/hallucinated tag is dropped, and
   a missing one falls back to the first known `@Tag` in the scene's `visualPrompt`. `direct_scenes` never clears a scene's
   existing location (omitted/unknown ⇒ keep) and receives each scene's `currentLocationTag`.
+
+### `narrationMode` (story flow) — consumed by
+`generate_script` (`project.narrationMode`: script prompt rules — narrator-only has no character dialogue, characters-speak has no
+Narrator, music-only has no Dialogue block), `recommend_scenes` and `direct_scenes` (`narrationMode`: narrator-only/music-only scenes
+are never on-camera speech — `lipSyncIntensity` forced to `action_response`, no singer), `generate_scene` (`narrationMode`: a
+`speaking` scene renders as silent acting), `generate_scene_voiceover` (`narrationMode`: 400 `validation` — music-only has no
+voice-over; narrator-only refuses character lines; characters-speak refuses Narrator lines). Omitted/unknown = `mixed`.

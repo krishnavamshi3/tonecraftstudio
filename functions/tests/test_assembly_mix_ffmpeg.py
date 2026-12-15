@@ -112,8 +112,11 @@ def test_voiceover_sits_in_its_scene_and_ducks_the_clip_sound(tmp_path: Path):
     # Scene 1 (0-2 s) has no voice-over: its clip sound is untouched.
     assert abs(_level_db(mixed, BASE_HZ, 0.1, 1.5) - _level_db(plain, BASE_HZ, 0.1, 1.5)) < 1.5
     # The voice is only heard in scene 2 (2-3.2 s).
-    assert _level_db(mixed, VOICE_HZ, 0.1, 1.5) < -60
-    assert _level_db(mixed, VOICE_HZ, 2.3, 0.8) > -30
+    # (Levels are relative: the finished mix is loudness-normalised, so absolute
+    # dB values depend on the gain it was given.)
+    voice_in_scene_2 = _level_db(mixed, VOICE_HZ, 2.3, 0.8)
+    assert _level_db(mixed, VOICE_HZ, 0.1, 1.5) < voice_in_scene_2 - 40
+    assert voice_in_scene_2 > -30
     # While it speaks, the clip's own sound drops clearly (sidechain ducking).
     assert _level_db(mixed, BASE_HZ, 2.4, 0.7) < _level_db(plain, BASE_HZ, 2.4, 0.7) - 4
 
@@ -133,6 +136,6 @@ def test_music_bed_loops_to_the_video_length_and_fades_out(tmp_path: Path):
     assert abs(float(_probe(out, "format=duration")) - 4.0) < 0.3
 
 
-def test_without_extras_the_video_is_returned_as_assembled(tmp_path: Path):
+def test_without_extras_the_video_still_has_its_own_sound(tmp_path: Path):
     out = _render(tmp_path, "plain.mp4", _spec(tmp_path, voice=False, music=False))
     assert abs(_level_db(out, BASE_HZ, 0.1, 3.5)) < 40  # base tone present

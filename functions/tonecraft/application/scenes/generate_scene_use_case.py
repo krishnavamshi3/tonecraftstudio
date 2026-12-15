@@ -35,6 +35,7 @@ from ...domain.failures import (
 )
 from ...domain.locations import LocationRef
 from ...domain.motion import ANIMATION_RULES, camera_or_default
+from ...domain.narration import NarrationMode, parse_narration_mode
 from ...domain.ports import (
     LedgerPort,
     MediaFetchPort,
@@ -85,6 +86,7 @@ class GenerateSceneRequest:
     animation_prompt: str = ""
     ideation_notes: str = ""
     lip_sync_intensity: str = "action_response"
+    narration_mode: str = "mixed"
     character_ids: tuple[str, ...] = ()
     singing_character_id: str | None = None
     extend_previous_scene: bool = False
@@ -158,6 +160,21 @@ def performance_instruction(
         f"{c.name}: {c.lip_sync_style}" for c in chars if c.lip_sync_style
     )
     lip = request.lip_sync_intensity
+    mode = parse_narration_mode(request.narration_mode)
+    if lip == "speaking" and not mode.characters_speak_on_camera:
+        if mode is NarrationMode.MUSIC_ONLY:
+            return (
+                f"SILENT SCENE — NO ONE SPEAKS and there is no dialogue. {names} tell "
+                "the story purely through expressive physical acting, gestures, "
+                "facial expressions and reactions; do NOT move any character's mouth "
+                f"as if talking. {notes}"
+            ).strip()
+        return (
+            "NARRATED SCENE — NO CHARACTER SPEAKS ON CAMERA. A narrator's voice-over "
+            f"is added later, so do NOT move any character's mouth as if talking. "
+            f"{names} act out the moment with expressive gestures, faces and "
+            f"reactions. {notes}"
+        ).strip()
     if lip == "speaking":
         return _speaking_instruction(request, names, notes, duration)
     if lip == "reaction_only":
@@ -187,22 +204,23 @@ def performance_instruction(
     ).strip()
 
 
+_NARRATOR_ROW = re.compile(r"^narrator\s*(\[[^\]]*\])?\s*:", re.IGNORECASE)
+
+
+def is_narrator_row(row: str) -> bool:
+    """A story row is the narrator's: ``Narrator: …`` or ``Narrator [warm, slow]: …``."""
+    return _NARRATOR_ROW.match(row.strip()) is not None
+
+
 def _speaking_instruction(
     request: GenerateSceneRequest, names: str, notes: str, duration: int
 ) -> str:
     """Story scenes: `lyrics` holds `Speaker: line` dialogue. Character lines are
     spoken on camera with lip sync and generated speech audio; Narrator lines
     are off-screen voice-over (no mouth movement)."""
-    on_cam = [
-        ln.strip()
-        for ln in request.lyrics.splitlines()
-        if ln.strip() and not ln.strip().lower().startswith("narrator:")
-    ]
-    voiceover = [
-        ln.strip()
-        for ln in request.lyrics.splitlines()
-        if ln.strip().lower().startswith("narrator:")
-    ]
+    rows = [ln.strip() for ln in request.lyrics.splitlines() if ln.strip()]
+    on_cam = [ln for ln in rows if not is_narrator_row(ln)]
+    voiceover = [ln for ln in rows if is_narrator_row(ln)]
     parts = [
         f"Dialogue scene over {duration} seconds with {names}. Generate the spoken "
         "audio with the video: each character's voice must match their mouth "
@@ -229,6 +247,37 @@ def _framing(aspect_ratio: str) -> str:
     return "Widescreen 16:9 YouTube cinema framing with balanced storybook staging."
 
 
+_SINGING = ("full_singing", "gentle_hum")
+
+
+def main_character(request: GenerateSceneRequest) -> SceneCharacter | None:
+    """The shot's focus: the singer, else the first character listed for the scene."""
+    singer = _singer(request)
+    if singer is not None:
+        return singer
+    chars = scene_characters(request)
+    return chars[0] if chars else None
+
+
+def subject_block(request: GenerateSceneRequest) -> str:
+    """Who the shot is about: one highlighted lead, the rest in support."""
+    chars = scene_characters(request)
+    lead = main_character(request)
+    if lead is None:
+        return ""
+    text = (
+        f"MAIN CHARACTER: {lead.name}. Keep {lead.name} the visual focus of the whole shot: "
+        "largest and clearest in frame, well lit, and the one the camera follows."
+    )
+    support = [c.name for c in chars if c.id != lead.id]
+    if support:
+        text += (
+            f" Supporting characters ({', '.join(support)}) stay secondary and never "
+            f"block or upstage {lead.name}."
+        )
+    return text
+
+
 def build_scene_prompt(
     request: GenerateSceneRequest,
     *,
@@ -237,10 +286,11 @@ def build_scene_prompt(
     perf: str,
     duration: int,
 ) -> str:
-    """Text for the clip: art style, the reference-image roles, the animation
-    prompt (scene action when there is none), director notes, performance, camera.
-    Deliberately lean — the frames carry the look, so no world bible, location or
-    prominence blocks."""
+    """The shot description sent to the video model, in the order a cinematographer
+    would brief it: shot + style, references, subject, the action beat by beat
+    (which opens and closes on a stated frame), camera, performance and audio, then constraints.
+    Lean on purpose — the approved frames carry the look; only a short Look line
+    from the project bible is added, no location blocks."""
     style = request.visual_style or _DEFAULT_STYLE
     if mode == "extension":
         head = (
@@ -250,12 +300,17 @@ def build_scene_prompt(
         )
     else:
         head = (
-            f"Children's nursery rhyme animation clip ({duration} seconds). "
-            f"Art Style: {style}."
+            f"Children's nursery rhyme animation clip ({duration} seconds), one "
+            f"continuous take. Art Style: {style}."
         )
     lines = [head]
+    if request.world_bible and request.world_bible.strip():
+        lines.append(f"Look & Continuity: {request.world_bible.strip()[:600]}")
     if ref_notes:
         lines.append("Reference Images:\n" + "\n".join(ref_notes))
+    subject = subject_block(request)
+    if subject:
+        lines.append(subject)
     anim = request.animation_prompt.strip()
     if anim:
         lines.append("Animation (what moves, beat by beat):\n" + anim + "\n" + ANIMATION_RULES)
@@ -266,11 +321,19 @@ def build_scene_prompt(
     lines.append(f"Character Performance & Vocals: {perf}")
     lines.append(
         f"Camera Direction: {camera_or_default(request.camera_motion)}. "
-        f"{_framing(request.aspect_ratio)}"
+        f"{_framing(request.aspect_ratio)} One deliberate camera move for the whole "
+        "shot, smooth and steady, no whip pans or shake."
     )
+    if request.lip_sync_intensity not in _SINGING:
+        lines.append(
+            "Audio: natural sound effects and ambience only (footsteps, rustle, "
+            "room tone). No background music and no singing in this clip's own "
+            "audio; the music is added later."
+        )
     lines.append(
         "Consistent lighting, smooth 24fps animation, child-friendly joyful "
-        "expression, no on-screen text or watermarks."
+        "expression. Avoid: jump cuts, scene changes, morphing or melting shapes, "
+        "extra limbs, flicker, on-screen text, captions, logos or watermarks."
     )
     return "\n\n".join(lines)
 

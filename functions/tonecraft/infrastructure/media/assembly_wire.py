@@ -50,6 +50,7 @@ def spec_to_payload(spec: AssemblySpec) -> dict[str, object]:
                 "isStill": seg.is_still,
                 "durationSec": seg.duration_sec,
                 "audioStartSec": seg.audio_start_sec,
+                **({"crossfadeInSec": seg.crossfade_in_sec} if seg.crossfade_in_sec > 0 else {}),
                 "media": _media_to_wire(seg.media),
             }
             for seg in spec.segments
@@ -154,6 +155,7 @@ def _segment_from_wire(wire: Mapping[str, object]) -> AssemblySegment:
         is_still=bool(wire.get("isStill")),
         duration_sec=_req_int(wire, "durationSec"),
         audio_start_sec=_req_int(wire, "audioStartSec"),
+        crossfade_in_sec=_opt_number(wire, "crossfadeInSec"),
     )
 
 
@@ -162,6 +164,13 @@ def _req_int(wire: Mapping[str, object], key: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError(f"{key} must be an integer.")
     return value
+
+
+def _opt_number(wire: Mapping[str, object], key: str) -> float:
+    value = wire.get(key)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return 0.0
+    return max(0.0, float(value))
 
 
 def _req_number(wire: Mapping[str, object], key: str) -> float:

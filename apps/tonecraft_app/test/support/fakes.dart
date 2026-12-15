@@ -132,6 +132,7 @@ class FakeScriptGenerationRepository implements ScriptGenerationRepository {
     required String visualStyle,
     required String targetAge,
     String vocalMode = 'mixed',
+    String narrationMode = 'mixed',
     String? agentModel,
     String? userNotes,
     String? currentScript,
@@ -417,6 +418,7 @@ class FakeSceneRecommendationRepository
     String visualStyle = '3D Stop-Motion Felt Storybook',
     String targetAge = 'Toddlers 2–5 yrs',
     String vocalMode = 'mixed',
+    String narrationMode = 'mixed',
     String title = 'ToneCraft Video',
     List<String> castCharacterIds = const [],
     String? agentModel,
@@ -554,6 +556,7 @@ class FakeVideoGenerationRepository implements VideoGenerationRepository {
   Scene? lastPreviousScene;
   String lastWorldBible = '';
   String? lastResolution;
+  String? lastNarrationMode;
   String? lastVideoModel;
   int lastCharacterCount = 0;
 
@@ -570,8 +573,10 @@ class FakeVideoGenerationRepository implements VideoGenerationRepository {
     Map<String, CastRole> castRoles = const {},
     String? videoModel,
     String? resolution,
+    String narrationMode = 'mixed',
     bool force = false,
   }) async {
+    lastNarrationMode = narrationMode;
     lastForce = force;
     aspectRatios.add(aspectRatio);
     lastPreviousScene = previousScene;
@@ -911,6 +916,7 @@ class FakeSceneVoiceoverGeneration
     int sceneDurationSec = 0,
     String? mood,
     String? title,
+    String narrationMode = 'mixed',
     bool force = false,
   }) async {
     requests.add({
@@ -1066,6 +1072,91 @@ class FakeYoutubeMetadataWriter implements YoutubeMetadataWriterRepository {
               thumbnailText: 'Moon cannot sleep',
             ),
             creditsUsed: 1,
+          ),
+        );
+  }
+}
+
+class FakeYoutubePublish implements YoutubePublishRepository {
+  FakeYoutubePublish({
+    this.link = const YoutubeLinkStatus(configured: true, connected: true),
+  });
+
+  YoutubeLinkStatus link;
+  Result<PublishedVideo>? result;
+  Result<String> connectResult = const Result.ok(
+    'https://accounts.example/consent',
+  );
+  final List<YoutubePublishRequest> published = [];
+  int connects = 0;
+  int disconnects = 0;
+
+  @override
+  Future<Result<YoutubeLinkStatus>> status() async => Result.ok(link);
+
+  @override
+  Future<Result<String>> connect() async {
+    connects++;
+    return connectResult;
+  }
+
+  @override
+  Future<Result<void>> disconnect() async {
+    disconnects++;
+    link = const YoutubeLinkStatus(configured: true, connected: false);
+    return const Result.ok(null);
+  }
+
+  @override
+  Future<Result<PublishedVideo>> publish(YoutubePublishRequest request) async {
+    published.add(request);
+    return result ??
+        Result.ok(
+          PublishedVideo(
+            videoId: 'vid1',
+            url: 'https://youtu.be/vid1',
+            privacyStatus: request.privacy.wire,
+            publishAt: request.publishAt?.toUtc().toIso8601String(),
+          ),
+        );
+  }
+}
+
+class FakeIdeationRepository implements IdeationRepository {
+  FakeIdeationRepository({this.result});
+
+  Result<ConceptIdeation>? result;
+  String? lastIdea;
+  int? lastDuration;
+  String? lastAudio;
+  int calls = 0;
+
+  @override
+  Future<Result<ConceptIdeation>> ideate({
+    required String idea,
+    required String title,
+    required String visualStyle,
+    required String targetAge,
+    required List<CastCandidate> candidates,
+    int? targetDurationSec,
+    String audioNotes = '',
+    String? narrationMode,
+    String? projectId,
+    List<String> existingCast = const [],
+    List<Location> places = const [],
+  }) async {
+    calls++;
+    lastIdea = idea;
+    lastDuration = targetDurationSec;
+    lastAudio = audioNotes;
+    return result ??
+        const Result.ok(
+          ConceptIdeation(
+            concept: 'A quiet midnight feed.',
+            look: 'Pastel room, amber lamp, blue moonlight.',
+            outline: [OutlineScene(title: 'Midnight', summary: 'Feeding.')],
+            outlineText: '1. Midnight: Feeding.',
+            cast: CastSuggestion(matches: [], newCharacters: []),
           ),
         );
   }

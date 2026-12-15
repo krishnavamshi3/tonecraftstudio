@@ -63,6 +63,7 @@ abstract interface class SceneRecommendationRepository {
     String visualStyle = '3D Stop-Motion Felt Storybook',
     String targetAge = 'Toddlers 2–5 yrs',
     String vocalMode = 'mixed',
+    String narrationMode = 'mixed',
     String title = 'ToneCraft Video',
     List<String> castCharacterIds = const [],
     String? agentModel,

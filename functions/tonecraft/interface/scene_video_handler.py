@@ -58,6 +58,7 @@ def handle_generate_scene(
         animation_prompt=str(scene.get("animationPrompt") or ""),
         ideation_notes=str(scene.get("ideationNotes") or ""),
         lip_sync_intensity=str(scene.get("lipSyncIntensity") or "action_response"),
+        narration_mode=str(body.get("narrationMode") or "mixed"),
         character_ids=character_ids,
         singing_character_id=_opt_str(scene.get("singingCharacterId")),
         extend_previous_scene=scene.get("extendPreviousScene") is True,

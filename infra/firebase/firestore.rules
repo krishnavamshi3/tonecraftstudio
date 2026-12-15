@@ -246,7 +246,7 @@ service cloud.firestore {
           'approvedAt', 'outputs', 'sceneCount', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerId', 'title', 'concept', 'visualStyle', 'targetAge', 'vocalMode',
+          'id', 'ownerId', 'title', 'concept', 'visualStyle', 'targetAge', 'vocalMode', 'narrationMode',
           'productionFlow', 'projectType', 'entryMethod',
           'castCharacterIds', 'castRoles', 'voiceCast', 'creditBudget', 'agentMemory', 'scriptText', 'transcriptText',
           'audio', 'deliverables',
@@ -260,6 +260,7 @@ service cloud.firestore {
         && data.visualStyle is string && data.visualStyle.size() >= 1 && data.visualStyle.size() <= 160
         && data.targetAge is string && data.targetAge.size() <= 80
         && (!('vocalMode' in data) || data.vocalMode in ['offscreen_singer', 'onscreen_characters', 'mixed'])
+        && (!('narrationMode' in data) || data.narrationMode in ['narrator_only', 'characters_speak', 'mixed', 'music_only'])
         && (!('productionFlow' in data) || data.productionFlow in ['song_lyrics', 'story_voiceover'])
         && (!('projectType' in data) || data.projectType in ['rhyme', 'song', 'short_story', 'long_story', 'rhyme_short', 'story_short'])
         && (!('entryMethod' in data) || data.entryMethod in ['from_script', 'from_song'])
@@ -498,7 +499,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'concept', 'visualStyle', 'targetAge', 'vocalMode',
+          'title', 'concept', 'visualStyle', 'targetAge', 'vocalMode', 'narrationMode',
           'productionFlow', 'projectType', 'entryMethod',
           'castCharacterIds', 'castRoles', 'voiceCast', 'creditBudget', 'agentMemory', 'scriptText', 'transcriptText',
           'audio', 'deliverables',
@@ -632,6 +633,24 @@ service cloud.firestore {
           && trackId == 'track'
           && resource != null
           && isOwner(existing().ownerId)
+          && ownsExistingProject(projectId);
+      }
+
+      // --- Subcollection: /projects/{projectId}/publishing/youtube ---
+      // What was published to YouTube. READ-ONLY for the creator: only the server
+      // (Admin SDK) writes it, so a client can never forge a published video.
+      // (The linked channel's token lives in /youtubeAccounts, which has no rule
+      // at all — default deny — so it is unreadable from any client.)
+      match /publishing/{docId} {
+        allow get: if isApprovedUser()
+          && isValidId(projectId)
+          && docId == 'youtube'
+          && (resource == null || isOwner(existing().ownerId))
+          && ownsExistingProject(projectId);
+
+        allow list: if isApprovedUser()
+          && isValidId(projectId)
+          && existing().ownerId == request.auth.uid
           && ownsExistingProject(projectId);
       }
     }

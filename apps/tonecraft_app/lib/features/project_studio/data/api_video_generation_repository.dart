@@ -28,6 +28,7 @@ class ApiVideoGenerationRepository implements VideoGenerationRepository {
     Map<String, CastRole> castRoles = const {},
     String? videoModel,
     String? resolution,
+    String narrationMode = 'mixed',
     bool force = false,
   }) async {
     final res = await _api.postJson(
@@ -46,6 +47,7 @@ class ApiVideoGenerationRepository implements VideoGenerationRepository {
         ],
         if (videoModel != null) 'videoModel': videoModel,
         if (resolution != null) 'resolution': resolution,
+        'narrationMode': narrationMode,
         if (force) 'force': true,
       },
       receiveTimeout: const Duration(minutes: 9),

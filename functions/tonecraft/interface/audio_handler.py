@@ -117,6 +117,7 @@ def handle_generate_scene_voiceover(
         mood=_opt_str(body.get("mood")),
         project_title=_opt_str(body.get("title")),
         force=body.get("force") is True,
+        narration_mode=str(body.get("narrationMode") or "mixed"),
     )
     result = container.generate_scene_voiceover_use_case().execute(request, user)
     if isinstance(result, Err):

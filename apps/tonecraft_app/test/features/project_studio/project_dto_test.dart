@@ -5,6 +5,7 @@ import 'package:tonecraft_domain/tonecraft_domain.dart';
 
 Project _project({
   VocalMode? vocalMode,
+  NarrationMode? narrationMode,
   EntryMethod? entryMethod,
   AudioAsset? audio,
 }) {
@@ -17,6 +18,7 @@ Project _project({
     visualStyle: '3D Stop-Motion Felt Storybook',
     targetAge: 'Toddlers 2–5 yrs',
     vocalMode: vocalMode,
+    narrationMode: narrationMode,
     entryMethod: entryMethod,
     castCharacterIds: const [],
     audio: audio,
@@ -63,6 +65,7 @@ void main() {
     test('omits optional enum keys when null (rules reject a null enum)', () {
       final map = ProjectDto.toCreateMap(_project(), 'uid-1');
       expect(map.containsKey('vocalMode'), isFalse);
+      expect(map.containsKey('narrationMode'), isFalse);
       expect(map.containsKey('entryMethod'), isFalse);
     });
 
@@ -127,6 +130,20 @@ void main() {
       expect(map.containsKey('id'), isFalse);
       expect(map.containsKey('ownerId'), isFalse);
       expect(map.containsKey('createdAt'), isFalse);
+    });
+  });
+
+  group('ProjectDto narrationMode', () {
+    test('is written only when set and round-trips', () {
+      final map = ProjectDto.toCreateMap(
+        _project(narrationMode: NarrationMode.musicOnly),
+        'uid-1',
+      );
+      expect(map['narrationMode'], 'music_only');
+      map['createdAt'] = Timestamp.fromDate(DateTime(2026, 1, 1));
+      map['updatedAt'] = Timestamp.fromDate(DateTime(2026, 1, 1));
+      final decoded = ProjectDto.fromFirestore('proj_abc123', map);
+      expect(decoded.narrationMode, NarrationMode.musicOnly);
     });
   });
 

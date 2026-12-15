@@ -17,6 +17,7 @@ from ...domain.entities.script import ScriptDocType, ScriptResult
 from ...domain.failures import ProviderFailure
 from ...domain.formats.script_format import parse_script
 from ...domain.formats.script_tagging import tag_cast_mentions
+from ...domain.narration import parse_narration_mode, script_rules
 from ...domain.ports import LedgerPort, TextGenerationPort
 from ...domain.result import Err, Ok, Result
 from ...domain.tags import make_tag
@@ -66,6 +67,10 @@ class GenerateScriptRequest:
     visual_style: str
     target_age: str
     vocal_mode: str = "mixed"
+    narration_mode: str = "mixed"
+    # Wanted running time (seconds). Sets how many scenes the script has; when
+    # unset the model writes 4-8 scenes.
+    target_duration_sec: int | None = None
     agent_model: str | None = None
     user_notes: str | None = None
     # When set (story re-ideation), the model revises this script instead of
@@ -92,6 +97,35 @@ def build_locations_text(locations: list[LocationInfo]) -> str:
         "- Tagging: refer to cast as @Tag and places as @Tag in Characters, Location, "
         "Dialogue and Action. Never invent a tag that is not listed above.\n"
     )
+
+
+MIN_TARGET_SEC = 20
+MAX_TARGET_SEC = 120
+_AVG_SCENE_SEC = 8
+
+
+def scene_count_rule(target_sec: int | None) -> str:
+    """Prompt line fixing the scene count (and so the running time)."""
+    if not target_sec:
+        return "- Write 4 to 8 sequential scenes numbered Scene 1, Scene 2, ... with no gaps."
+    target = max(MIN_TARGET_SEC, min(MAX_TARGET_SEC, target_sec))
+    count = max(3, round(target / _AVG_SCENE_SEC))
+    return (
+        f"- TARGET LENGTH: about {target} seconds in total. Write exactly {count} sequential "
+        f"scenes numbered Scene 1, Scene 2, ... with no gaps, whose Durations add up to "
+        f"{target} seconds (give or take 3)."
+    )
+
+
+BEAT_RULES = """- BEAT SCRIPT (this becomes animation, so write it like a shot list):
+  - Action lines are timed beats. Per scene the [start-end] ranges must run back to back from 0 to the scene Duration with no gaps; each beat is ONE concrete physical movement (who moves, which body part, where to, how), 2-4 seconds long. Never write vague beats like "has fun" or "feels happy".
+  - Every scene has Enter, Exit and Transition. Enter = where each character is, how they stand and what their face shows in the first frame. Exit = the same for the last frame. Scene N's Enter MUST continue from scene N-1's Exit (same positions, props and clothing) so the motion carries across the cut. Scene 1's Enter sets the starting pose.
+  - Transition says how this scene hands over to the NEXT one and is exactly one of: continuous (the same motion carries straight on, same place), match-cut (a shape or movement in the last frame is repeated in the next first frame), crossfade (time or place passes gently), cut (a clear change of place). Prefer continuous or match-cut. The last scene's Transition is cut.
+  - Setting is a mini art-direction brief, 2-3 sentences: the place and time of day; the key light sources and their colours (e.g. "dim warm amber lamp, soft blue moonlight through the window"); a colour palette (e.g. "pastel pink and mint"); and 3-4 specific props or set details that are visible. Never write just "a cozy bedroom at night".
+  - Framing and camera must agree: if Setting or an Action fixes a framing (overhead / bird's-eye, wide, close-up), the Camera line uses that same framing and never contradicts it (a fixed overhead shot is "locked-off overhead", not "push-in"). Say whether the camera holds or moves.
+  - Exit is a distinct closing state, not a copy of the last Action beat: show what changed during the scene (e.g. the child's eyes now closed), and set up the Transition into the next scene.
+  - Camera is one deliberate move per scene (e.g. "slow push-in on @Mimi, eye level" or "low-angle tilt up as @Mimi jumps"), and should differ from the neighbouring scenes.
+  - Every Dialogue line starts with a delivery cue in brackets telling the voice how to say it: (emotion, pace), e.g. (warm, slow) or (excited, quick). Keep spoken text short enough to say within the scene: about 2 words per second."""
 
 
 def clean_script_text(raw: str) -> str:
@@ -141,6 +175,7 @@ Version: 1
 Title: {request.title or "Cozy Story"}
 Language: en
 Style: Warm cozy storybook narration, expressive friendly pacing
+Look: One line (under 900 characters) that is the visual bible for the WHOLE film: colour palette, key light sources and time-of-day light, the main set and its recurring props, render finish (e.g. premium 3D animated family-film, soft cinematic lighting, delicate fabric textures) and 1-2 continuity rules (outfits, positions that never change).
 Cast: {cast_names}
 
 [Scene 1: Short Scene Title]
@@ -149,24 +184,30 @@ Mood: calm, wondering
 Setting: Where and when the scene takes place
 Location: @LocationTag (optional; only when Locations are listed above)
 Characters: @Name1, @Name2
-Camera: slow push-in, eye level
+Camera: slow push-in on @Name1, eye level
 Audio: soft ukulele, crickets
+Enter: @Name1 stands at the gate, smiling, hands behind back; @Name2 asleep in the grass
+Exit: @Name1 kneels beside @Name2, hand on its back; @Name2 stirring
+Transition: continuous
 Dialogue:
-Narrator: One or two short narration sentences.
-@Name1: "A short line of spoken dialogue."
+Narrator: (warm, slow) One or two short narration sentences.
+@Name1: (whispering, curious) "A short line of spoken dialogue."
 Action:
-@Name1: concrete visual action [0-4]
-@Name2: concrete visual action [4-10]
+@Name1: walks three steps along the path toward @Name2, looking down [0-4]
+@Name2: lifts its head and blinks [4-7]
+@Name1: kneels and rests a hand on @Name2's back [7-10]
 
 {revision}
 Rules:
-- Start with "Type: storyscript" then "Version: 1" on the first lines.
-- Write 4 to 8 sequential scenes numbered Scene 1, Scene 2, ... with no gaps.
-- Every scene MUST have Duration (whole seconds, 4 to 12), Mood, Characters, Camera and at least one Dialogue or Action line.
+- Start with "Type: storyscript" then "Version: 1" on the first lines. The Look line is required and every scene's Setting must stay consistent with it.
+{scene_count_rule(request.target_duration_sec)}
+- Every scene MUST have Duration (whole seconds, 4 to 12), Mood, Characters, Camera, Enter, Exit, Transition and at least one Dialogue or Action line.
 - TAGGING (required): refer to every cast member ONLY by their exact @Tag from "Cast Characters" above - in the Cast header, every Characters line, the speaker of every Dialogue line, the subject of every Action line, and whenever you mention them inside Setting or Action text. Never use a bare name for a cast member. Do NOT put "@" inside the spoken words of a Dialogue line (spoken words are plain text). "Narrator" is not a tag.
 - Only use characters from the Cast. Every Dialogue speaker must be in that scene's Characters line, or be "Narrator".
 - Action lines name a character from that scene's Characters; the optional [start-end] range is in seconds from scene start and must fit inside Duration.
-- Keep dialogue concise and natural for voice-over and lip sync."""
+- Keep dialogue concise and natural for voice-over and lip sync.
+{BEAT_RULES}
+{script_rules(parse_narration_mode(request.narration_mode))}"""
 
     return f"""You are a children's nursery rhyme lyricist for ToneCraft.
 Write catchy, rhythmic, duration-free Song Lyrics in the EXACT format shown below. Do NOT include any timestamps or second durations.

@@ -17,6 +17,7 @@ import firebase_admin
 from firebase_functions import https_fn, options
 
 from tonecraft.container import build_container
+from tonecraft.infrastructure.config.env_config import youtube_publishing_enabled
 from tonecraft.infrastructure.observability import log_request
 from tonecraft.interface.admin_handler import handle_admin_allowlist
 from tonecraft.interface.assembly_handler import handle_assemble_video
@@ -35,11 +36,19 @@ from tonecraft.interface.characters_handler import handle_characters_generate
 from tonecraft.interface.direct_scenes_handler import handle_direct_scenes
 from tonecraft.interface.formats_handler import handle_validate_format
 from tonecraft.interface.frames_handler import handle_generate_frame
+from tonecraft.interface.ideation_handler import handle_ideate_concept
 from tonecraft.interface.scene_video_handler import handle_generate_scene
 from tonecraft.interface.scenes_handler import handle_recommend_scenes
 from tonecraft.interface.scripts_handler import handle_generate_script
 from tonecraft.interface.status_handler import handle_status
 from tonecraft.interface.transcription_handler import handle_transcribe_song
+from tonecraft.interface.youtube_handler import (
+    handle_publish_youtube,
+    handle_youtube_callback,
+    handle_youtube_connect,
+    handle_youtube_disconnect,
+    handle_youtube_status,
+)
 
 # Bound to every function so build_container() can read it from os.environ in prod
 # (Secret Manager). In the emulator it comes from functions/.secret.local or .env.
@@ -177,6 +186,22 @@ def suggest_cast(req: https_fn.Request) -> https_fn.Response:
         "suggest_cast",
         req,
         lambda body: handle_suggest_cast(build_container(), bearer_token(req.headers), body),
+    )
+
+
+@https_fn.on_request(timeout_sec=120)
+def ideate_concept(req: https_fn.Request) -> https_fn.Response:
+    """POST ideate_concept — one reviewable package from a rough idea: refined concept,
+    look & continuity bible, scene outline, cast and places. Nothing is saved.
+
+    Body: { idea, targetDurationSec?, audioNotes?, narrationMode?, agentModel?, projectId?,
+    project: {title, targetAge, visualStyle}, candidates, existingCast, places }
+    (docs/API_CONTRACT.md).
+    """
+    return _run(
+        "ideate_concept",
+        req,
+        lambda body: handle_ideate_concept(build_container(), bearer_token(req.headers), body),
     )
 
 
@@ -380,3 +405,81 @@ def assemble_video(req: https_fn.Request) -> https_fn.Response:
 
 # Future functions (characters_list, ...) are added here, each delegating to a
 # handler that verifies the Firebase ID token + allowlist.
+
+
+# --- YouTube publishing ---------------------------------------------------------
+# DISABLED unless YOUTUBE_PUBLISH_ENABLED=true at deploy time: the functions below are
+# then simply not created (and the secrets they bind are never required). To turn
+# publishing on, set the flag (and the YOUTUBE_* values in .env.example) and redeploy.
+if youtube_publishing_enabled():
+    # The secrets are bound to these functions only: binding them globally would make
+    # every deploy fail until the secrets exist in Secret Manager.
+    _YT_SECRETS = ["YOUTUBE_CLIENT_SECRET", "YOUTUBE_STATE_SECRET"]
+
+    @https_fn.on_request(secrets=_YT_SECRETS)
+    def youtube_connect(req: https_fn.Request) -> https_fn.Response:
+        """POST youtube_connect — Google's consent URL for the signed-in creator
+        (docs/API_CONTRACT.md). Body: {}."""
+        return _run(
+            "youtube_connect",
+            req,
+            lambda body: handle_youtube_connect(build_container(), bearer_token(req.headers), body),
+        )
+
+    @https_fn.on_request(secrets=_YT_SECRETS)
+    def youtube_status(req: https_fn.Request) -> https_fn.Response:
+        """POST youtube_status — { configured, connected, connectedAt }."""
+        return _run(
+            "youtube_status",
+            req,
+            lambda body: handle_youtube_status(build_container(), bearer_token(req.headers), body),
+        )
+
+    @https_fn.on_request(secrets=_YT_SECRETS)
+    def youtube_disconnect(req: https_fn.Request) -> https_fn.Response:
+        """POST youtube_disconnect — revoke and forget the linked channel."""
+        return _run(
+            "youtube_disconnect",
+            req,
+            lambda body: handle_youtube_disconnect(
+                build_container(), bearer_token(req.headers), body
+            ),
+        )
+
+    @https_fn.on_request(timeout_sec=540, memory=options.MemoryOption.GB_1, secrets=_YT_SECRETS)
+    def publish_youtube(req: https_fn.Request) -> https_fn.Response:
+        """POST publish_youtube — upload an exported video to the linked channel, optionally
+        scheduled (docs/API_CONTRACT.md).
+
+        Body: { projectId, videoUrl, title, description?, tags?[], privacy?, madeForKids,
+        publishAt? }.
+        """
+        return _run(
+            "publish_youtube",
+            req,
+            lambda body: handle_publish_youtube(build_container(), bearer_token(req.headers), body),
+        )
+
+    @https_fn.on_request(secrets=_YT_SECRETS)
+    def youtube_oauth_callback(req: https_fn.Request) -> https_fn.Response:
+        """GET youtube_oauth_callback — where Google sends the browser after consent. Not
+        called by the app. Verifies the signed state, stores the token server-side and
+        redirects to the app's fixed return URL."""
+        start = time.perf_counter()
+        if req.method != "GET":
+            return _finish(
+                "youtube_oauth_callback", req, 405, {"error": "Method not allowed."}, start
+            )
+        target = handle_youtube_callback(
+            build_container(), {k: str(v) for k, v in req.args.items()}
+        )
+        log_request(
+            function="youtube_oauth_callback",
+            method=req.method,
+            status=302 if target else 200,
+            latency_ms=(time.perf_counter() - start) * 1000.0,
+            payload={},
+        )
+        if not target:
+            return https_fn.Response("You can close this tab and return to ToneCraft.", status=200)
+        return https_fn.Response("", status=302, headers={"Location": target})

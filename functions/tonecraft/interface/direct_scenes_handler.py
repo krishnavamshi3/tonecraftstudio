@@ -62,6 +62,7 @@ def handle_direct_scenes(
         target_age=str(project.get("targetAge") or "Toddlers 2–5 yrs"),
         concept=str(project.get("concept") or ""),
         vocal_mode=str(project.get("vocalMode") or "mixed"),
+        narration_mode=str(project.get("narrationMode") or "mixed"),
         agent_model=_opt_str(body.get("agentModel")),
         project_id=_opt_str(body.get("projectId")),
     )

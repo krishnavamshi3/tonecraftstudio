@@ -116,6 +116,9 @@ class Scene extends Equatable {
 
   Scene copyWith({
     String? title,
+    int? startSec,
+    int? endSec,
+    int? durationSec,
     String? lyrics,
     String? visualPrompt,
     String? cameraMotion,
@@ -150,9 +153,9 @@ class Scene extends Equatable {
       ownerId: ownerId ?? this.ownerId,
       index: index,
       title: title ?? this.title,
-      startSec: startSec,
-      endSec: endSec,
-      durationSec: durationSec,
+      startSec: startSec ?? this.startSec,
+      endSec: endSec ?? this.endSec,
+      durationSec: durationSec ?? this.durationSec,
       lyrics: lyrics ?? this.lyrics,
       ideationNotes: ideationNotes,
       animationPrompt: animationPrompt ?? this.animationPrompt,
@@ -251,6 +254,21 @@ class ProjectMemory extends Equatable {
   final String userDirectives;
   final String sceneContinuityLog;
   final int version;
+
+  /// This memory with the look & continuity bible set to [look] (the script's
+  /// `Look:` line replaces whatever the director wrote). A blank [look] keeps
+  /// the memory as is; a null memory becomes a fresh one holding just the bible.
+  static ProjectMemory? withLook(ProjectMemory? memory, String look) {
+    if (look.trim().isEmpty) return memory;
+    return ProjectMemory(
+      worldBible: look.trim(),
+      characterContinuity: memory?.characterContinuity ?? '',
+      storyArcSummary: memory?.storyArcSummary ?? '',
+      userDirectives: memory?.userDirectives ?? '',
+      sceneContinuityLog: memory?.sceneContinuityLog ?? '',
+      version: memory?.version ?? 1,
+    );
+  }
 
   @override
   List<Object?> get props => [

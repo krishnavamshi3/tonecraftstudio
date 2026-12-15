@@ -49,7 +49,7 @@ class Deliverables extends Equatable {
     this.shortsMode = ShortsMode.reframeHighlights,
     this.resolution = VideoResolution.p720,
     this.upscaleTo1080pWithFfmpeg = true,
-    this.burnSubtitles = true,
+    this.burnSubtitles = false,
     this.enableChorusReuse = true,
     this.imageModel = 'gemini-3.1-flash-lite-image',
     this.imageSize = '1K',

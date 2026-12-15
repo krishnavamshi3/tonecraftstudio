@@ -30,6 +30,7 @@ from ...domain.ports import (
     VideoStoragePort,
 )
 from ...domain.result import Err, Ok, Result
+from ...domain.transitions import CROSSFADE_SEC
 
 _NATIVE_FULL = "native_full"
 
@@ -57,6 +58,8 @@ class AssemblyScene:
     draft_frame_url: str | None = None
     singing_character_id: str | None = None
     character_ids: tuple[str, ...] = ()
+    # The clip continues the previous scene's clip natively (one unbroken motion).
+    extend_previous_scene: bool = False
 
 
 @dataclass(frozen=True)
@@ -159,6 +162,19 @@ def build_srt(scenes: list[AssemblyScene]) -> str:
             f"{idx + 1}\n{format_srt_time(start)} --> {format_srt_time(end)}\n{text}\n"
         )
     return "\n".join(blocks)
+
+
+def crossfade_before(previous: AssemblyScene | None, scene: AssemblyScene) -> float:
+    """Seconds of dissolve into [scene] from [previous] (0 = hard join).
+
+    No dissolve for the first shot, or when the scene continues the immediately
+    preceding scene's clip (no seam to hide). Every other shot change gets a
+    short dissolve; it never lasts more than half the incoming scene."""
+    if previous is None:
+        return 0.0
+    if scene.extend_previous_scene and previous.index == scene.index - 1:
+        return 0.0
+    return min(CROSSFADE_SEC, segment_duration(scene) / 2)
 
 
 def scene_starts(scenes: list[AssemblyScene]) -> dict[str, float]:
@@ -286,6 +302,9 @@ class AssembleVideoUseCase:
                     is_still=still,
                     duration_sec=dur,
                     audio_start_sec=max(0, scene.start_sec),
+                    crossfade_in_sec=crossfade_before(
+                        target_scenes[position - 1] if position else None, scene
+                    ),
                 )
             )
 

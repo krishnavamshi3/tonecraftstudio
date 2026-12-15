@@ -32,6 +32,7 @@ from ...domain.entities.scene import (
 )
 from ...domain.failures import ProviderFailure, ValidationFailure
 from ...domain.locations import LocationRef, locations_block, resolve_location_tag
+from ...domain.narration import NarrationMode, parse_narration_mode
 from ...domain.ports import (
     LedgerPort,
     SceneRedirectorPort,
@@ -64,6 +65,7 @@ class DirectScenesRequest:
     target_age: str = "Toddlers 2–5 yrs"
     concept: str = ""
     vocal_mode: str = "mixed"
+    narration_mode: str = "mixed"
     agent_model: str | None = None
     project_id: str | None = None
 
@@ -112,6 +114,7 @@ def merge_scenes(
     scope: str,
     target_index: int,
     locations: tuple[LocationRef, ...] = (),
+    narration_mode: NarrationMode = NarrationMode.MIXED,
 ) -> list[ScenePlan]:
     valid_cast_ids = {c.id for c in active_cast}
     first_cast_id = active_cast[0].id if active_cast else None
@@ -147,6 +150,11 @@ def merge_scenes(
             and next_lip != LipSyncIntensity.REACTION_ONLY
         ):
             next_lip = LipSyncIntensity.ACTION_RESPONSE
+
+        if not narration_mode.characters_speak_on_camera:
+            # Narrator-only / music-only story: no character talks on camera.
+            if next_lip is not LipSyncIntensity.REACTION_ONLY:
+                next_lip = LipSyncIntensity.ACTION_RESPONSE
 
         next_singer: str | None = None
         if next_lip in _SINGING:
@@ -400,6 +408,7 @@ class DirectScenesUseCase:
             scope,
             target_index,
             request.locations,
+            parse_narration_mode(request.narration_mode),
         )
         memory = build_next_memory(raw, existing, request.custom_instruction)
 

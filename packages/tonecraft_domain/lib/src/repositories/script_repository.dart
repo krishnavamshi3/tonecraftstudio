@@ -42,6 +42,7 @@ abstract interface class ScriptGenerationRepository {
     required String visualStyle,
     required String targetAge,
     String vocalMode = 'mixed',
+    String narrationMode = 'mixed',
     String? agentModel,
     String? userNotes,
 

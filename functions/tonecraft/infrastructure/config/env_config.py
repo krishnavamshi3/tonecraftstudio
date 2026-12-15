@@ -7,6 +7,7 @@ import os
 from dataclasses import dataclass
 
 from ...domain.entities.studio_status import StudioModels
+from ...domain.entities.youtube import YoutubeConfig
 from ...domain.ports import StudioConfigPort
 from ..ai.models import default_models
 
@@ -75,3 +76,29 @@ def rate_limit_config_from_env() -> RateLimitConfig:
         user_rpm=_int_env("GEMINI_RL_USER_RPM"),
         user_rpd=_int_env("GEMINI_RL_USER_RPD"),
     )
+
+
+def youtube_publishing_enabled() -> bool:
+    """Master switch for uploading to YouTube. Off unless YOUTUBE_PUBLISH_ENABLED=true;
+    while off, the YouTube functions are not even deployed (see main.py)."""
+    return os.environ.get("YOUTUBE_PUBLISH_ENABLED", "").strip().lower() == "true"
+
+
+def youtube_config_from_env() -> YoutubeConfig:
+    """YouTube publishing settings (Secret Manager in prod, .env in the emulator).
+    An empty state secret means publishing is not set up: the connect call says so."""
+    bucket = os.environ.get("STORAGE_BUCKET", "").strip()
+    complete = youtube_publishing_enabled() and all(
+        os.environ.get(name, "").strip()
+        for name in (
+            "YOUTUBE_STATE_SECRET",
+            "YOUTUBE_CLIENT_ID",
+            "YOUTUBE_CLIENT_SECRET",
+            "YOUTUBE_REDIRECT_URI",
+        )
+    )
+    return YoutubeConfig(
+        state_secret=os.environ.get("YOUTUBE_STATE_SECRET", "").strip() if complete else "",
+        outputs_prefix=f"https://storage.googleapis.com/{bucket}/outputs/" if bucket else "",
+    )
+

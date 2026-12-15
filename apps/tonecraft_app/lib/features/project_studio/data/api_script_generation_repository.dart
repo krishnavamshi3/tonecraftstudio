@@ -21,6 +21,7 @@ class ApiScriptGenerationRepository implements ScriptGenerationRepository {
     required String visualStyle,
     required String targetAge,
     String vocalMode = 'mixed',
+    String narrationMode = 'mixed',
     String? agentModel,
     String? userNotes,
     String? currentScript,
@@ -38,6 +39,7 @@ class ApiScriptGenerationRepository implements ScriptGenerationRepository {
           'visualStyle': visualStyle,
           'targetAge': targetAge,
           'vocalMode': vocalMode,
+          'narrationMode': narrationMode,
         },
         'characters': [
           for (final c in cast)

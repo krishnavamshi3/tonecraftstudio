@@ -102,12 +102,12 @@ def test_rhyme_short_rejects_full_track_before_calling_the_provider():
 
 
 def test_rhyme_short_rejects_out_of_window_song_and_does_not_bill():
-    use_case, _, storage, ledger = _build(duration=95.0)
+    use_case, _, storage, ledger = _build(duration=135.0)
     result = use_case.execute(
         GenerateSongRequest(lyrics="la la", project_type="rhyme_short"), USER
     )
     assert isinstance(result, Err)
-    assert "20-60" in result.failure.message
+    assert "20-120" in result.failure.message
     assert storage.saved == [] and ledger.entries == []
 
 

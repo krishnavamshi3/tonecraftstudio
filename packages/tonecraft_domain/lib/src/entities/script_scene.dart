@@ -1,12 +1,20 @@
+import 'lyrics_row.dart';
 import 'scene.dart';
 import 'scene_motion.dart';
 
 /// One spoken line of a ToneCraft script scene (`Name: "text"`).
 class ScriptDialogue {
-  const ScriptDialogue({required this.speaker, required this.text});
+  const ScriptDialogue({
+    required this.speaker,
+    required this.text,
+    this.delivery = '',
+  });
 
   final String speaker;
   final String text;
+
+  /// How the line is said ("warm, slow"); '' when the script gives none.
+  final String delivery;
 
   bool get isNarrator => speaker.toLowerCase() == 'narrator';
 }
@@ -39,6 +47,9 @@ class ScriptScene {
     this.setting = '',
     this.location = '',
     this.audio = '',
+    this.enter = '',
+    this.exit = '',
+    this.transition = '',
     this.dialogue = const [],
     this.actions = const [],
   });
@@ -54,6 +65,12 @@ class ScriptScene {
   final List<String> characters;
   final String camera;
   final String audio;
+
+  /// First and last frame of the scene, and how it hands over to the next one
+  /// (`cut`, `crossfade`, `match-cut`, `continuous`; '' when unspecified).
+  final String enter;
+  final String exit;
+  final String transition;
   final List<ScriptDialogue> dialogue;
   final List<ScriptAction> actions;
 }
@@ -136,6 +153,10 @@ List<Scene> scenesFromScript({
   var cursor = 0;
   for (final (i, s) in scenes.indexed) {
     final dur = s.durationSec.ceil().clamp(1, 600);
+    // A `continuous` hand-off continues the previous clip natively (one
+    // unbroken motion). The video model extends by at most 10 s a turn.
+    final extend =
+        i > 0 && scenes[i - 1].transition == 'continuous' && dur <= 10;
     final ids = collapseToGroups(
       {
         for (final n in s.characters)
@@ -175,7 +196,10 @@ List<Scene> scenesFromScript({
         endSec: cursor + dur,
         durationSec: dur,
         lyrics: _clip(
-          [for (final d in s.dialogue) '${d.speaker}: ${d.text}'].join('\n'),
+          [
+            for (final d in s.dialogue)
+              formatLyricsRow(d.speaker, d.text, cue: d.delivery),
+          ].join('\n'),
           2000,
         ),
         ideationNotes: _clip(notes, 1500),
@@ -187,6 +211,7 @@ List<Scene> scenesFromScript({
         characterIds: ids.take(10).toList(),
         singingCharacterId: speaker,
         locationTag: s.location.isEmpty ? null : s.location,
+        extendPreviousScene: extend,
         lipSyncIntensity: onCamera.isEmpty ? 'action_response' : 'speaking',
         visualPrompt: _clip(visual.toString().trim(), 2000),
         cameraMotion: _clip(cameraOrDefault(s.camera), 400),
@@ -204,6 +229,9 @@ List<Scene> scenesFromScript({
             ],
             mood: s.mood,
             camera: s.camera,
+            // An extended clip starts where the previous one ended.
+            opening: extend ? '' : _clip(s.enter, 300),
+            closing: _clip(s.exit, 300),
           ),
           1500,
         ),
@@ -224,3 +252,12 @@ List<Scene> scenesFromScript({
 bool isTcsText(String text) =>
     text.trimLeft().startsWith('Type: storyscript') &&
     RegExp(r'^Version:\s*1\s*$', multiLine: true).hasMatch(text);
+
+/// The script's one-line `Look:` header (the project's look & continuity
+/// bible), or '' when absent. Only the header counts, never scene text.
+String scriptLook(String text) {
+  final head = text.split(RegExp(r'^\[Scene', multiLine: true)).first;
+  final m = RegExp(r'^Look:[ \t]*(.+)$', multiLine: true).firstMatch(head);
+  final look = m?.group(1)?.trim() ?? '';
+  return look.length > 1200 ? look.substring(0, 1200) : look;
+}

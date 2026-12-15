@@ -602,6 +602,53 @@ test('project accepts a valid projectType and rejects an unknown one', async () 
   await assertFails(setDoc(doc(db, 'projects', 'proj_t2'), bad));
 });
 
+test('project accepts a valid narrationMode and rejects an unknown one; owner can change it', async () => {
+  const db = verified('creatorUid', 'creator@example.com').firestore();
+  for (const [i, m] of ['narrator_only', 'characters_speak', 'mixed', 'music_only'].entries()) {
+    const ok = { ...validProject('creatorUid', `proj_nm${i}`), projectType: 'short_story', narrationMode: m };
+    await assertSucceeds(setDoc(doc(db, 'projects', `proj_nm${i}`), ok));
+  }
+  const bad = { ...validProject('creatorUid', 'proj_nm_bad'), narrationMode: 'shouting' };
+  await assertFails(setDoc(doc(db, 'projects', 'proj_nm_bad'), bad));
+  const ref = doc(db, 'projects', 'proj_nm0');
+  await assertSucceeds(updateDoc(ref, { narrationMode: 'music_only', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { narrationMode: 'nope', updatedAt: serverTimestamp() }));
+});
+
+// YouTube publishing: the publish record is read-only for the creator (server-written),
+// and the linked channel's refresh token (/youtubeAccounts) is unreadable from any client.
+test('youtube: publish record is owner-read-only; the account token is never client-readable', async () => {
+  await seed(async (db) => {
+    await setDoc(doc(db, 'projects', 'proj_yt'), {
+      ...validProject('creatorUid', 'proj_yt'),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    await setDoc(doc(db, 'projects', 'proj_yt', 'publishing', 'youtube'), {
+      ownerId: 'creatorUid',
+      videoId: 'abc',
+      url: 'https://youtu.be/abc',
+      privacyStatus: 'private',
+    });
+    await setDoc(doc(db, 'youtubeAccounts', 'creatorUid'), { refreshToken: 'secret', connectedAt: 1 });
+  });
+  const owner = verified('creatorUid', 'creator@example.com').firestore();
+  const other = verified('intruderUid', 'intruder@example.com').firestore();
+  const rec = (db) => doc(db, 'projects', 'proj_yt', 'publishing', 'youtube');
+
+  await assertSucceeds(getDoc(rec(owner)));
+  await assertFails(getDoc(rec(other)));
+  // No client can forge, change or delete a publication.
+  await assertFails(setDoc(rec(owner), { ownerId: 'creatorUid', videoId: 'forged' }));
+  await assertFails(updateDoc(rec(owner), { videoId: 'forged' }));
+  await assertFails(deleteDoc(rec(owner)));
+  await assertFails(setDoc(doc(owner, 'projects', 'proj_yt', 'publishing', 'other'), { ownerId: 'creatorUid' }));
+  // The refresh token: not even its owner can read or write it from a client.
+  await assertFails(getDoc(doc(owner, 'youtubeAccounts', 'creatorUid')));
+  await assertFails(setDoc(doc(owner, 'youtubeAccounts', 'creatorUid'), { refreshToken: 'mine' }));
+  await assertFails(getDoc(doc(other, 'youtubeAccounts', 'creatorUid')));
+});
+
 // Cast: adding vault characters to a project (castCharacterIds + castRoles) is
 // a normal owner update and must pass — mirrors the app's ProjectDto.toUpdateMap.
 test('owner can add characters + roles to a created project (app update shape)', async () => {

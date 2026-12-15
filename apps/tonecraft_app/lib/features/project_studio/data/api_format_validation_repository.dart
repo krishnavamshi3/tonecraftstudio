@@ -61,12 +61,16 @@ class ApiFormatValidationRepository implements FormatValidationRepository {
     ],
     camera: s['camera'] as String? ?? '',
     audio: s['audio'] as String? ?? '',
+    enter: s['enter'] as String? ?? '',
+    exit: s['exit'] as String? ?? '',
+    transition: s['transition'] as String? ?? '',
     dialogue: [
       for (final d in (s['dialogue'] as List? ?? const []))
         if (d is Map)
           ScriptDialogue(
             speaker: d['speaker'] as String? ?? '',
             text: d['text'] as String? ?? '',
+            delivery: d['delivery'] as String? ?? '',
           ),
     ],
     actions: [

@@ -20,6 +20,7 @@ class ProjectDto {
       visualStyle: data['visualStyle'] as String? ?? '',
       targetAge: data['targetAge'] as String? ?? '',
       vocalMode: VocalMode.fromWire(data['vocalMode'] as String?),
+      narrationMode: NarrationMode.fromWire(data['narrationMode'] as String?),
       productionFlow: ProductionFlow.fromWire(
         data['productionFlow'] as String?,
       ),
@@ -105,6 +106,7 @@ class ProjectDto {
 
   static void _putOptional(Map<String, dynamic> map, Project p) {
     if (p.vocalMode != null) map['vocalMode'] = p.vocalMode!.wire;
+    if (p.narrationMode != null) map['narrationMode'] = p.narrationMode!.wire;
     if (p.productionFlow != null) {
       map['productionFlow'] = p.productionFlow!.wire;
     }
@@ -230,7 +232,7 @@ class ProjectDto {
       shortsMode: ShortsMode.fromWire(d['shortsMode'] as String?),
       resolution: VideoResolution.fromWire(d['resolution'] as String?),
       upscaleTo1080pWithFfmpeg: d['upscaleTo1080pWithFfmpeg'] as bool? ?? true,
-      burnSubtitles: d['burnSubtitles'] as bool? ?? true,
+      burnSubtitles: d['burnSubtitles'] as bool? ?? false,
       enableChorusReuse: d['enableChorusReuse'] as bool? ?? true,
       imageModel: d['imageModel'] as String? ?? 'gemini-3.1-flash-lite-image',
       imageSize: d['imageSize'] as String? ?? '1K',

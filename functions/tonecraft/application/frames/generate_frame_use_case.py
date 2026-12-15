@@ -161,7 +161,9 @@ def build_frame_prompt(
         f"Art Style: {request.visual_style or _DEFAULT_STYLE}.",
     ]
     if request.world_bible:
-        lines.append(f"Project World Bible: {request.world_bible[:450]}")
+        lines.append(
+            f"Look & Continuity Bible (applies to every scene): {request.world_bible[:1200]}"
+        )
     if ref_notes:
         lines.append("Visual References:\n" + "\n".join(ref_notes))
     roster = [c for c in scene_characters(request)]
@@ -204,8 +206,12 @@ def build_frame_prompt(
             f"{request.reprompt_instruction.strip()}"
         )
     lines.append(
-        "Single crisp film still frame (first frame of the shot), clean storybook "
-        "lighting, zero on-screen text, no subtitles, no UI overlays, no watermarks."
+        "Single crisp film still frame (first frame of the shot). Light and colour "
+        "exactly as the Visual Staging describes (a night scene stays night, with "
+        "its lamp and moonlight glow); rich, harmonious, saturated-but-soft colour, "
+        "cinematic lighting, delicate material textures, soft shadows. Zero "
+        "on-screen text, no subtitles, no UI overlays, no watermarks, no logos, no "
+        "extra characters."
     )
     return "\n\n".join(lines)
 
