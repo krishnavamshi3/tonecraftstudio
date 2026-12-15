@@ -72,6 +72,13 @@ final castSuggestionRepositoryProvider = Provider<CastSuggestionRepository>((
   return ApiCastSuggestionRepository(ref.watch(apiClientProvider));
 });
 
+/// Cast & places proposed by the last accepted ideation, per project. The cast
+/// panel picks it up (and clears it) so the suggestions stay visible after the
+/// ideate card collapses.
+final ideatedCastProvider = StateProvider.family<CastSuggestion?, String>(
+  (ref, projectId) => null,
+);
+
 final ideationRepositoryProvider = Provider<IdeationRepository>((ref) {
   return ApiIdeationRepository(ref.watch(apiClientProvider));
 });

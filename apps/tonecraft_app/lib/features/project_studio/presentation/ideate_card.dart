@@ -105,6 +105,10 @@ class _IdeateCardState extends ConsumerState<IdeateCard> {
           _working = false;
           _result = null;
         });
+        if (!r.cast.isEmpty) {
+          ref.read(ideatedCastProvider(widget.project.id).notifier).state =
+              r.cast;
+        }
         widget.onSaved?.call();
         _snack(
           'Saved. Add the suggested characters and places below, then write '
@@ -114,6 +118,38 @@ class _IdeateCardState extends ConsumerState<IdeateCard> {
         setState(() => _working = false);
         _snack(failure.message);
     }
+  }
+
+  /// What is already saved on the project, so "Use this" visibly lands.
+  List<Widget> _saved(ThemeData theme) {
+    final look = widget.project.agentMemory?.worldBible.trim() ?? '';
+    final outline = widget.project.agentMemory?.storyArcSummary.trim() ?? '';
+    if (look.isEmpty && outline.isEmpty) return const [];
+    Widget block(String label, String text) => Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: theme.textTheme.labelLarge),
+          const SizedBox(height: 2),
+          SelectableText(text, style: theme.textTheme.bodySmall),
+        ],
+      ),
+    );
+    return [
+      const Divider(height: 28),
+      Row(
+        children: [
+          Icon(Icons.check_circle, size: 18, color: theme.colorScheme.primary),
+          const SizedBox(width: 6),
+          Text('Saved to this project', style: theme.textTheme.titleSmall),
+        ],
+      ),
+      if (widget.project.concept.trim().isNotEmpty)
+        block('Concept', widget.project.concept.trim()),
+      if (look.isNotEmpty) block('Look & continuity', look),
+      if (outline.isNotEmpty) block('Scene outline', outline),
+    ];
   }
 
   @override
@@ -192,6 +228,7 @@ class _IdeateCardState extends ConsumerState<IdeateCard> {
                 ),
               ],
             ),
+            if (r == null) ..._saved(theme),
             if (r != null) ...[
               const Divider(height: 28),
               TextField(

@@ -485,6 +485,18 @@ class _CastSuggestionPanelState extends ConsumerState<CastSuggestionPanel> {
 
   @override
   Widget build(BuildContext context) {
+    final ideated = ref.watch(ideatedCastProvider(widget.project.id));
+    if (ideated != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref.read(ideatedCastProvider(widget.project.id).notifier).state = null;
+        setState(() {
+          _suggestion = ideated;
+          _created.clear();
+          _createdPlaces.clear();
+        });
+      });
+    }
     final theme = Theme.of(context);
     final inCast = widget.project.castCharacterIds.toSet();
     final byId = {for (final c in widget.candidates) c.id: c};

@@ -15,6 +15,7 @@ behind TextGenerationPort.
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,8 +28,8 @@ from ...domain.narration import parse_narration_mode, script_rules
 from ...domain.ports import LedgerPort, TextGenerationPort
 from ...domain.result import Err, Ok, Result
 from ...infrastructure.ai.models import (
+    IDEATION_MODEL,
     agent_credits,
-    select_agent_model,
     usd_for_credits,
 )
 from ..cast.suggest_cast_use_case import (
@@ -246,6 +247,8 @@ def parse_ideation(
         return None
     return concept, look, outline[:MAX_OUTLINE_SCENES], cast
 
+_log = logging.getLogger(__name__)
+
 
 class IdeateConceptUseCase:
     def __init__(
@@ -264,7 +267,7 @@ class IdeateConceptUseCase:
         if not request.idea.strip():
             return Err(ValidationFailure("Describe your idea first."))
 
-        model = select_agent_model(request.agent_model)
+        model = IDEATION_MODEL
         credits = agent_credits(model, "batch")
 
         if self._budget is not None:
@@ -281,6 +284,7 @@ class IdeateConceptUseCase:
         try:
             raw = self._text_gen.generate(build_ideation_prompt(request), model)
         except Exception:  # noqa: BLE001 - map provider error to domain failure
+            _log.exception("Ideation provider call failed (model=%s)", model)
             return Err(ProviderFailure("Ideation failed. Please try again."))
 
         parsed = parse_ideation(raw, request)

@@ -189,7 +189,7 @@ def suggest_cast(req: https_fn.Request) -> https_fn.Response:
     )
 
 
-@https_fn.on_request()
+@https_fn.on_request(timeout_sec=120)
 def ideate_concept(req: https_fn.Request) -> https_fn.Response:
     """POST ideate_concept — one reviewable package from a rough idea: refined concept,
     look & continuity bible, scene outline, cast and places. Nothing is saved.
